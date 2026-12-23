@@ -1,10 +1,9 @@
 # Ricardo wake word: first trained model (baseline v1)
 
 This is the historical baseline and the fallback profile
-(`projects/station/configs/wakeword-baseline.json`). The installed model is
-v28; its weights and provenance are private, and its facts, data and recipe are
-in `docs/WAKE-WORD.md`. The v1 threshold and window match the current ones
-(0.9/10). v1 never had a live acceptance test; the personal versions are
+(`projects/station/configs/wakeword-baseline.json`). The installed model,
+its threshold and its recipe are in `docs/WAKE-WORD.md`; its weights are private.
+v1 never had a live acceptance test; the personal versions are
 trained on the owner's recordings.
 
 Trained on 26–27 October 2026 (about 2 h 17 min on WSL).

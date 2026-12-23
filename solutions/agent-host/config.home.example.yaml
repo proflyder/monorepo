@@ -1,7 +1,6 @@
 instance: home
 state_dir: /data/agent-host/home
 persona_file: persona/SOUL.md
-bb_profile: personal
 skills:
   dir: skills
   enabled: [report, alert-triage]
@@ -37,7 +36,6 @@ channels:
     toolsets: [home, music]
     mcp_servers: [home, music]
     process: warm
-    reply_budget_ms: 6000
   api:
     toolsets: [home, music, infra-read]
     process: warm

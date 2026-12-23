@@ -2,11 +2,13 @@ package dev.proflyder.home.feature.system.presentation
 
 import org.robolectric.RuntimeEnvironment
 import dev.proflyder.home.core.model.HealthLevel
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
 import dev.proflyder.home.feature.system.SystemFixtures
+import dev.proflyder.home.feature.system.SystemState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,24 +21,45 @@ import org.robolectric.annotation.Config
 class SystemRowsTest {
     private val rows = SystemRows(RuntimeEnvironment.getApplication())
 
+    private val loaded = SystemState(loading = false, snapshot = SystemFixtures.snapshot)
+
+    @Test
+    fun aFailedLoadKeepsTheLinksToOtherScreens() {
+        val links = SystemLinks(access = true, secrets = true, assistant = true)
+        val starting = rows.overview(SystemState(), links)
+        assertEquals(listOf("access", "secrets", "assistant"), starting.map { it.key })
+        val failed = rows.overview(SystemState(loading = false, error = RemoteFailure.Timeout), links)
+        assertEquals(listOf("health", "access", "secrets", "assistant"), failed.map { it.key })
+        assertEquals("Could not load this section", (failed.first() as SystemRow.Link).subtitle)
+    }
+
+    @Test
+    fun aSectionThatDidNotLoadLeavesTheOthers() {
+        val partial = SystemFixtures.snapshot.copy(cluster = null)
+        val cards = rows.health(partial).filterIsInstance<SystemRow.Card>()
+        assertEquals("Could not load this section", cards.single { it.section == SystemSection.CLUSTER }.lines)
+        assertTrue(cards.single { it.section == SystemSection.GUESTS }.lines.startsWith("Running 3 of 4"))
+        assertEquals(emptyList<SystemRow>(), rows.detail(SystemSection.CLUSTER, partial))
+    }
+
     @Test
     fun onlyTheOwnerSeesTheAccessEntryAfterTheCards() {
-        val withoutAccess = rows.overview(SystemFixtures.snapshot)
+        val withoutAccess = rows.overview(loaded)
         assertTrue(withoutAccess.none { it.key == "access" })
 
-        val withAccess = rows.overview(SystemFixtures.snapshot, SystemLinks(access = true))
+        val withAccess = rows.overview(loaded, SystemLinks(access = true))
         val link = withAccess.last() as SystemRow.Link
         assertEquals("access", link.key)
         assertEquals("Access", link.title)
         assertEquals("Application tokens and their modules", link.subtitle)
 
-        val withSecrets = rows.overview(SystemFixtures.snapshot, SystemLinks(access = true, secrets = true))
+        val withSecrets = rows.overview(loaded, SystemLinks(access = true, secrets = true))
         val secrets = withSecrets.last() as SystemRow.Link
         assertEquals("secrets", secrets.key)
         assertEquals("Secrets", secrets.title)
         assertEquals(Route.Link(SecretsRoutes.CATALOG), secrets.route)
 
-        val withAssistant = rows.overview(SystemFixtures.snapshot, SystemLinks(assistant = true))
+        val withAssistant = rows.overview(loaded, SystemLinks(assistant = true))
         val assistant = withAssistant.last() as SystemRow.Link
         assertEquals("Assistant", assistant.title)
         assertEquals(Route.Link(AssistantPanelRoutes.OVERVIEW), assistant.route)
@@ -44,7 +67,7 @@ class SystemRowsTest {
 
     @Test
     fun overviewIsOneHealthEntryWithTheSummary() {
-        val overview = rows.overview(SystemFixtures.snapshot, SystemLinks(access = true, secrets = true))
+        val overview = rows.overview(loaded, SystemLinks(access = true, secrets = true))
         assertEquals(listOf("health", "access", "secrets"), overview.map { it.key })
         val health = overview.first() as SystemRow.Link
         assertEquals("System health", health.title)

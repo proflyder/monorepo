@@ -13,6 +13,7 @@
     <string name="reminders_editor_save">Save on server</string>
     <string name="reminders_editor_delete">Delete reminder</string>
     <string name="reminders_editor_hint">The home server stores this reminder and delivers one DueEvent at the chosen local date and time. This phone does not schedule it locally.</string>
+    <string name="reminders_editor_conflict">This reminder changed while you were editing. Your changes are kept: save again to apply them.</string>
     <string name="reminders_saved">Reminder saved</string>
     <string name="reminders_deleted">Reminder deleted</string>
 </resources>

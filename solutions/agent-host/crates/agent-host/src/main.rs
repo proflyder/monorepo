@@ -231,6 +231,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         } => {
             let config = InstanceConfig::load(&config)?;
             let runner = agent_host::build_runner(&config)?;
+            if resume && matches!(config.runner, agent_host::config::RunnerConfig::CliRpc(_)) {
+                anyhow::bail!(
+                    "--resume needs a CLI that keeps the session id agent-host gives it; cli-rpc assigns its own"
+                );
+            }
             let handle = if resume {
                 runner
                     .resume(SessionHandle {

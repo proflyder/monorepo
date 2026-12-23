@@ -330,3 +330,25 @@ async fn live_usage_without_window_or_model_borrows_them_from_the_rollout() {
     assert_eq!(report[0].decision, Decision::Compacted);
     assert_eq!(runner.compacted().len(), 1);
 }
+
+#[tokio::test]
+async fn a_failed_compaction_is_retried_later_each_time() {
+    let runner = FakeRunner::new();
+    let host = host(&runner);
+    chat(&host, &runner, "big", 500).await;
+    let compactor = Compactor::new(Arc::clone(&host));
+    runner.refuse_compaction(true);
+    let start = idle_now();
+    let interval = 900.0;
+    let decision = async |now: f64| compactor.run(now, false).await[0].decision;
+    assert_eq!(decision(start).await, Decision::Failed);
+    assert_eq!(decision(start + interval).await, Decision::Postponed);
+    assert_eq!(decision(start + 2.0 * interval).await, Decision::Failed);
+    assert_eq!(decision(start + 4.0 * interval).await, Decision::Postponed);
+    runner.refuse_compaction(false);
+    assert_eq!(decision(start + 6.0 * interval).await, Decision::Compacted);
+    chat(&host, &runner, "other", 500).await;
+    assert!(host.delete_session("big").expect("deleted"));
+    assert_eq!(host.context("big"), None);
+    assert!(host.context("other").is_some());
+}

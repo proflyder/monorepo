@@ -173,6 +173,7 @@ internal object ScenarioFormat {
         obj.double("transition")?.let {
             parts += context.getString(R.string.scenarios_param_transition, decimal(it))
         }
+        obj.int("level")?.let { parts += context.getString(R.string.scenarios_param_volume, it) }
         obj.string("text")?.let { parts += context.getString(R.string.scenarios_param_text, it) }
         return parts
     }

@@ -185,6 +185,12 @@ pub struct ResolverRun {
     pub error_lines: Vec<String>,
 }
 
+enum Verdict {
+    Missing,
+    Open,
+    Finished(String),
+}
+
 struct Client<'a> {
     http: reqwest::Client,
     api: String,
@@ -251,16 +257,16 @@ impl Client<'_> {
         pull: &PullRef,
         status: TrackStatus,
         owner: &str,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Verdict, String> {
         let Some(found) = self.pull(pull).await? else {
-            return Ok(None);
+            return Ok(Verdict::Missing);
         };
         let reviews = if needs_reviews(&found, status) {
             self.reviews(pull).await?
         } else {
             Vec::new()
         };
-        Ok(decide(&found, &reviews, owner, status))
+        Ok(decide(&found, &reviews, owner, status).map_or(Verdict::Open, Verdict::Finished))
     }
 }
 
@@ -286,17 +292,19 @@ fn log(event: &str, mut fields: serde_json::Value) {
     eprintln!("{fields}");
 }
 
-fn tracked_pulls(tracks: Vec<Track>) -> Vec<(Track, PullRef)> {
+fn tracked_pulls(tracks: Vec<Track>) -> Vec<(Track, Vec<PullRef>)> {
     tracks
         .into_iter()
         .filter(|track| TrackStatus::OPEN.contains(&track.status))
-        .filter_map(|track| {
-            let pull = track
+        .map(|track| {
+            let pulls = track
                 .sources
                 .iter()
-                .find_map(|source| PullRef::parse(source))?;
-            Some((track, pull))
+                .filter_map(|source| PullRef::parse(source))
+                .collect::<Vec<_>>();
+            (track, pulls)
         })
+        .filter(|(_, pulls)| !pulls.is_empty())
         .collect()
 }
 
@@ -333,28 +341,39 @@ impl Tracks {
                 let owner = config.owner_login.as_str();
                 let client = &client;
                 let verdicts: Vec<_> = futures::stream::iter(pulls)
-                    .map(|(track, pull)| async move {
-                        let verdict = client.verdict(&pull, track.status, owner).await;
-                        (track, pull, verdict)
+                    .map(|(track, pulls)| async move {
+                        let mut verdicts = Vec::new();
+                        for pull in &pulls {
+                            let verdict = client.verdict(pull, track.status, owner).await;
+                            verdicts.push((pull.key(), verdict));
+                        }
+                        (track, verdicts)
                     })
                     .buffer_unordered(CONCURRENCY)
                     .collect()
                     .await;
-                for (track, pull, verdict) in verdicts {
-                    match verdict {
-                        Ok(Some(note)) => {
-                            if self.close_resolved(&track, &pull, &note).await {
-                                run.closed += 1;
+                for (track, verdicts) in verdicts {
+                    let mut finished = Vec::new();
+                    let mut open = false;
+                    for (source, verdict) in verdicts {
+                        match verdict {
+                            Ok(Verdict::Finished(note)) => finished.push((source, note)),
+                            Ok(Verdict::Open) => open = true,
+                            Ok(Verdict::Missing) => {}
+                            Err(error) => {
+                                open = true;
+                                log(
+                                    "track_github_error",
+                                    json!({ "track": track.id, "source": source, "error": error }),
+                                );
+                                errors.push(format!("{source}: {error}"));
                             }
                         }
-                        Ok(None) => {}
-                        Err(error) => {
-                            log(
-                                "track_github_error",
-                                json!({ "track": track.id, "source": pull.key(), "error": error }),
-                            );
-                            errors.push(format!("{}: {error}", pull.key()));
-                        }
+                    }
+                    if let Some((source, note)) = finished.last().filter(|_| !open)
+                        && self.close_resolved(&track, source, note).await
+                    {
+                        run.closed += 1;
                     }
                 }
             }
@@ -373,7 +392,7 @@ impl Tracks {
         Some(run)
     }
 
-    async fn close_resolved(&self, track: &Track, pull: &PullRef, note: &str) -> bool {
+    async fn close_resolved(&self, track: &Track, source: &str, note: &str) -> bool {
         let still_open = self
             .store
             .get(&track.id)
@@ -385,7 +404,7 @@ impl Tracks {
             Ok(closed) => {
                 log(
                     "track_github_closed",
-                    json!({ "track": track.id, "source": pull.key(), "note": note }),
+                    json!({ "track": track.id, "source": source, "note": note }),
                 );
                 self.show(&closed, None).await;
                 true
@@ -393,7 +412,7 @@ impl Tracks {
             Err(error) => {
                 log(
                     "track_github_error",
-                    json!({ "track": track.id, "source": pull.key(), "error": error.to_string() }),
+                    json!({ "track": track.id, "source": source, "error": error.to_string() }),
                 );
                 false
             }

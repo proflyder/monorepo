@@ -79,5 +79,4 @@ storage of its own.
 - NetworkPolicy: ingress only from `mcp-gateway`, the scheduler,
   `secrets-gateway` (audit pushes) and kubelet; egress to scheduler `:8098`,
   CoreDNS `:53`, HTTPS `:443` (OAuth/FCM).
-- Rollback: revert the `PHONE_PUSH_IMAGE` pins commit or `flux suspend`
-  Kustomization `app-phone-push`; the service has no state.
+- Rollback: `../flux/README.md`; the service has no state.

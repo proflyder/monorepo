@@ -89,6 +89,7 @@ pub const ELICITATION_REQUEST: &str = "mcpServer/elicitation/request";
 pub const USER_INPUT_REQUEST: &str = "item/tool/requestUserInput";
 const LEGACY_EXEC_APPROVAL: &str = "execCommandApproval";
 const LEGACY_PATCH_APPROVAL: &str = "applyPatchApproval";
+const ERROR_INFO: &str = "codexErrorInfo";
 const DENIAL_REASON: &str = "not allowed by the channel policy";
 
 #[must_use]
@@ -223,6 +224,31 @@ pub fn belongs_to(params: &Value, thread: &str) -> bool {
     observed.is_none_or(|observed| observed == thread)
 }
 
+#[must_use]
+pub fn of_turn(params: &Value, turn: &str) -> bool {
+    let observed = params["turnId"]
+        .as_str()
+        .or_else(|| params["turn"]["id"].as_str());
+    turn.is_empty() || observed.is_none_or(|observed| observed == turn)
+}
+
+fn failure_kind(error: &Value, message: &str) -> FailureKind {
+    let info = &error[ERROR_INFO];
+    let name = info
+        .as_str()
+        .or_else(|| info.as_object()?.keys().next().map(String::as_str));
+    let status = info
+        .as_object()
+        .and_then(|fields| fields.values().next())
+        .and_then(|detail| detail["httpStatusCode"].as_u64());
+    match (name, status) {
+        (Some("unauthorized"), _) | (_, Some(401)) => FailureKind::Auth,
+        (Some("usageLimitExceeded"), _) | (_, Some(429)) => FailureKind::RateLimited,
+        (None | Some("other"), _) => classify(message),
+        _ => FailureKind::Agent,
+    }
+}
+
 #[derive(Default)]
 pub struct TurnTracker {
     text: String,
@@ -293,6 +319,7 @@ impl TurnTracker {
                     cache_write_tokens: 0,
                     cost_usd: None,
                     duration_ms: None,
+                    context: None,
                     context_window: params["tokenUsage"]["modelContextWindow"]
                         .as_u64()
                         .and_then(std::num::NonZeroU64::new),
@@ -305,7 +332,10 @@ impl TurnTracker {
                     .as_str()
                     .unwrap_or("agent error")
                     .to_owned();
-                vec![Event::failed(classify(&message), message)]
+                vec![Event::failed(
+                    failure_kind(&params["error"], &message),
+                    message,
+                )]
             }
             "turn/completed" => {
                 let turn = &params["turn"];
@@ -318,7 +348,10 @@ impl TurnTracker {
                             .as_str()
                             .unwrap_or("turn failed")
                             .to_owned();
-                        vec![Event::failed(classify(&message), message)]
+                        vec![Event::failed(
+                            failure_kind(&turn["error"], &message),
+                            message,
+                        )]
                     }
                     _ => vec![Event::Completed {
                         text: std::mem::take(&mut self.text),
@@ -445,6 +478,29 @@ mod tests {
             )),
             Some((4, 1, Some(258_000)))
         );
+    }
+
+    #[test]
+    fn structured_errors_win_over_the_text() {
+        for (info, kind) in [
+            ("\"unauthorized\"", FailureKind::Auth),
+            ("\"usageLimitExceeded\"", FailureKind::RateLimited),
+            ("\"serverOverloaded\"", FailureKind::Agent),
+            (
+                "{\"httpConnectionFailed\":{\"httpStatusCode\":403}}",
+                FailureKind::Agent,
+            ),
+            (
+                "{\"httpConnectionFailed\":{\"httpStatusCode\":401}}",
+                FailureKind::Auth,
+            ),
+            ("\"other\"", FailureKind::Auth),
+        ] {
+            let events = feed(&[&format!(
+                "{{\"method\":\"turn/completed\",\"params\":{{\"turn\":{{\"status\":\"failed\",\"error\":{{\"message\":\"bad API key\",\"codexErrorInfo\":{info}}}}}}}}}"
+            )]);
+            assert_eq!(events, vec![Event::failed(kind, "bad API key")], "{info}");
+        }
     }
 
     #[test]

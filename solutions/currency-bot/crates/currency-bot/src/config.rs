@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use home_config::LogLevel;
@@ -102,10 +101,6 @@ impl Config {
             log_level: LogLevel::parse(&trimmed("LOG_LEVEL").unwrap_or_default()),
         })
     }
-
-    pub fn healthcheck_address(&self) -> Result<SocketAddr, String> {
-        healthcheck_address(&self.http_addr)
-    }
 }
 
 #[derive(Debug, Error)]
@@ -175,22 +170,6 @@ pub fn normalize_listen(listen: &str) -> Result<String, String> {
         other => other,
     };
     Ok(format!("{host}:{port}"))
-}
-
-pub fn healthcheck_address(listen: &str) -> Result<SocketAddr, String> {
-    let Some((host, port)) = listen.rsplit_once(':') else {
-        return Err(format!("invalid listen address: {listen}"));
-    };
-    if port.parse::<u16>().is_err() {
-        return Err(format!("invalid listen address: {listen}"));
-    }
-    let host = match host.trim() {
-        "" | "0.0.0.0" | "[::]" | "::" => "127.0.0.1".to_owned(),
-        other => other.to_owned(),
-    };
-    format!("{host}:{port}")
-        .parse()
-        .map_err(|_| format!("invalid listen address: {listen}"))
 }
 
 #[cfg(test)]
@@ -305,18 +284,5 @@ mod tests {
         }
         assert!(normalize_listen("nope").is_err());
         assert!(normalize_listen(":not-a-port").is_err());
-    }
-
-    #[test]
-    fn healthcheck_uses_loopback() {
-        for (input, want) in [
-            (":8080", "127.0.0.1:8080"),
-            ("0.0.0.0:8080", "127.0.0.1:8080"),
-            ("[::]:8080", "127.0.0.1:8080"),
-            ("127.0.0.1:9090", "127.0.0.1:9090"),
-        ] {
-            assert_eq!(healthcheck_address(input).expect(input).to_string(), want);
-        }
-        assert!(healthcheck_address("nope").is_err());
     }
 }

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -112,6 +113,10 @@ pub fn spawn(
     (handle, events_rx)
 }
 
+const UNARY_TIMEOUT: Duration = Duration::from_secs(5);
+const RECONNECT_MIN: Duration = Duration::from_secs(1);
+const RECONNECT_MAX: Duration = Duration::from_secs(30);
+
 async fn run(
     config: CallConfig,
     downlink: Arc<dyn Downlink>,
@@ -119,7 +124,7 @@ async fn run(
     events: UnboundedSender<CallEvent>,
     phase: Rc<Cell<CallPhase>>,
 ) {
-    let signaling = match Signaling::new(&config) {
+    let signaling = match Signaling::new(&config, UNARY_TIMEOUT) {
         Ok(signaling) => signaling,
         Err(error) => {
             warn!("call: disabled: {error}");
@@ -137,9 +142,9 @@ async fn run(
         phase: &phase,
         downlink: &downlink,
     };
-    let mut backoff = Duration::from_secs(1);
+    let mut backoff = RECONNECT_MIN;
     loop {
-        match session(&ctx, &mut commands).await {
+        match session(&ctx, &mut commands, &mut backoff).await {
             Ok(()) => {}
             Err(error) => warn!("call: signaling: {error}"),
         }
@@ -154,7 +159,7 @@ async fn run(
                 }
             }
         }
-        backoff = (backoff * 2).min(Duration::from_secs(30));
+        backoff = (backoff * 2).min(RECONNECT_MAX);
     }
 }
 
@@ -167,22 +172,19 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     async fn apply(&self, actions: Vec<Action>, machine: &mut Machine, media: &mut Option<Media>) {
-        for action in actions {
+        let mut actions = VecDeque::from(actions);
+        while let Some(action) = actions.pop_front() {
             match action {
                 Action::Answer { call_id } => {
                     if let Err(error) = self.signaling.answer(&call_id).await {
                         warn!("call: answer failed: {error}");
-                        let _ = machine.media_failed();
-                        self.teardown(media);
-                        self.phase.set(CallPhase::Idle);
-                        let _ = self.events.send(CallEvent::Ended);
+                        actions.extend(machine.media_failed());
                     }
                 }
                 Action::Hangup { call_id, reason } => {
                     if let Err(error) = self.signaling.hangup(&call_id, reason).await {
                         debug!("call: hangup failed: {error}");
                     }
-                    self.teardown(media);
                 }
                 Action::Emit(event) => {
                     self.phase.set(machine.phase());
@@ -196,6 +198,10 @@ impl Ctx<'_> {
                 }
             }
         }
+    }
+
+    async fn fail_media(&self, machine: &mut Machine, media: &mut Option<Media>) {
+        self.apply(machine.media_failed(), machine, media).await;
     }
 
     fn teardown(&self, media: &mut Option<Media>) {
@@ -332,8 +338,8 @@ struct Media {
 }
 
 impl Media {
-    fn drive(&mut self) -> bool {
-        self.peer.handle_timeout(Instant::now());
+    fn drive(&mut self, now: Instant) -> bool {
+        self.peer.handle_timeout(now);
         let Ok((outputs, _deadline)) = self.peer.drain() else {
             return false;
         };
@@ -413,28 +419,29 @@ impl Media {
         );
     }
 
-    fn uplink(&mut self, pcm: &[i16]) {
+    fn uplink(&mut self, pcm: &[i16], now: Instant) -> bool {
         if !self.peer.is_connected() {
-            return;
+            return true;
         }
         self.upsampler.push(pcm);
         while let Some(frame) = self.upsampler.take_frame() {
             if let Some(packet) = self.codec.encode(&frame) {
-                let _ = self.peer.write_audio(&packet, Instant::now());
+                let _ = self.peer.write_audio(&packet, now);
             }
         }
-        self.peer.handle_timeout(Instant::now());
-        let _ = self.peer.drain();
+        self.drive(now)
     }
 }
 
-async fn session(ctx: &Ctx<'_>, commands: &mut UnboundedReceiver<Cmd>) -> Result<(), SignalError> {
+async fn session(
+    ctx: &Ctx<'_>,
+    commands: &mut UnboundedReceiver<Cmd>,
+    backoff: &mut Duration,
+) -> Result<(), SignalError> {
     let _ = ctx.signaling.register("Колонка").await;
     let mut watch = ctx.signaling.watch().await?;
+    *backoff = RECONNECT_MIN;
     debug!("call: signaling stream open");
-    if let Ok(ice) = ctx.signaling.ice_config().await {
-        debug!("call: {} ICE servers configured", ice.ice_servers.len());
-    }
     let mut machine = Machine::new();
     let mut media: Option<Media> = None;
     let mut ring_deadline: Option<Instant> = None;
@@ -475,22 +482,23 @@ async fn session(ctx: &Ctx<'_>, commands: &mut UnboundedReceiver<Cmd>) -> Result
                         }
                     }
                     WatchMessage::Offer { call_id, sdp } => {
-                        match open_media(sdp, call_id).await {
-                            Ok((peer, answer, call_id)) => {
-                                ctx.signaling.send_sdp(&call_id, answer).await?;
+                        match open_media(&sdp).await {
+                            Ok((peer, answer)) => {
+                                if let Err(error) = ctx.signaling.send_sdp(&call_id, answer).await {
+                                    warn!("call: sending the media answer failed: {error}");
+                                    ctx.fail_media(&mut machine, &mut media).await;
+                                    continue;
+                                }
                                 let _ = ctx.signaling.send_ice_end(&call_id).await;
-                                if let Some(m) = new_media(peer, call_id) {
-                                    media = Some(m);
-                                } else {
+                                media = new_media(peer);
+                                if media.is_none() {
                                     warn!("call: opus codec unavailable");
-                                    let actions = machine.media_failed();
-                                    ctx.apply(actions, &mut machine, &mut media).await;
+                                    ctx.fail_media(&mut machine, &mut media).await;
                                 }
                             }
                             Err(error) => {
                                 debug!("call: media negotiation failed: {error}");
-                                let actions = machine.media_failed();
-                                ctx.apply(actions, &mut machine, &mut media).await;
+                                ctx.fail_media(&mut machine, &mut media).await;
                             }
                         }
                     }
@@ -512,8 +520,9 @@ async fn session(ctx: &Ctx<'_>, commands: &mut UnboundedReceiver<Cmd>) -> Result
                         if machine.phase() == CallPhase::Active
                             && !machine.muted()
                             && let Some(m) = &mut media
+                            && !m.uplink(&pcm, Instant::now())
                         {
-                            m.uplink(&pcm);
+                            ctx.fail_media(&mut machine, &mut media).await;
                         }
                     }
                     Cmd::Hangup => {
@@ -531,42 +540,35 @@ async fn session(ctx: &Ctx<'_>, commands: &mut UnboundedReceiver<Cmd>) -> Result
             packet = incoming, if media.is_some() => {
                 if let (Ok((packet, source, destination)), Some(m)) = (packet, media.as_mut()) {
                     m.peer.handle_input(&packet, source, destination);
-                    if !m.drive() {
-                        ctx.downlink.flush();
-                        let actions = machine.media_failed();
-                        ctx.apply(actions, &mut machine, &mut media).await;
+                    if !m.drive(Instant::now()) {
+                        ctx.fail_media(&mut machine, &mut media).await;
                     }
                 }
             }
             _ = ticker.tick() => {
                 let active = machine.phase() == CallPhase::Active;
                 let lost = media.as_mut().is_some_and(|m| {
-                    if !m.drive() {
+                    if !m.drive(Instant::now()) {
                         return true;
                     }
                     m.pump(ctx.downlink, active);
                     false
                 });
                 if lost {
-                    ctx.downlink.flush();
-                    let actions = machine.media_failed();
-                    ctx.apply(actions, &mut machine, &mut media).await;
+                    ctx.fail_media(&mut machine, &mut media).await;
                 }
             }
         }
     }
 }
 
-async fn open_media(
-    sdp: String,
-    call_id: String,
-) -> Result<(Peer, String, String), crate::rtc::PeerError> {
+async fn open_media(sdp: &str) -> Result<(Peer, String), crate::rtc::PeerError> {
     let mut peer = Peer::bind().await?;
-    let answer = peer.accept_offer(&sdp)?;
-    Ok((peer, answer, call_id))
+    let answer = peer.accept_offer(sdp)?;
+    Ok((peer, answer))
 }
 
-fn new_media(peer: Peer, _call_id: String) -> Option<Media> {
+fn new_media(peer: Peer) -> Option<Media> {
     debug!(
         "call: media opened (local port {}, jitter target {} ms)",
         peer.local_addr().port(),
@@ -593,13 +595,14 @@ fn new_media(peer: Peer, _call_id: String) -> Option<Media> {
 mod tests {
     use super::*;
     use crate::{CALL_RATE, FRAME_SAMPLES};
+    use std::cell::RefCell;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     #[derive(Default)]
     struct FakeDownlink {
         written: Mutex<Vec<i16>>,
-        flushed: Mutex<u32>,
         queued_ms: AtomicU32,
     }
 
@@ -625,7 +628,6 @@ mod tests {
         }
 
         fn flush(&self) {
-            *self.flushed.lock().unwrap() += 1;
             self.queued_ms.store(0, Ordering::Relaxed);
         }
 
@@ -761,12 +763,224 @@ mod tests {
         assert!(!handle.muted());
     }
 
-    #[test]
-    fn the_fake_downlink_records_pcm_and_flushes() {
-        let sink = Arc::new(FakeDownlink::default());
-        sink.write(&[1, 2, 3]);
-        sink.flush();
-        assert_eq!(*sink.written.lock().unwrap(), vec![1, 2, 3]);
-        assert_eq!(*sink.flushed.lock().unwrap(), 1);
+    #[tokio::test]
+    async fn a_disconnect_noticed_while_sending_the_microphone_ends_the_media() {
+        let (peer, _caller) = crate::rtc::tests::connected_pair().await;
+        let mut media = new_media(peer).unwrap();
+        let now = Instant::now();
+        assert!(media.uplink(&[0; crate::UPLINK_CHUNK], now));
+        let lost = (1..=60)
+            .map(|second| now + Duration::from_secs(second))
+            .any(|later| !media.uplink(&[0; crate::UPLINK_CHUNK], later));
+        assert!(lost, "the disconnect was dropped");
+    }
+
+    struct FakeServer {
+        url: String,
+        requests: Rc<RefCell<Vec<(String, String, Instant)>>>,
+        watch: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl FakeServer {
+        async fn start(silent: &'static [&'static str], keep_watch_open: bool) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let watch = Rc::new(RefCell::new(Vec::new()));
+            let (seen, events) = (Rc::clone(&requests), Rc::clone(&watch));
+            tokio::task::spawn_local(async move {
+                loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let (seen, events) = (Rc::clone(&seen), Rc::clone(&events));
+                    tokio::task::spawn_local(async move {
+                        let (method, body) = read_request(&mut stream).await;
+                        seen.borrow_mut()
+                            .push((method.clone(), body, Instant::now()));
+                        if silent.contains(&method.as_str()) {
+                            return std::future::pending().await;
+                        }
+                        let reply = if method == "Watch" {
+                            let mut reply = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\
+                                content-type: application/connect+json\r\n\r\n"
+                                .to_vec();
+                            reply.extend_from_slice(&events.borrow());
+                            reply
+                        } else {
+                            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\
+                                content-type: application/json\r\ncontent-length: 2\r\n\r\n{}"
+                                .to_vec()
+                        };
+                        stream.write_all(&reply).await.unwrap();
+                        if method == "Watch" && keep_watch_open {
+                            std::future::pending::<()>().await;
+                        }
+                    });
+                }
+            });
+            Self {
+                url,
+                requests,
+                watch,
+            }
+        }
+
+        fn send(&self, event: &str) {
+            let mut watch = self.watch.borrow_mut();
+            watch.push(0);
+            watch.extend_from_slice(&u32::try_from(event.len()).unwrap().to_be_bytes());
+            watch.extend_from_slice(event.as_bytes());
+        }
+
+        fn config(&self) -> CallConfig {
+            let dir = std::env::temp_dir().join(format!(
+                "pulsar-call-server-{}-{}",
+                std::process::id(),
+                self.url.rsplit(':').next().unwrap()
+            ));
+            let token = dir.join("token");
+            crate::config::write_token(&token, "secret").unwrap();
+            let config = CallConfig::load(&self.url, &token, None).unwrap().unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            config
+        }
+
+        fn times(&self, method: &str) -> Vec<Instant> {
+            self.requests
+                .borrow()
+                .iter()
+                .filter(|(name, ..)| name == method)
+                .map(|(.., at)| *at)
+                .collect()
+        }
+
+        fn body(&self, method: &str) -> Option<String> {
+            self.requests
+                .borrow()
+                .iter()
+                .find(|(name, ..)| name == method)
+                .map(|(_, body, _)| body.clone())
+        }
+    }
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> (String, String) {
+        let mut data = Vec::new();
+        loop {
+            let mut chunk = [0; 4096];
+            let n = stream.read(&mut chunk).await.unwrap();
+            data.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&data).to_ascii_lowercase();
+            let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                assert!(n > 0, "request cut short");
+                continue;
+            };
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map(|value| value.parse::<usize>().unwrap());
+            if n > 0 && !length.map_or_else(|| body.ends_with("0\r\n\r\n"), |l| body.len() >= l) {
+                continue;
+            }
+            let raw = String::from_utf8_lossy(&data).into_owned();
+            let path = raw.split(' ').nth(1).unwrap();
+            let method = path.rsplit('/').next().unwrap().to_owned();
+            return (method, raw.split_once("\r\n\r\n").unwrap().1.to_owned());
+        }
+    }
+
+    const RINGING: &str = r#"{"call":{"call":{"id":"c1","state":"CALL_STATE_RINGING"}}}"#;
+
+    async fn with_session<T>(
+        server: &FakeServer,
+        test: impl AsyncFnOnce(UnboundedSender<Cmd>, UnboundedReceiver<CallEvent>) -> T,
+    ) -> T {
+        let signaling = Signaling::new(&server.config(), Duration::from_millis(300)).unwrap();
+        let (events, events_rx) = unbounded_channel();
+        let (commands, mut commands_rx) = unbounded_channel();
+        let downlink: Arc<dyn Downlink> = Arc::new(FakeDownlink::default());
+        let ctx = Ctx {
+            signaling: &signaling,
+            events: &events,
+            phase: &Rc::new(Cell::new(CallPhase::Idle)),
+            downlink: &downlink,
+        };
+        let mut backoff = RECONNECT_MIN;
+        tokio::select! {
+            result = session(&ctx, &mut commands_rx, &mut backoff) => {
+                panic!("the session ended: {result:?}")
+            }
+            value = tokio::time::timeout(Duration::from_secs(10), test(commands, events_rx)) => {
+                value.expect("the session is stuck")
+            }
+        }
+    }
+
+    async fn requested(server: &FakeServer, method: &str) -> String {
+        loop {
+            if let Some(body) = server.body(method) {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hangup_ends_the_call_before_a_silent_server_answers() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let server = FakeServer::start(&["Hangup"], true).await;
+                server.send(RINGING);
+                with_session(&server, async |commands, mut events| {
+                    assert!(matches!(
+                        events.recv().await,
+                        Some(CallEvent::Incoming { .. })
+                    ));
+                    commands.send(Cmd::Hangup).unwrap();
+                    assert_eq!(events.recv().await, Some(CallEvent::Ended));
+                    assert_eq!(server.times("Hangup").len(), 0);
+                    requested(&server, "Hangup").await;
+                })
+                .await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_answer_ends_the_call_and_tells_the_server() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let server = FakeServer::start(&["Answer"], true).await;
+                server.send(RINGING);
+                with_session(&server, async |_commands, mut events| {
+                    assert!(matches!(
+                        events.recv().await,
+                        Some(CallEvent::Incoming { .. })
+                    ));
+                    assert_eq!(events.recv().await, Some(CallEvent::Ended));
+                    let hangup = requested(&server, "Hangup").await;
+                    assert!(hangup.contains("END_REASON_UNREACHABLE"), "{hangup}");
+                })
+                .await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_session_that_opened_resets_the_reconnect_delay() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let server = FakeServer::start(&[], false).await;
+                let (_commands, commands_rx) = unbounded_channel();
+                let (events, _events_rx) = unbounded_channel();
+                let service = run(
+                    server.config(),
+                    Arc::new(FakeDownlink::default()),
+                    commands_rx,
+                    events,
+                    Rc::new(Cell::new(CallPhase::Idle)),
+                );
+                let _ = tokio::time::timeout(Duration::from_millis(2_800), service).await;
+                assert_eq!(server.times("Watch").len(), 3);
+            })
+            .await;
     }
 }

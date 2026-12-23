@@ -51,27 +51,26 @@ internal const val LIVE_STOP_MILLIS = 5_000L
 internal const val FAILURE_UNAUTHORIZED = "chat_unauthorized"
 internal const val FAILURE_NOT_SENT = "chat_not_sent"
 
-private val PERMANENT_SEND_CODES = setOf(
-    "chat_text_empty",
-    "chat_text_too_long",
-    "chat_client_id_invalid",
-    "chat_reply_not_found",
-    "chat_attachment_too_large",
-    "chat_attachment_unsupported",
-    "chat_attachment_not_found",
-    "chat_too_many_attachments",
-    "chat_voice_format",
-)
+private const val HTTP_NOT_FOUND = 404
+private const val HTTP_REQUEST_TIMEOUT = 408
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private val CLIENT_ERRORS = 400..499
+private val TEMPORARY_CLIENT_ERRORS = setOf(HTTP_REQUEST_TIMEOUT, HTTP_TOO_MANY_REQUESTS)
 
 internal const val FAILURE_FILE_MISSING = "chat_attachment_missing"
 
 internal fun RemoteFailure.sendFailureKey(): String? = when (this) {
     is RemoteFailure.Offline, RemoteFailure.Timeout, is RemoteFailure.Tls, is RemoteFailure.ProtocolFailure -> null
-    is RemoteFailure.Server -> reason.takeIf { it in PERMANENT_SEND_CODES }
+    is RemoteFailure.Server -> rejectionKey()
     RemoteFailure.Unauthorized -> FAILURE_UNAUTHORIZED
     is RemoteFailure.ModuleForbidden -> FAILURE_UNAUTHORIZED
     is RemoteFailure.Storage -> reason.sendFailureKey()
     RemoteFailure.NotConfigured, RemoteFailure.RemoteConfig, is RemoteFailure.Validation -> FAILURE_NOT_SENT
+}
+
+private fun RemoteFailure.Server.rejectionKey(): String? {
+    val permanent = httpStatus in CLIENT_ERRORS && httpStatus !in TEMPORARY_CLIENT_ERRORS
+    return if (permanent) reason.ifEmpty { FAILURE_NOT_SENT } else null
 }
 
 private fun StorageReason.sendFailureKey(): String = when (this) {
@@ -86,6 +85,8 @@ internal interface ChatRepository {
 
     suspend fun loadOlder()
 
+    suspend fun loadBackTo(messageId: String): Boolean
+
     fun send(text: String, replyTo: ChatQuote?, attachments: List<LocalAttachment> = emptyList())
 
     fun retryOutgoing(clientId: String)
@@ -98,7 +99,7 @@ internal interface ChatRepository {
 
     suspend fun act(messageId: String, action: String, text: String? = null): Outcome<Unit>
 
-    suspend fun commands(): List<ChatCommand>
+    suspend fun commands(): Outcome<List<ChatCommand>>
 
     suspend fun runWatch(): Outcome<ChatRunResult>
 }
@@ -114,6 +115,7 @@ internal class LiveChatRepository(
 
     private val state = MutableStateFlow(ChatTimeline())
     private val flushLock = Mutex()
+    private val olderLock = Mutex()
     private val restoreLock = Mutex()
     private var restored = false
 
@@ -137,14 +139,22 @@ internal class LiveChatRepository(
     }
 
     override suspend fun loadOlder() {
-        val current = state.value
-        val oldest = current.oldestSeq ?: return
-        if (!current.hasMore || current.loadingOlder) return
-        state.update { it.copy(loadingOlder = true) }
-        when (val page = client.page(sessionId, before = oldest, limit = CHAT_PAGE_SIZE)) {
-            is Outcome.Success -> state.update { it.withOlder(page.value) }
-            is Outcome.Failure -> state.update { it.copy(loadingOlder = false) }
+        if (!olderLock.isLocked) olderLock.withLock { loadOlderPage() }
+    }
+
+    override suspend fun loadBackTo(messageId: String): Boolean = olderLock.withLock {
+        while (state.value.messages.none { it.id == messageId }) {
+            if (!loadOlderPage()) return false
         }
+        true
+    }
+
+    private suspend fun loadOlderPage(): Boolean {
+        val oldest = state.value.takeIf { it.hasMore }?.oldestSeq ?: return false
+        state.update { it.copy(loadingOlder = true) }
+        val page = client.page(sessionId, before = oldest, limit = CHAT_PAGE_SIZE)
+        state.update { if (page is Outcome.Success) it.withOlder(page.value) else it.copy(loadingOlder = false) }
+        return page is Outcome.Success
     }
 
     override fun send(text: String, replyTo: ChatQuote?, attachments: List<LocalAttachment>) {
@@ -161,8 +171,12 @@ internal class LiveChatRepository(
     }
 
     override fun discardOutgoing(clientId: String) {
+        val discarded = state.value.outbox.filter { it.clientId == clientId }
         state.update { it.remove(clientId) }
-        scope.launch { persist() }
+        scope.launch {
+            persist()
+            deleteFiles(discarded)
+        }
     }
 
     override suspend fun retryReply(id: String): Outcome<Unit> = when (val result = client.retry(id)) {
@@ -181,9 +195,10 @@ internal class LiveChatRepository(
             is Outcome.Failure -> result
         }
 
-    override suspend fun commands(): List<ChatCommand> = when (val result = client.commands(sessionId)) {
-        is Outcome.Success -> result.value
-        is Outcome.Failure -> emptyList()
+    override suspend fun commands(): Outcome<List<ChatCommand>> {
+        val result = client.commands(sessionId)
+        val unsupported = ((result as? Outcome.Failure)?.failure as? RemoteFailure.Server)?.httpStatus == HTTP_NOT_FOUND
+        return if (unsupported) Outcome.Success(emptyList()) else result
     }
 
     override suspend fun runWatch(): Outcome<ChatRunResult> = client.runSessionWatch(sessionId)
@@ -240,7 +255,7 @@ internal class LiveChatRepository(
         val ids = next.attachments.mapNotNull { it.uploadedId }
         val request = ChatSendRequest(sessionId, next.clientId, next.text, next.replyTo?.id, ids)
         return when (val result = client.send(request)) {
-            is Outcome.Success -> 0L.also { delivered(result.value) }
+            is Outcome.Success -> 0L.also { delivered(next, result.value) }
             is Outcome.Failure -> undelivered(next, result.failure, failures)
         }
     }
@@ -256,9 +271,22 @@ internal class LiveChatRepository(
         persist()
     }
 
-    private suspend fun delivered(sent: ChatSent) {
+    private suspend fun delivered(next: Outgoing, sent: ChatSent) {
         state.update { it.accept(sent) }
         persist()
+        deleteFiles(listOf(next))
+    }
+
+    private suspend fun deleteFiles(messages: List<Outgoing>) = withContext(clock.io) {
+        messages.flatMap { it.attachments }.forEach { File(it.path).delete() }
+    }
+
+    suspend fun clear() {
+        restoreOutbox()
+        val abandoned = state.value.outbox
+        state.update { it.copy(outbox = emptyList()) }
+        persist()
+        deleteFiles(abandoned)
     }
 
     private suspend fun undelivered(next: Outgoing, failure: RemoteFailure, failures: Long): Long {

@@ -279,7 +279,7 @@ Implications for the build:
 - No TURN/STUN: the phone initiates ICE, the speaker answers as the `controlled` agent, the phone's
   candidate arrives peer-reflexive.
 - The downlink delay limit is dmix, not the network. So `pulsar-call` outputs the far side's voice on
-  a separate `Call` channel (`pulsar-playback`, 5 ms period, 30 ms buffer) and does not use the
+  a separate `Call` channel (`pulsar-playback`, 5 ms period, 50 ms buffer) and does not use the
   ANNOUNCE policy with its 200 ms prime. The resulting "network + buffer" delay on the station is on
   the order of 124-160 ms dmix plus a 40-100 ms jitter buffer; the `CallTuning` / `JitterBuffer`
   parameters stay configurable, and a live acceptance is a separate step with the owner's consent.

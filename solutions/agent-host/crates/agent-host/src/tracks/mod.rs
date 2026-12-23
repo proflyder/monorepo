@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use home_chat::palette::{HeaderAction, HeaderActionKind, HeaderKind, SessionHeader, StatusCount};
 
 use home_chat::{Chat, SystemSession};
+use home_secret::Token;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -282,7 +283,7 @@ pub fn card_view(track: &Track, now: i64, actions: &[(String, String)]) -> home_
         ],
     );
     let next = track.next_step.trim();
-    let open = TrackStatus::OPEN.contains(&track.status);
+    let open = TrackStatus::OPEN.contains(&track.status) || !actions.is_empty();
     home_chat::model::Card {
         title: shown_title(track).to_owned(),
         meta: Some(meta),
@@ -359,12 +360,21 @@ pub struct Tracks {
     pub store: TrackStore,
     host: Arc<Host>,
     chat: Arc<Chat>,
-    pub(crate) token: String,
+    pub(crate) token: Token,
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
-    syncing: AtomicBool,
+    syncing: Arc<AtomicBool>,
+    interrupted: Mutex<Vec<Worker>>,
     resolving: tokio::sync::Mutex<()>,
     github_run: Mutex<Option<github::ResolverRun>>,
+}
+
+struct Syncing(Arc<AtomicBool>);
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Tracks {
@@ -398,14 +408,16 @@ impl Tracks {
             home_chat::model::SessionKind::Watch,
         )
         .map_err(|key| anyhow::anyhow!("tracks: {}", key.as_str()))?;
+        let interrupted = store.starting_workers()?;
         Ok(Arc::new(Self {
             store,
             host,
             chat,
-            token,
+            token: Token::new(token),
             clock,
             delivery: Mutex::new(None),
-            syncing: AtomicBool::new(false),
+            syncing: Arc::default(),
+            interrupted: Mutex::new(interrupted),
             resolving: tokio::sync::Mutex::new(()),
             github_run: Mutex::new(None),
         }))
@@ -429,7 +441,11 @@ impl Tracks {
 
     #[must_use]
     pub fn card_actions(&self, track: &Track) -> Vec<(String, String)> {
-        let mut actions = Self::actions(track);
+        let mut actions = if track.status == TrackStatus::Done {
+            Vec::new()
+        } else {
+            Self::actions(track)
+        };
         actions.extend(self.worker_actions(track));
         actions
     }
@@ -532,8 +548,27 @@ impl Tracks {
         self.chat.publish_header(self.header());
     }
 
-    pub async fn sync(&self) -> usize {
-        self.syncing.store(true, Ordering::SeqCst);
+    fn begin_sync(&self) -> Option<Syncing> {
+        let idle = !self.syncing.swap(true, Ordering::SeqCst);
+        idle.then(|| Syncing(Arc::clone(&self.syncing)))
+    }
+
+    pub async fn sync(&self) -> Option<usize> {
+        let syncing = self.begin_sync()?;
+        Some(self.sync_reserved(syncing).await)
+    }
+
+    #[must_use]
+    pub fn start_sync(self: &Arc<Self>) -> bool {
+        let Some(syncing) = self.begin_sync() else {
+            return false;
+        };
+        let tracks = Arc::clone(self);
+        tokio::spawn(async move { tracks.sync_reserved(syncing).await });
+        true
+    }
+
+    async fn sync_reserved(&self, syncing: Syncing) -> usize {
         self.publish_header();
         self.resolve_github().await;
         let notice = self
@@ -542,7 +577,7 @@ impl Tracks {
             .err()
             .map(|reason| fill(text::SOURCES_UNCHECKED_TEXT, &[("reason", reason.trim())]));
         let shown = self.sync_cards(notice).await;
-        self.syncing.store(false, Ordering::SeqCst);
+        drop(syncing);
         self.publish_header();
         shown
     }
@@ -627,6 +662,7 @@ impl Tracks {
                 track_context(track)
             ),
             shown: Some(label.to_owned()).filter(|label| !label.trim().is_empty()),
+            channel: None,
         }
     }
 
@@ -646,7 +682,14 @@ impl Tracks {
                 &track,
             ))),
             CLOSE_ACTION => {
-                self.store.close(&track.id, None, now).ok()?;
+                let closed = self.store.close(&track.id, None, now).ok()?;
+                let actions = self.worker_actions(&closed);
+                if !actions.is_empty() {
+                    return Some(Pressed::Swap {
+                        actions,
+                        note: Some(fill(text::CLOSED_WITH_WORKER_TEXT, &[("id", &track.id)])),
+                    });
+                }
                 Some(Pressed::Notice(fill(
                     text::CLOSED_TEXT,
                     &[("id", &track.id)],
@@ -659,12 +702,12 @@ impl Tracks {
                 self.store
                     .set_reply_state(&track.id, ReplyState::Sent, now)
                     .ok()??;
-                self.host.route_next_turn(SESSION, REPLY_CHANNEL);
                 Some(Pressed::Turn(WatchTurn {
                     session: SESSION.to_owned(),
                     label: watch::text::SEND_LABEL_STARTED.to_owned(),
                     text: watch::send_turn_text(&reply),
                     shown: Some(watch::text::SEND_LABEL_STARTED.to_owned()),
+                    channel: Some(REPLY_CHANNEL.to_owned()),
                 }))
             }
             SKIP_ACTION => {

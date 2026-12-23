@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_host::api::{ApiState, PROBE_HEADER, router};
-use agent_host::fake::FakeRunner;
+use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
 use agent_host::store::Store;
-use agent_host::{InstanceConfig, Runner};
+use agent_host::{Event, FailureKind, InstanceConfig, Runner};
 use serde_json::{Value, json};
 
 const KEY: &str = "shared-key";
@@ -521,4 +521,76 @@ async fn an_instance_without_alerts_has_no_alerts_session_or_webhook() {
         .map(|session| session["id"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(ids, ["speaker"]);
+}
+
+fn failing(kind: FailureKind) -> FakeReply {
+    FakeReply::Events(vec![
+        Event::TextDelta {
+            text: "Включаю".to_owned(),
+        },
+        Event::failed(kind, "boom"),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_voice_turn_names_the_cause_even_after_partial_text() {
+    let fake = FakeRunner::new();
+    let server = start_on(Arc::clone(&fake) as Arc<dyn Runner>, 6, false).await;
+    for kind in [FailureKind::Auth, FailureKind::RateLimited] {
+        fake.script(failing(kind));
+        assert_eq!(speak(&server, "свет", false).await, kind.text());
+    }
+    fake.script(failing(FailureKind::Timeout));
+    let streamed = http()
+        .post(format!("{}/v1/chat/completions", server.base))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(
+            json!({ "stream": true, "messages": [{ "role": "user", "content": "свет" }] })
+                .to_string(),
+        )
+        .send()
+        .await
+        .expect("completion")
+        .text()
+        .await
+        .expect("text");
+    let spoken: String = streamed
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .filter_map(|chunk| {
+            chunk["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(spoken, format!("Включаю\n{}", FailureKind::Timeout.text()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_rotation_keeps_the_recap_and_a_good_one_drops_the_old_session() {
+    let fake = FakeRunner::new();
+    let server = start_on(Arc::clone(&fake) as Arc<dyn Runner>, 2, false).await;
+    speak(&server, "раз", false).await;
+    speak(&server, "два", false).await;
+    let first = server.host.runner_session("speaker").expect("session");
+    fake.script(FakeReply::FailBeforeInit("no process".to_owned()));
+    assert_eq!(
+        speak(&server, "три", false).await,
+        FailureKind::Agent.text()
+    );
+    assert!(server.host.runner_session("speaker").is_some());
+    let next = speak(&server, "четыре", false).await;
+    assert!(
+        next.starts_with("new: Earlier conversation:\nuser: два"),
+        "{next}"
+    );
+    assert!(next.ends_with("\n\nчетыре"), "{next}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while server.host.runner_session("speaker").is_some() || fake.session(&first).is_some() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(server.host.runner_session("speaker-g1").is_some());
 }

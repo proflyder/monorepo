@@ -45,7 +45,7 @@ internal class ChatSessionsPagerFragment :
 
     override fun onEvent(event: ChatSessionsEvent) {
         when (event) {
-            is ChatSessionsEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            is ChatSessionsEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId, viewModel.state.value.choice.selectedId)))
             is ChatSessionsEvent.Failure -> showFailure(event.failure)
         }
     }

@@ -292,12 +292,11 @@ impl Peer {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::codec::Codec as _;
 
-    #[tokio::test]
-    async fn two_peers_connect_and_exchange_audio_frames() {
+    pub async fn connected_pair() -> (Peer, Peer) {
         let mut caller = Peer::bind_loopback().await.unwrap();
         let mut callee = Peer::bind_loopback().await.unwrap();
 
@@ -342,11 +341,15 @@ mod tests {
             caller_connected && callee_connected,
             "ICE/DTLS did not converge in the loopback test (caller={caller_connected} callee={callee_connected})"
         );
+        pump(&mut caller);
+        pump(&mut callee);
+        (callee, caller)
+    }
 
-        caller_connected |= pump(&mut caller);
-        callee_connected |= pump(&mut callee);
-        let _ = (caller_connected, callee_connected);
-
+    #[tokio::test]
+    async fn two_peers_connect_and_exchange_audio_frames() {
+        let (mut callee, mut caller) = connected_pair().await;
+        let callee_rx = callee.receiver();
         let mut codec = crate::codec::OpusCodec::new().unwrap();
         let frame = codec
             .encode(&vec![0i16; crate::FRAME_SAMPLES])

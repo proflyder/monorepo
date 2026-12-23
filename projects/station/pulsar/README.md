@@ -74,7 +74,7 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 
 | Entity | What it does |
 |---|---|
-| Assist satellite | Voice assistant: activation phrases "Alisa" / "Yandex", timers, announcements (`assist_satellite.announce`), dialog continuation |
+| Assist satellite | Voice assistant: activation phrases "Ricardo" (default) / "Alisa" / "Yandex", timers, announcements (`assist_satellite.announce`), dialog continuation |
 | Media player | Media and TTS playback, volume, mute (full silence: music, answers, announcements and speaker sounds); on a network drop the stream reconnects (3 attempts) from the same point; visible in Music Assistant through the "Home Assistant" provider |
 | Switch "Microphones" | Microphones: on means the speaker listens, off means it does not (mute from HA or by the case button). The entity was formerly "Mute microphones" with the opposite polarity. "Off" sets the HA mute, "on" clears it unless the button mute is active. While the button holds the mute, "on" from HA has no effect: the speaker reports "off" at once. If the microphones are off only from HA, the mute button must be pressed twice: the first press enables the button mute, the second clears it and the HA mute too (Mini: see [Mini](#mini)) |
 | Switch "Clock on display" | Clock on the front panel |
@@ -94,11 +94,15 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 | Number "Microphone gain" | Gain applied to the request audio before sending to HA, 0-40 dB in steps of 1, default 34 (the former level; on Midi and Lite 2 output 9 = output 6 x 50), so an update does not change the STT stream. HA receives the stock main recognition channel (`VQE_OMNI`); on Mini 1, where the gained channel clips, set 0. Takes effect at once, clearing the pre-roll on change; persisted across restarts |
 | Number "Follow-up duration" | How long to wait for the next utterance when HA continues the conversation after an answer: 0-10 s, default 10; 0 means do not listen for a continuation |
 | Switch "Voice indication" | Show "listening / thinking / answering" on the ring and clock (error and timer ring are always shown) |
+| Select "Voice color" | Color of the listening and answering ring: Violet (stock) or Blue |
+| Select "Thinking sound" | A looped cue while the assistant thinks: Off (default), Triplet, Knock, Bamboo, Radar, Pixel, Rise |
+| Switch "Wake: запись событий" (record wake events) | Keeps audio of wake word events for the training data set ([RICARDO.md](RICARDO.md)) |
+| Switch "Wake: тестовый режим (без ответа)" (dry run) | The wake word is detected and recorded, but the speaker does not answer |
 | Select "Case color" | Color correction for the case fabric (stock-firmware matrices from `/system/vendor/quasar/ledconfigs`); None means no correction; if there are no matrices (the Mini has none, and on some Mini 2 firmware the directory is empty), the entity is not published, on any model |
 | Action `led_show` | `esphome.<device>_led_show` (`effect`, `color`, `seconds`): briefly show an effect (or a solid color with an empty `effect`) in color `#RRGGBB` (empty means white) at full brightness over the lamp and light show; the speaker's transient cues (volume, assistant, timer, the brief microphone-switch cue) show over it; `seconds` ≤ 0 means 5 s, max 3600; empty `effect` and `color` clear the show |
 | Binary sensor "Hardware mic mute" | The hardware microphone switch on the case (none on the Mini): `on` means the microphones are off by the button. The latch cuts the microphone audio in hardware; software cannot turn them on. So after a button press only the button turns them back on, a hardware privacy guarantee; HA and the app show the reason |
 | Sensor "Illuminance" | Light sensor, lux |
-| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard but Sendspin does not offer it |
+| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard, Sendspin does not offer it and Home Assistant is connected |
 | Button "Restart" | Restart the daemon on the speaker |
 | Update "Firmware" | A new pulsar version from GHCR: "Install" in HA (see [Update from Home Assistant](#update-from-home-assistant)) |
 | Switch "Auto update" | Install new versions automatically (off by default) |
@@ -459,8 +463,13 @@ only bridges participants and carries no media.
   ("Alisa"/"Ricardo" and local commands) are off, and music and Sendspin are paused.
 - Microphone: the echo-cleaned VQE stream goes to the caller. The speaker mute (button or HA)
   silences only the uplink: the caller is still heard; the mute shows on the ring.
+- A call that arrives during a voice request or an answer ends it. A ringing timer goes quiet for the
+  call and rings again after it.
 - The case action button hangs up. The phone hanging up also ends the call.
-- After the call everything returns: spotters, music, the normal ring.
+- After the call everything returns: spotters, the normal ring, and the music, from the source that
+  was playing before the call.
+- A lost audio connection ends the call on the speaker and on the server. When the signaling
+  connection drops, the speaker reconnects after 1 s, then after longer pauses, up to 30 s.
 - Call audio is recorded nowhere; the logs hold only state events, no SDP or media.
 
 The call is enabled by provisioning, without editing `state.conf` (next to it, directory
@@ -583,7 +592,7 @@ yields `bazel-bin/projects/station/pulsar/satellite/pulsar` (stripped) and `puls
 copy them to `satellite/build/<arch>/`. `--version` prints the version from `VERSION` passed via
 `--define=pulsar_version`.
 
-For the Ricardo profile put the model in `satellite/wakewords/ru_ricardo_mww.tflite` (instructions
+For the Ricardo profile put the model and its manifest in `satellite/wakewords/ru_ricardo_mww.{tflite,json}` (instructions
 and SHA-256 in `satellite/wakewords/README.md`). The installer copies it to
 `/data/pulsar/wakewords/` with a hash check.
 
@@ -600,12 +609,8 @@ Zigbee SDK and toolchain (sha256-checked) and writes `radio/out/zigbee-coordinat
 `radio/out/zigbee-router.ybl`; the installer copies them to the Midi if built. The release archives
 already include them.
 
-pulsar lives in the monorepo: a PR to `develop` builds both architectures and the Zigbee module
-firmware through GitHub Actions and publishes `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` with
-provenance. A merge to `develop` with a new `VERSION` only promotes that digest to the `<VERSION>`
-and `:latest` tags (`pulsar-<arch>.bin`, `zigbee-*.ybl`, `SHA256SUMS`); after approval in the
-`Station` Environment, `deploy-station` rolls it out through Home Assistant; there is no rebuild.
-GitHub Releases and tags are unused; the `.debug` files stay workflow artifacts for crash reports.
+CI builds and releases pulsar from the monorepo: [docs/development.md](docs/development.md#ci-and-releases).
+The `.debug` files stay workflow artifacts for crash reports.
 
 ## Control
 
@@ -651,13 +656,12 @@ The detector still runs for the log and the metrics. Each run logs one line: `li
 local|ha|limit|no_speech|abort, run wake|followup|button|conversation, last voice … ms ago,
 reference …, noise …`.
 
-Access to the music feature stream (port 8929) is the `motion_allow=` key in `state.conf`:
-comma-separated addresses, empty by default, which allows loopback only. The value is set by the
-deploy: `_station-deploy.yml` takes `motion_allow` from `secret/ci/deploy-station` and after install
-writes it into the HA text entity `..._motion_allow_list` of the same device as the update entity
-(found via `/api/template`) (`ha_firmware_deploy.py --motion-allow`), then waits for the station to
-report the same value. The list applies to new connections at once, without a restart. The process
-variable `PULSAR_MOTION_ALLOW` overrides the file for one run.
+Access to the music feature stream (port 8929) and the metrics (port 9101) is the `motion_allow=` key in `state.conf`:
+comma-separated addresses, empty by default, which allows loopback only. `station-updater`
+([README](../../home/kubernetes/station-updater/README.md)) writes it into the HA text entity
+`..._motion_allow_list` of the same device as the update entity and waits for the station to report
+the same value. The list applies to new connections at once, without a restart. The process variable
+`PULSAR_MOTION_ALLOW` overrides the file for one run.
 
 ### API encryption
 
@@ -717,13 +721,14 @@ armhf build.
 The daemon exports metrics in Prometheus text format:
 
 ```bash
-curl -s http://<speaker-address>:9101/metrics
+ssh root@<speaker-address> wget -qO- http://127.0.0.1:9101/metrics
 ```
 
 The port is `9101` (the base, as in `pulsar_metrics::DEFAULT_PORT`; `PULSAR_PORT_OFFSET` shifts it
-with the station's other ports). It listens on `0.0.0.0`, without auth or TLS: a LAN endpoint for a
-home Prometheus, not to be published to the internet. There is no firewall on the speaker; if an
-inbound filter appears, allow `tcp/9101` only from the Prometheus address.
+with the station's other ports). There is no auth or TLS. It answers loopback and the addresses of
+the `motion_allow=` list (see the music feature stream above) and closes other connections at once:
+Prometheus and `ha-control` run on the same K3s node, so one list serves both ports. A request must
+arrive within 3 s.
 
 Exported (all names prefixed `pulsar_`):
 
@@ -761,7 +766,9 @@ Exported (all names prefixed `pulsar_`):
   `pulsar_call_packets_lost_total`, `pulsar_call_underrun_total`, `pulsar_call_overflow_total`.
 - **Wake word:** `pulsar_wake_detections_total`, `pulsar_wake_near_total` (rejected by threshold),
   `pulsar_wake_miss_total`, `pulsar_wake_labels_total{label="false|missed"}`, the histogram
-  `pulsar_wake_score`, `pulsar_wake_threshold`, `pulsar_wake_model_info{model,version}`.
+  `pulsar_wake_score`, `pulsar_wake_threshold`, `pulsar_wake_model_info{model,version}`,
+  `pulsar_wake_detector_failed` (1 while the detector is missing or failed; a failed one is
+  restarted every 30 s).
 
 Counters and histograms are atomic (`Relaxed`); the audio stream and call never block or allocate on
 them. The full name catalog is `satellite/crates/pulsar-metrics/src/catalog.rs`; the test
@@ -834,6 +841,8 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - The script is shared with other tooling and ends in an endless `while` loop: code after it never runs.
 - `publish-oci.sh`
   - Verify every layer against the uploaded SHA256SUMS before publishing, so a broken artifact never reaches the registry.
+  - Only a definitive "not found" means the version is free. Any other registry or auth error stops the job instead of risking an overwrite.
+  - A published version with the same SHA256SUMS is not pushed again, but `latest` still moves to it, so a job that failed halfway can be rerun.
 - `radio/ybl.c` — The `.ybl` container the Midi's radio bootloader takes (the format of `/system/vendor/quasar/zigbee/gateway.ybl`): the image as linked, whose header carries its size at 0x18, followed by the zlib CRC-32 of the image, LE.
 - `radio/common/board_cfg.h`
   - ZCL: the cluster modules are compiled because the stock zbhci command code refers to them.
@@ -843,7 +852,7 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - APS data: requests in flight are matched to their confirm by (source endpoint, APS counter). The stack confirms only to endpoint 0 and registered endpoints.
   - A Zigbee 3.0 trust center may require a joined device to replace the global link key within 15 s and drop it otherwise; Zigbee 1.2 devices (e.g. Xiaomi) never do. deCONZ does not require it either. BDB restores its default on every init (start, erase).
 - `radio/router/app_cfg.h` — The endpoint has Basic and Identify servers only: the router forwards, it has no application.
-- `satellite/crates/esphome-proto/api.proto` — Vendored reference copy of ESPHome's Native API schema, not compiled: the messages this server uses are written by hand in src/proto.rs (no protoc at build time).
+- `satellite/crates/esphome-proto/api.proto` — Vendored reference copy of ESPHome's Native API schema, not compiled: the messages this server uses are written by hand in src/pb/mod.rs, their numbers in src/pb/msg.rs (no protoc at build time).
   - Password authentication is removed in ESPHome 2026.1.0; these messages are kept for documentation but not processed. Use Noise encryption instead.
   - DeviceInfoResponse max_data_length values: name = 31, friendly_name = 120, mac_address = 17. Older peers that do not send the disconnect reason report DISCONNECT_REASON_UNSPECIFIED (0).
   - Only the subscribed client may change the tap mode; any other caller is refused with PORT_IN_USE, PROTOCOL with NOT_SUPPORTED when the port has no protocol-aware tap.

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result, anyhow};
-use tokio::sync::mpsc;
+use anyhow::{Context, Result};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tracing::{debug, warn};
 use zbus::{
     Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, object_server::SignalEmitter,
@@ -65,7 +67,7 @@ enum Source { Credential(CredentialField), Commit, Status }
 struct Inner { index: usize, uuid: String, flags: Vec<String>, source: Source, credentials: Arc<Credentials>, commit: mpsc::Sender<Vec<u8>>, connection: Option<Connection>, value: Mutex<Vec<u8>>, notifying: AtomicBool }
 
 #[derive(Clone)] #[rustfmt::skip]
-struct Characteristic { inner: Arc<Inner> }
+pub(crate) struct Characteristic { inner: Arc<Inner> }
 
 impl Characteristic {
     fn new(
@@ -87,6 +89,12 @@ impl Characteristic {
                 notifying: AtomicBool::new(false),
             }),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn detached_status() -> Arc<Self> {
+        let (commit, _) = mpsc::channel(1);
+        Self::new(None, CHARS[4], Arc::new(Credentials::default()), commit)
     }
 
     async fn emit(&self, value: &[u8]) {
@@ -254,28 +262,34 @@ impl Advertisement {
     fn release(&self) {}
 }
 
+pub(crate) type BluezFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub(crate) trait Bluez: Send + Sync {
+    fn owner(&self) -> BluezFuture<'_, Option<String>>;
+    fn publish_service(&self) -> BluezFuture<'_, Result<Arc<Characteristic>>>;
+    fn withdraw_service(&self) -> BluezFuture<'_, ()>;
+    fn advertise(&self) -> BluezFuture<'_, Result<()>>;
+    fn stop_advertising(&self) -> BluezFuture<'_, ()>;
+}
+
+#[derive(Default)]
+struct Published {
+    owner: Option<String>,
+    status: Option<Arc<Characteristic>>,
+}
+
 pub struct Ble {
-    commit: mpsc::Sender<Vec<u8>>,
-    credentials: Arc<Credentials>,
-    connection: OnceLock<Connection>,
+    bluez: Arc<dyn Bluez>,
+    published: AsyncMutex<Published>,
     advertising: AtomicBool,
-    status: Mutex<Option<Arc<Characteristic>>>,
 }
 
 impl Ble {
-    pub fn new(credentials: Arc<Credentials>, commit: mpsc::Sender<Vec<u8>>) -> Self {
+    pub(crate) fn new(bluez: Arc<dyn Bluez>) -> Self {
         Self {
-            commit,
-            credentials,
-            connection: OnceLock::new(),
+            bluez,
+            published: AsyncMutex::default(),
             advertising: AtomicBool::new(false),
-            status: Mutex::new(None),
-        }
-    }
-
-    pub fn set_connection(&self, connection: Connection) {
-        if self.connection.set(connection).is_err() {
-            warn!("D-Bus connection already set");
         }
     }
 
@@ -283,61 +297,47 @@ impl Ble {
         self.advertising.load(Ordering::SeqCst)
     }
 
-    fn connection(&self) -> Result<Connection> {
-        self.connection
-            .get()
-            .cloned()
-            .ok_or_else(|| anyhow!("no D-Bus connection"))
-    }
-
     pub(crate) async fn enable(&self) -> Result<()> {
-        let connection = self.connection()?;
+        let mut published = self.published.lock().await;
         if self.advertising() {
             return Ok(());
         }
-        if self.status.lock().is_ok_and(|status| status.is_none()) {
-            remove_gatt_objects(&connection).await;
-            self.export_gatt(&connection).await?;
+        if published.status.is_none() {
+            let owner = self.bluez.owner().await;
+            let status = self.bluez.publish_service().await?;
+            *published = Published {
+                owner,
+                status: Some(status),
+            };
         }
-        if let Ok(properties) =
-            zbus::fdo::PropertiesProxy::new(&connection, "org.bluez", "/org/bluez/hci0").await
-            && let Ok(interface) = zbus::names::InterfaceName::try_from("org.bluez.Adapter1")
-            && let Err(error) = properties
-                .set(interface, "Connectable", &Variant::Bool(true))
-                .await
-        {
-            warn!(%error, "set Connectable");
-        }
-        self.register_advertisement(&connection).await?;
+        drop(published);
+        self.bluez.advertise().await?;
         self.advertising.store(true, Ordering::SeqCst);
         Ok(())
     }
 
     pub(crate) async fn disable(&self) {
-        if !self.advertising.swap(false, Ordering::SeqCst) {
-            return;
+        let mut published = self.published.lock().await;
+        if self.advertising.swap(false, Ordering::SeqCst) {
+            self.bluez.stop_advertising().await;
         }
-        let connection = match self.connection() {
-            Ok(connection) => connection,
-            Err(error) => {
-                warn!(%error, "BLE disable without D-Bus connection");
-                return;
-            }
-        };
-        self.unregister_advertisement(&connection).await;
-        if self.status.lock().is_ok_and(|status| status.is_some()) {
-            self.unregister_gatt(&connection).await;
+        if published.status.is_some() {
+            self.bluez.withdraw_service().await;
         }
+        *published = Published::default();
+    }
+
+    pub(crate) async fn forget_after_bluez_restart(&self) -> bool {
+        let owner = self.published.lock().await.owner.clone();
+        if owner.is_none() || owner == self.bluez.owner().await {
+            return false;
+        }
+        self.disable().await;
+        true
     }
 
     pub(crate) async fn notify_status(&self, value: &[u8]) {
-        let status = match self.status.lock() {
-            Ok(status) => status.clone(),
-            Err(error) => {
-                warn!(%error, "GATT status lock poisoned");
-                None
-            }
-        };
+        let status = self.published.lock().await.status.clone();
         if let Some(characteristic) = status {
             if let Ok(mut current) = characteristic.inner.value.lock() {
                 current.clear();
@@ -348,20 +348,37 @@ impl Ble {
             }
         }
     }
+}
 
-    async fn export_gatt(&self, connection: &Connection) -> Result<()> {
-        let chars: Vec<_> = CHARS
-            .into_iter()
-            .map(|spec| {
-                Characteristic::new(
-                    Some(connection.clone()),
-                    spec,
-                    self.credentials.clone(),
-                    self.commit.clone(),
-                )
-            })
-            .collect();
-        let server = connection.object_server();
+pub(crate) struct BluezBus {
+    connection: Connection,
+    credentials: Arc<Credentials>,
+    commit: mpsc::Sender<Vec<u8>>,
+}
+
+impl BluezBus {
+    pub(crate) const fn new(
+        connection: Connection,
+        credentials: Arc<Credentials>,
+        commit: mpsc::Sender<Vec<u8>>,
+    ) -> Self {
+        Self {
+            connection,
+            credentials,
+            commit,
+        }
+    }
+
+    async fn export_service(&self) -> Result<Arc<Characteristic>> {
+        let chars = CHARS.map(|spec| {
+            Characteristic::new(
+                Some(self.connection.clone()),
+                spec,
+                self.credentials.clone(),
+                self.commit.clone(),
+            )
+        });
+        let server = self.connection.object_server();
         for characteristic in &chars {
             server
                 .at(
@@ -387,80 +404,107 @@ impl Ble {
             .at(object_path(APP_PATH), zbus::fdo::ObjectManager)
             .await
             .context("export object manager")?;
-        *self
-            .status
-            .lock()
-            .map_err(|_| anyhow!("GATT state poisoned"))? = chars.last().cloned();
-        GattManager1Proxy::new(connection)
+        GattManager1Proxy::new(&self.connection)
             .await?
-            .register_application(
-                ObjectPath::try_from(APP_PATH).expect("valid path"),
-                HashMap::new(),
-            )
-            .await?;
-        Ok(())
+            .register_application(object_path(APP_PATH), HashMap::new())
+            .await
+            .context("RegisterApplication")?;
+        let [.., status] = chars;
+        Ok(status)
     }
 
-    async fn unregister_gatt(&self, connection: &Connection) {
-        match GattManager1Proxy::new(connection).await {
-            Ok(manager) => {
-                if let Err(error) = manager
-                    .unregister_application(ObjectPath::try_from(APP_PATH).expect("valid path"))
-                    .await
-                {
-                    warn!(%error, "UnregisterApplication");
-                }
-            }
-            Err(error) => warn!(%error, "GattManager1 proxy"),
-        }
-        remove_gatt_objects(connection).await;
-        if let Ok(mut status) = self.status.lock() {
-            *status = None;
+    async fn make_connectable(&self) {
+        if let Ok(properties) =
+            zbus::fdo::PropertiesProxy::new(&self.connection, "org.bluez", "/org/bluez/hci0").await
+            && let Ok(interface) = zbus::names::InterfaceName::try_from("org.bluez.Adapter1")
+            && let Err(error) = properties
+                .set(interface, "Connectable", &Variant::Bool(true))
+                .await
+        {
+            warn!(%error, "set Connectable");
         }
     }
 
-    async fn register_advertisement(&self, connection: &Connection) -> Result<()> {
-        if let Err(error) = connection
+    async fn remove_advertisement(&self) {
+        if let Err(error) = self
+            .connection
             .object_server()
             .remove::<Advertisement, _>(object_path(ADV_PATH))
             .await
         {
             debug!(%error, "remove advertisement object");
         }
-        connection
-            .object_server()
-            .at(object_path(ADV_PATH), Advertisement)
-            .await
-            .context("export advertisement")?;
-        LeAdvertisingManager1Proxy::new(connection)
-            .await?
-            .register_advertisement(
-                ObjectPath::try_from(ADV_PATH).expect("valid path"),
-                HashMap::new(),
-            )
-            .await?;
-        Ok(())
+    }
+}
+
+impl Bluez for BluezBus {
+    fn owner(&self) -> BluezFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let bus = zbus::fdo::DBusProxy::new(&self.connection).await.ok()?;
+            let name = zbus::names::BusName::try_from("org.bluez").ok()?;
+            let owner = bus.get_name_owner(name).await.ok()?;
+            Some(owner.to_string())
+        })
     }
 
-    async fn unregister_advertisement(&self, connection: &Connection) {
-        match LeAdvertisingManager1Proxy::new(connection).await {
-            Ok(manager) => {
-                if let Err(error) = manager
-                    .unregister_advertisement(ObjectPath::try_from(ADV_PATH).expect("valid path"))
-                    .await
-                {
-                    warn!(%error, "UnregisterAdvertisement");
-                }
+    fn publish_service(&self) -> BluezFuture<'_, Result<Arc<Characteristic>>> {
+        Box::pin(async move {
+            remove_gatt_objects(&self.connection).await;
+            let exported = self.export_service().await;
+            if exported.is_err() {
+                remove_gatt_objects(&self.connection).await;
             }
-            Err(error) => warn!(%error, "LEAdvertisingManager1 proxy"),
-        }
-        if let Err(error) = connection
-            .object_server()
-            .remove::<Advertisement, _>(object_path(ADV_PATH))
-            .await
-        {
-            debug!(%error, "remove advertisement object");
-        }
+            exported
+        })
+    }
+
+    fn withdraw_service(&self) -> BluezFuture<'_, ()> {
+        Box::pin(async move {
+            match GattManager1Proxy::new(&self.connection).await {
+                Ok(manager) => {
+                    if let Err(error) = manager.unregister_application(object_path(APP_PATH)).await
+                    {
+                        warn!(%error, "UnregisterApplication");
+                    }
+                }
+                Err(error) => warn!(%error, "GattManager1 proxy"),
+            }
+            remove_gatt_objects(&self.connection).await;
+        })
+    }
+
+    fn advertise(&self) -> BluezFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.make_connectable().await;
+            self.remove_advertisement().await;
+            self.connection
+                .object_server()
+                .at(object_path(ADV_PATH), Advertisement)
+                .await
+                .context("export advertisement")?;
+            LeAdvertisingManager1Proxy::new(&self.connection)
+                .await?
+                .register_advertisement(object_path(ADV_PATH), HashMap::new())
+                .await
+                .context("RegisterAdvertisement")
+        })
+    }
+
+    fn stop_advertising(&self) -> BluezFuture<'_, ()> {
+        Box::pin(async move {
+            match LeAdvertisingManager1Proxy::new(&self.connection).await {
+                Ok(manager) => {
+                    if let Err(error) = manager
+                        .unregister_advertisement(object_path(ADV_PATH))
+                        .await
+                    {
+                        warn!(%error, "UnregisterAdvertisement");
+                    }
+                }
+                Err(error) => warn!(%error, "LEAdvertisingManager1 proxy"),
+            }
+            self.remove_advertisement().await;
+        })
     }
 }
 
@@ -492,6 +536,7 @@ async fn remove_gatt_objects(connection: &Connection) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::FakeBluez;
 
     fn characteristic(
         spec: (usize, &str, &[&str], Source),
@@ -646,14 +691,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ble_without_a_bus_never_claims_to_advertise() {
-        let (sender, _receiver) = mpsc::channel(1);
-        let ble = Ble::new(Arc::new(Credentials::default()), sender);
+    async fn a_rejected_service_is_published_again_before_advertising() {
+        let bluez = Arc::new(FakeBluez::default());
+        let ble = Ble::new(bluez.clone());
+        bluez.reject_service(true);
+        assert!(ble.enable().await.is_err());
         assert!(!ble.advertising());
+        assert_eq!(bluez.take_calls(), ["publish"]);
+
+        bluez.reject_service(false);
+        ble.enable().await.expect("second attempt");
+        assert!(ble.advertising());
+        assert_eq!(bluez.take_calls(), ["publish", "advertise"]);
+
+        ble.disable().await;
+        assert!(!ble.advertising());
+        assert_eq!(bluez.take_calls(), ["stop advertising", "withdraw"]);
+    }
+
+    #[tokio::test]
+    async fn a_service_without_an_advertisement_is_withdrawn_on_disable() {
+        let bluez = Arc::new(FakeBluez::default());
+        let ble = Ble::new(bluez.clone());
+        bluez.reject_advertisement(true);
         assert!(ble.enable().await.is_err());
         ble.disable().await;
-        ble.notify_status(b"IDLE").await;
+        assert_eq!(bluez.take_calls(), ["publish", "advertise", "withdraw"]);
+    }
+
+    #[tokio::test]
+    async fn only_a_new_bluez_owner_resets_the_registration() {
+        let bluez = Arc::new(FakeBluez::default());
+        let ble = Ble::new(bluez.clone());
+        assert!(!ble.forget_after_bluez_restart().await);
+        ble.enable().await.expect("enable");
+        assert!(!ble.forget_after_bluez_restart().await);
+        bluez.restart();
+        assert!(ble.forget_after_bluez_restart().await);
         assert!(!ble.advertising());
+        assert!(!ble.forget_after_bluez_restart().await);
     }
 
     #[test]

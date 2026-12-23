@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{JITTER_GIVEUP_MS, JITTER_MAX_MS, JITTER_MIN_MS};
+use crate::{JITTER_MAX_MS, JITTER_MIN_MS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Push {
@@ -119,9 +119,6 @@ impl<T> JitterBuffer<T> {
         }
 
         if self.slots.is_empty() {
-            if now_ms - self.last_output_ms > i64::from(JITTER_GIVEUP_MS) {
-                return None;
-            }
             self.priming = true;
             self.prime_t0 = now_ms;
             return None;
@@ -294,13 +291,17 @@ mod tests {
     }
 
     #[test]
-    fn a_starved_stream_stops_after_the_giveup_window() {
+    fn a_starved_stream_fills_the_buffer_again_before_playing() {
         let mut b = JitterBuffer::new(F);
         prime(&mut b);
         for tick in 0..PRIME {
             let _ = popped(&mut b, tick as i64 * 20);
         }
-        assert!(popped(&mut b, i64::from(JITTER_GIVEUP_MS) + 1000).is_none());
+        assert_eq!(popped(&mut b, 1400), None);
+        b.push(PRIME, frame(4), 1410);
+        assert_eq!(popped(&mut b, 1410), None);
+        b.push(PRIME + 1, frame(5), 1415);
+        assert_eq!(popped(&mut b, 1420), Some(frame(4)));
     }
 
     #[test]

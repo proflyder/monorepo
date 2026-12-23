@@ -16,6 +16,7 @@ internal fun ControlNotice.text(context: Context): String = when (this) {
             WakeFeedbackKind.MISSED -> R.string.control_wake_missed_sent
         },
     )
+    is ControlNotice.NoResponse -> context.getString(R.string.control_no_response, entry.localizedDisplayName(context))
     ControlNotice.CommandSent -> context.getString(R.string.control_command_sent)
 }
 

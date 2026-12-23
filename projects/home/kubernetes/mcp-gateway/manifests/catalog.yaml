@@ -7,23 +7,26 @@ overview: |
     В Kubernetes это не workload: доступность видна только TCP-проверкой
     (`home_endpoint_up{endpoint="ha"}` и `"music_assistant"`).
   - **K3s VM** (один узел) — все приложения ниже, observability и секреты.
-  - **Станция** — колонка с Pulsar/ESPHome; метрик и логов в кластере нет,
-    поэтому доступность проверяется TCP-портами и сущностями Home Assistant
-    (перезапуск не поддержан).
+  - **Станция** — колонка с Pulsar/ESPHome; метрики собирает Prometheus
+    (job `station`), логов в кластере нет. Доступность проверяется TCP-портами
+    и сущностями Home Assistant (перезапуск не поддержан).
 
   Внешние проверки объявлены в каталоге (`checks:`) и выполняются шлюзом:
   TCP, HTTP и Home Assistant REST (`ha_state`, `ha_template`,
-  `ha_unavailable_summary`). Адреса подставляются при деплое из
-  `mcp-gateway.env`, в публичном файле только плейсхолдеры.
+  `ha_unavailable_summary`). Адреса подставляет Flux из
+  `flux-app-settings`, в публичном файле только плейсхолдеры.
 
   ## Пространства имён K3s
 
   - `home-assistant` — голосовой контур и планировщик: voice-proxy,
     GigaAM/Whisper/Piper, health exporter, scheduler, ha-bridge, ha-control,
     phone-push, secrets-gateway, а также сам mcp-gateway.
+  - `agent-host-personal`, `agent-host-work` — личный и рабочий ассистенты:
+    только чтение, перезапуск не поддержан.
   - `monitoring` — Prometheus, Alertmanager, Grafana, kube-state-metrics,
     node-exporter, pve-exporter, Prometheus Operator, Loki и Alloy.
-  - `currency-bot` — бот курсов и Cloudflare Tunnel для его webhook.
+  - `currency-bot` — бот курсов и Cloudflare Tunnel (публичные Nexus и
+    webhook Flux).
   - `openbao` — единственный сервер секретов (raft, auto-unseal).
   - `external-secrets` — оператор, который материализует секреты из OpenBao.
   - `traefik` — HTTPS-ingress всего домашнего суффикса (hostNetwork).
@@ -372,8 +375,8 @@ services:
       selector: '{namespace="monitoring",container="alertmanager"}'
     restart:
       allowed: true
-      warning: "Уведомления об алертах в Telegram не будут доставляться, пока он не поднимется. StatefulSet принадлежит Prometheus Operator: после патча оператор может перезапустить поды ещё раз."
-    description: Alertmanager (Telegram-уведомления, тишины).
+      warning: "Уведомления об алертах не попадут в чат приложения и в Telegram, пока он не поднимется. StatefulSet принадлежит Prometheus Operator: после патча оператор может перезапустить поды ещё раз."
+    description: Alertmanager (уведомления в чат приложения, тишины).
 
   - id: grafana
     title: Grafana
@@ -441,7 +444,7 @@ services:
         status: false
     logs:
       source: loki
-      selector: '{namespace="monitoring",container="prometheus-operator"}'
+      selector: '{namespace="monitoring",container="kube-prometheus-stack"}'
     restart:
       allowed: true
       warning: "Изменения ServiceMonitor и PrometheusRule не будут применяться, пока оператор не поднимется."
@@ -587,8 +590,52 @@ services:
       selector: '{namespace="currency-bot",container="cloudflared"}'
     restart:
       allowed: true
-      warning: "Telegram-webhook валютного бота будет недоступен около десяти секунд."
-    description: Cloudflare Tunnel home-k3s (публичный webhook валютного бота).
+      warning: "Публичный доступ к Nexus и webhook Flux прервётся примерно на десять секунд."
+    description: Cloudflare Tunnel home-k3s (публичные Nexus и webhook Flux).
+
+  - id: agent-host-personal
+    title: Личный ассистент
+    group: Приложения
+    aliases:
+      ru: [личный ассистент, персональный ассистент]
+      en: [agent-host-personal, personal assistant]
+    kind: k8s
+    namespace: agent-host-personal
+    workload:
+      kind: Deployment
+      name: agent-host-personal
+    containers: [agent-host]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="agent-host-personal",deployment="agent-host-personal"} < 1
+        meaning: личный ассистент недоступен
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: false
+    description: Личный экземпляр agent-host (чат приложения, голос, Telegram).
+
+  - id: agent-host-work
+    title: Рабочий ассистент
+    group: Приложения
+    aliases:
+      ru: [рабочий ассистент]
+      en: [agent-host-work, work assistant]
+    kind: k8s
+    namespace: agent-host-work
+    workload:
+      kind: Deployment
+      name: agent-host-work
+    containers: [agent-host]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="agent-host-work",deployment="agent-host-work"} < 1
+        meaning: рабочий ассистент недоступен
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: false
+    description: Рабочий экземпляр agent-host.
 
   - id: intercom
     title: Intercom
@@ -1234,7 +1281,7 @@ services:
       source: none
     restart:
       allowed: false
-    description: Колонка Midi с Pulsar/ESPHome. Метрик и логов в кластере нет; доступность — TCP и сущности HA.
+    description: Колонка Midi с Pulsar/ESPHome. Метрики — job station в Prometheus, логов в кластере нет; доступность — TCP и сущности HA.
 
   - id: proxmox
     title: Proxmox VE

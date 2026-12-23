@@ -24,7 +24,7 @@ use crate::types::*;
 use crate::{ApiHandle, Capabilities};
 
 const KEY_B64: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-const RAW: &str = include_str!("../../tests/golden/selftest_raw.txt");
+const RAW: &str = include_str!("../../../esphome-proto/tests/golden/selftest_raw.txt");
 
 fn identity() -> DeviceIdentity {
     DeviceIdentity {

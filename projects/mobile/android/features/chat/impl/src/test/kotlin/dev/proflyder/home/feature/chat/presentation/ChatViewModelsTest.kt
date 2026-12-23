@@ -1,24 +1,23 @@
 package dev.proflyder.home.feature.chat.presentation
 
-import android.graphics.Bitmap
 import dev.proflyder.home.core.model.ChatEvent as WireEvent
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSessionPatch
 import dev.proflyder.home.core.model.ChatStatus
+import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.ConversationKey
+import dev.proflyder.home.feature.chat.data.everywhere
+import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
-import dev.proflyder.home.feature.chat.data.LocalAttachment
-import dev.proflyder.home.feature.chat.data.MediaRef
 import dev.proflyder.home.feature.chat.data.MemoryOutboxStore
-import dev.proflyder.home.feature.chat.data.Prepared
 import dev.proflyder.home.feature.chat.data.SessionAction
 import dev.proflyder.home.feature.chat.data.SessionActions
-import dev.proflyder.home.feature.chat.data.VoiceCapture
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsEvent
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsIntent
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsViewModel
@@ -33,20 +32,19 @@ import androidx.lifecycle.ViewModelStore
 import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.AssistantInstance
 import kotlinx.coroutines.CompletableDeferred
-import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -80,7 +78,7 @@ class ChatViewModelsTest {
     private val search = ChatSearch()
 
     private fun TestScope.sessionsRepository() =
-        LiveChatSessionsRepository(client, lifetime(), switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
+        LiveChatSessionsRepository(client.everywhere(), lifetime(), switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
 
     private fun TestScope.listModel(
         archived: Boolean = false,
@@ -88,11 +86,42 @@ class ChatViewModelsTest {
         repository: LiveChatSessionsRepository = sessionsRepository(),
     ): ChatSessionsViewModel = ChatSessionsViewModel(
         repository,
-        SessionActions(repository) { forgotten += it },
-        switch,
+        SessionActions(repository) { forgotten += it.sessionId },
         search.query,
         ChatSessionsPage(archived, instance),
-    )
+    ).also { model -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect { } } }
+
+    @Test
+    fun theListStreamStopsWithTheScreenAndCatchesUpWhenItReturns() = runTest {
+        val repository = sessionsRepository()
+        val model = ChatSessionsViewModel(repository, SessionActions(repository) { }, search.query, ChatSessionsPage(false, null))
+        val closed = mutableListOf<Unit>()
+        client.events = flow<WireEvent> { awaitCancellation() }.onCompletion { closed += Unit }
+        val screen = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        assertEquals(5, model.state.value.sessions.size)
+        screen.cancel()
+        advanceTimeBy(2 * LIVE_STOP_MILLIS + 1)
+        assertEquals(1, closed.size)
+        client.sessions.removeAll { it.id == "s_trip" }
+        backgroundScope.launch { model.state.collect { } }
+        advanceTimeBy(1_000)
+        assertEquals(4, model.state.value.sessions.size)
+    }
+
+    @Test
+    fun aReconnectLoadsWhatTheStreamMissed() = runTest {
+        var connections = 0
+        client.events = flow {
+            if (connections++ > 0) awaitCancellation()
+            client.sessions.removeAll { it.id == "s_trip" }
+            throw java.io.IOException("dropped")
+        }
+        val model = listModel()
+        advanceTimeBy(5_000)
+        assertEquals(2, connections)
+        assertEquals(4, model.state.value.sessions.size)
+    }
 
     @Test
     fun eachAssistantPageKeepsItsOwnListAndLoadsWhenSelected() = runTest {
@@ -297,11 +326,11 @@ class ChatViewModelsTest {
         assertEquals(RemoteFailure.Timeout, listStatus(model.state.value).failure)
     }
 
-    private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON): ChatViewModel {
+    private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON, media: ChatMedia = NoMedia): ChatViewModel {
         val sessions = sessionsRepository()
         val repository = LiveChatRepository(sessionId, client, MemoryOutboxStore(), lifetime(), OpenGate)
-        val sources = ConversationSources(sessionId, repository, sessions, SessionActions(sessions) { forgotten += it })
-        return ChatViewModel(sources, NoMedia, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
+        val sources = ConversationSources(ConversationKey(null, sessionId), repository, sessions, SessionActions(sessions) { forgotten += it.sessionId })
+        return ChatViewModel(sources, media, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
     }
 
     @Test
@@ -453,12 +482,75 @@ class ChatViewModelsTest {
         val card = model.card("r1")
         model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
         model.dispatch(ChatIntent.CancelReply)
+        assertEquals("", model.state.value.draft)
         model.dispatch(ChatIntent.InputChanged("обычное сообщение"))
         model.dispatch(ChatIntent.Send)
         advanceUntilIdle()
         assertTrue(client.acted.isEmpty())
         assertEquals(1, client.sentIds.size)
         watcher.cancel()
+    }
+
+    @Test
+    fun aFailedCardReplyKeepsItsTextAndASuccessfulOneBringsTheDraftBack() = runTest {
+        client.actResult = { _, _, _ -> Outcome.Failure(RemoteFailure.Timeout) }
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.InputChanged("черновик"))
+        val card = model.card("w1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "track-worker-comment" }))
+        assertEquals(false, model.state.value.canSend)
+        model.dispatch(ChatIntent.InputChanged("Начни с логов"))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals("Начни с логов", model.state.value.draft)
+        assertEquals(CardEdit("w1", "track-worker-comment"), model.state.value.editing)
+        client.actResult = { _, _, _ -> Outcome.Success(ChatFixtures.card("w1", 23, ChatFixtures.workerChoicesCard)) }
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals("черновик", model.state.value.draft)
+        assertNull(model.state.value.editing)
+        watcher.cancel()
+    }
+
+    @Test
+    fun cancellingACardReplyRestoresTheUnsentDraft() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.InputChanged("черновик"))
+        val card = model.card("r1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
+        model.dispatch(ChatIntent.CancelReply)
+        assertEquals("черновик", model.state.value.draft)
+        assertNull(model.state.value.replyTo)
+        watcher.cancel()
+    }
+
+    @Test
+    fun thePaletteLoadsAgainAfterAFailedRequest() = runTest {
+        client.commands = Outcome.Failure(RemoteFailure.Timeout)
+        val model = conversation()
+        model.dispatch(ChatIntent.InputChanged("/"))
+        advanceUntilIdle()
+        client.commands = Outcome.Success(ChatFixtures.commands)
+        model.dispatch(ChatIntent.InputChanged("/s"))
+        advanceUntilIdle()
+        assertEquals(listOf("/sync"), model.state.value.palette.map { it.title })
+    }
+
+    @Test
+    fun aFifthAttachmentIsRefusedAndTheFirstFourStay() = runTest {
+        val media = PreparedMedia()
+        val model = conversation(media = media)
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.events.collect { events += it } }
+        repeat(5) { model.dispatch(ChatIntent.AttachImage(AttachmentSource("p$it"))) }
+        advanceUntilIdle()
+        assertEquals(listOf("p0", "p1", "p2", "p3"), model.state.value.pending.map { it.path })
+        assertEquals(listOf<ChatEvent>(ChatEvent.Rejected("chat_too_many_attachments")), events)
+        assertEquals(listOf("p4"), media.discarded)
     }
 
     @Test
@@ -578,41 +670,5 @@ class ChatViewModelsTest {
         assertEquals(2, client.sentIds.size)
         assertTrue(client.runs.isEmpty())
         watcher.cancel()
-    }
-
-    private object OpenGate : dev.proflyder.home.core.network.RouteGate {
-        override suspend fun await() = Unit
-    }
-
-    private object NoMedia : ChatMedia {
-        override fun newVoiceFile(): File = File.createTempFile("voice", ".wav")
-
-        override suspend fun prepareImage(source: AttachmentSource): Prepared = Prepared.Rejected("chat_attachment_unsupported")
-
-        override suspend fun prepareFile(source: AttachmentSource): Prepared = Prepared.Rejected("chat_attachment_unsupported")
-
-        override suspend fun thumbnail(media: MediaRef, width: Int): Bitmap? = null
-
-        override suspend fun waveLevels(media: MediaRef, bars: Int): FloatArray? = null
-
-        override suspend fun localPath(media: MediaRef): String? = null
-    }
-
-    private object SilentCapture : VoiceCapture {
-        override fun start(scope: CoroutineScope): Boolean = false
-
-        override fun elapsedMillis(): Long = 0
-
-        override suspend fun stop(): LocalAttachment? = null
-
-        override fun cancel() = Unit
-    }
-
-    private object SilentPlayer : VoicePlayer {
-        override val playback: StateFlow<VoicePlayback?> = MutableStateFlow(null)
-
-        override fun toggle(scope: CoroutineScope, mediaKey: String, path: String) = Unit
-
-        override fun release() = Unit
     }
 }

@@ -1,30 +1,15 @@
 use std::process::ExitCode;
-use std::time::Duration;
 
 use crate::config::Config;
 
-const TIMEOUT: Duration = Duration::from_secs(4);
-
 pub async fn run_healthcheck() -> ExitCode {
-    let config = match Config::load() {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("healthcheck: configuration: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let address = match config.healthcheck_address() {
-        Ok(address) => address,
-        Err(error) => {
-            eprintln!("healthcheck: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Err(error) = check(&format!("http://{address}/healthz")).await {
-        eprintln!("healthcheck: {error}");
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    home_probe::exit_code(check().await)
+}
+
+async fn check() -> Result<(), String> {
+    let config = Config::load().map_err(|error| format!("configuration: {error}"))?;
+    let url = home_probe::loopback_url(&config.listen)?;
+    home_probe::probe(&format!("{url}/healthz"), home_probe::TIMEOUT).await
 }
 
 pub async fn run_status() -> ExitCode {
@@ -35,14 +20,14 @@ pub async fn run_status() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let address = match config.healthcheck_address() {
-        Ok(address) => address,
+    let url = match home_probe::loopback_url(&config.listen) {
+        Ok(url) => url,
         Err(error) => {
             eprintln!("status: {error}");
             return ExitCode::FAILURE;
         }
     };
-    match status_body(&format!("http://{address}"), config.station_token.expose()).await {
+    match status_body(&url, config.station_token.expose()).await {
         Ok(body) => {
             print!("{body}");
             ExitCode::SUCCESS
@@ -52,22 +37,6 @@ pub async fn run_status() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-async fn check(url: &str) -> Result<(), String> {
-    let client = client()?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| format!("/healthz request failed: {error}"))?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(format!(
-            "/healthz returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-    Ok(())
 }
 
 async fn status_body(base_url: &str, token: &str) -> Result<String, String> {
@@ -97,7 +66,7 @@ async fn status_body(base_url: &str, token: &str) -> Result<String, String> {
 fn client() -> Result<reqwest::Client, String> {
     let _already_installed = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(home_probe::TIMEOUT)
         .build()
         .map_err(|error| format!("http client: {error}"))
 }

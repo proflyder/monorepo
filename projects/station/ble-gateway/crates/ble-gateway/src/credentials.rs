@@ -80,6 +80,10 @@ impl Credentials {
         }
     }
 
+    pub fn clear(&self) {
+        self.set_all(b"", b"", b"");
+    }
+
     pub fn set_all(&self, ssid: &[u8], psk: &[u8], token: &[u8]) {
         self.set(CredentialField::Ssid, ssid);
         self.set(CredentialField::Psk, psk);

@@ -33,8 +33,21 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS queued_turns (
+    client_id TEXT PRIMARY KEY,
+    prompt TEXT NOT NULL,
+    channel TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_messages (
+    message INTEGER PRIMARY KEY,
+    session TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 ";
 const PREVIEW_CHARS: usize = 80;
+const QUEUED_TURN_SECONDS: f64 = 30.0 * 24.0 * 3600.0;
+const BOT_MESSAGE_SECONDS: f64 = 90.0 * 24.0 * 3600.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -64,6 +77,12 @@ pub struct MessageRow {
     pub timestamp: f64,
     pub tool_name: Option<String>,
     pub finish_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedTurn {
+    pub prompt: String,
+    pub channel: Option<String>,
 }
 
 pub struct Store {
@@ -131,6 +150,13 @@ impl Store {
 
     fn with(connection: Connection) -> Result<Self, StoreError> {
         connection.execute_batch(SCHEMA)?;
+        for prefix in crate::compaction::SESSION_KEYS {
+            connection.execute(
+                "DELETE FROM settings WHERE key GLOB ?1 || '.*'
+                 AND substr(key, length(?1) + 2) NOT IN (SELECT id FROM sessions)",
+                params![prefix],
+            )?;
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -205,10 +231,28 @@ impl Store {
     }
 
     pub fn delete(&self, id: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .lock()
-            .execute("DELETE FROM sessions WHERE id = ?1", params![id])?
-            > 0)
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        for prefix in crate::compaction::SESSION_KEYS {
+            transaction.execute(
+                "DELETE FROM settings WHERE key = ?1 || '.' || ?2",
+                params![prefix, id],
+            )?;
+        }
+        let deleted = transaction.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        transaction.commit()?;
+        drop(connection);
+        Ok(deleted > 0)
+    }
+
+    pub fn inactive(&self, pattern: &str, before: f64) -> Result<Vec<String>, StoreError> {
+        let connection = self.lock();
+        let ids = connection
+            .prepare("SELECT id FROM sessions WHERE id GLOB ?1 AND last_active < ?2")?
+            .query_map(params![pattern, before], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(connection);
+        Ok(ids)
     }
 
     pub fn append(
@@ -265,6 +309,72 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn queue_turn(&self, client_id: &str, turn: &QueuedTurn) -> Result<(), StoreError> {
+        let stamp = now();
+        let connection = self.lock();
+        connection.execute(
+            "DELETE FROM queued_turns WHERE created_at < ?1",
+            params![stamp - QUEUED_TURN_SECONDS],
+        )?;
+        connection.execute(
+            "INSERT OR IGNORE INTO queued_turns (client_id, prompt, channel, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![client_id, turn.prompt, turn.channel, stamp],
+        )?;
+        drop(connection);
+        Ok(())
+    }
+
+    pub fn queued_turn(&self, client_id: &str) -> Result<Option<QueuedTurn>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT prompt, channel FROM queued_turns WHERE client_id = ?1",
+                params![client_id],
+                |row| {
+                    Ok(QueuedTurn {
+                        prompt: row.get(0)?,
+                        channel: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn link_message(&self, message: i64, session: &str) -> Result<(), StoreError> {
+        let stamp = now();
+        let connection = self.lock();
+        connection.execute(
+            "DELETE FROM bot_messages WHERE created_at < ?1",
+            params![stamp - BOT_MESSAGE_SECONDS],
+        )?;
+        connection.execute(
+            "INSERT OR REPLACE INTO bot_messages (message, session, created_at) VALUES (?1, ?2, ?3)",
+            params![message, session, stamp],
+        )?;
+        drop(connection);
+        Ok(())
+    }
+
+    pub fn message_session(&self, message: i64) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT session FROM bot_messages WHERE message = ?1",
+                params![message],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn forget_turn(&self, client_id: &str) -> Result<(), StoreError> {
+        self.lock().execute(
+            "DELETE FROM queued_turns WHERE client_id = ?1",
+            params![client_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_handle(&self, id: &str, handle: &SessionHandle) -> Result<(), StoreError> {
         let encoded = serde_json::to_string(handle).unwrap_or_default();
         self.lock().execute(
@@ -314,6 +424,22 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<(), StoreError> {
+        self.lock()
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    pub fn settings(&self, prefix: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let connection = self.lock();
+        let rows = connection
+            .prepare("SELECT key, value FROM settings WHERE key GLOB ?1 || '*' ORDER BY key")?
+            .query_map(params![prefix], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(connection);
+        Ok(rows)
     }
 
     pub fn find_by_prefix(&self, prefix: &str) -> Result<Option<String>, StoreError> {
@@ -409,5 +535,38 @@ mod tests {
             ),
             "a\n\nb"
         );
+    }
+
+    #[test]
+    fn deleted_sessions_take_their_settings_and_old_ones_can_be_listed() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let store = Store::open(file.path()).unwrap();
+        store.create("chat_1", "api_server", None).unwrap();
+        store.create("app_1", "api_server", None).unwrap();
+        for prefix in crate::compaction::SESSION_KEYS {
+            store.set_setting(&format!("{prefix}.chat_1"), "1").unwrap();
+            store.set_setting(&format!("{prefix}.gone"), "1").unwrap();
+        }
+        assert_eq!(store.inactive("chat_*", f64::MAX).unwrap(), ["chat_1"]);
+        assert!(store.inactive("chat_*", 1.0).unwrap().is_empty());
+        let left = |store: &Store, session: &str| {
+            crate::compaction::SESSION_KEYS
+                .iter()
+                .filter(|prefix| {
+                    store
+                        .setting(&format!("{prefix}.{session}"))
+                        .unwrap()
+                        .is_some()
+                })
+                .count()
+        };
+        assert!(store.delete("chat_1").unwrap());
+        assert_eq!(left(&store, "chat_1"), 0);
+        store.create("chat_2", "api_server", None).unwrap();
+        store.set_setting("compaction.context.chat_2", "1").unwrap();
+        drop(store);
+        let store = Store::open(file.path()).unwrap();
+        assert_eq!(left(&store, "gone"), 0);
+        assert_eq!(left(&store, "chat_2"), 1);
     }
 }

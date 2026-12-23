@@ -20,15 +20,19 @@ internal object AlarmListDestination : Destination {
 
 internal data class AlarmEditorDestination(
     val alarmId: String? = null,
+    val rearm: Boolean = false,
 ) : Destination {
     override val featureId: String = "alarms"
-    override val route: String = "alarms/editor/${alarmId ?: NEW}"
+    override val route: String = "alarms/${if (rearm) REARM else EDITOR}/${alarmId ?: NEW}"
 
     companion object : RouteCodec<AlarmEditorDestination> {
         private const val NEW = "new"
+        private const val EDITOR = "editor"
+        private const val REARM = "rearm"
 
         override fun decode(path: RoutePath): AlarmEditorDestination? =
-            path.tail("alarms", "editor")?.let { AlarmEditorDestination(it.takeUnless { id -> id == NEW }) }
+            path.tail("alarms", EDITOR)?.let { AlarmEditorDestination(it.takeUnless { id -> id == NEW }) }
+                ?: path.tail("alarms", REARM)?.let { AlarmEditorDestination(it, rearm = true) }
     }
 }
 

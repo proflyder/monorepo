@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use home_config::parse_go_duration;
+use home_config::{ConfigError as SecretError, parse_go_duration, secret_from};
 use home_secret::Token;
 use thiserror::Error;
 
@@ -245,17 +245,12 @@ pub(crate) fn token(
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
     name: &'static str,
 ) -> Result<Option<Token>, ConfigError> {
-    let file_key = format!("{name}_FILE");
-    if let Some(path) = non_empty(getenv(&file_key)) {
-        let data = read_file(&path).map_err(|_| ConfigError::TokenFile { name })?;
-        let value = String::from_utf8_lossy(&data);
-        let value = value.trim();
-        if value.is_empty() {
-            return Err(ConfigError::EmptyTokenFile { name });
-        }
-        return Ok(Some(Token::new(value)));
+    match secret_from(name, getenv, read_file) {
+        Ok(secret) => Ok(Some(Token::new(secret.expose()))),
+        Err(SecretError::Missing { .. }) => Ok(None),
+        Err(SecretError::EmptySecret { .. }) => Err(ConfigError::EmptyTokenFile { name }),
+        Err(_) => Err(ConfigError::TokenFile { name }),
     }
-    Ok(non_empty(getenv(name)).map(Token::new))
 }
 
 pub(crate) fn base_url(

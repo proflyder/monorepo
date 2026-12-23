@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fnmatch
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ FOLDER = "OpenBao"
 FIELD_LIMIT = 1000
 ROOTS = ("ci/", "k8s/", "infra/")
 HIDDEN = 1
+PENDING = "upload not finished"
 
 
 class Bao:
@@ -98,24 +100,33 @@ def bootstrap(secrets_dir: pathlib.Path, bao_addr: str) -> dict | None:
     if not ((base / "init.json").is_file() or (base / "seal.key").is_file()):
         return None
     values: dict[str, str] = {"bao_addr": bao_addr}
+    keep: list[str] = []
     for name in ("operator.token", "username", "totp-method-id"):
         path = base / name
+        field = name.replace(".", "_").replace("-", "_")
         if path.is_file():
-            values[name.replace(".", "_").replace("-", "_")] = path.read_text().strip()
+            values[field] = path.read_text().strip()
+        else:
+            keep.append(field)
     seal = base / "seal.key"
     if seal.is_file():
         values["seal_key_b64"] = base64.b64encode(seal.read_bytes()).decode()
+    else:
+        keep.append("seal_key_b64")
     init = base / "init.json"
     if init.is_file():
         data = json.loads(init.read_text())
         for index, key in enumerate(data.get("recovery_keys_b64") or [], start=1):
             values[f"recovery_key_{index}_b64"] = key
         values["init_json"] = init.read_text()
-    return note("openbao:bootstrap", values,
+    else:
+        keep += ["recovery_key_*_b64", "init_json"]
+    spec = note("openbao:bootstrap", values,
                 "OpenBao bootstrap (outside OpenBao on purpose): operator token "
                 "(policy operator-kv), static seal key (base64 of 32 bytes; "
                 "Secret openbao/openbao-seal), recovery keys for "
                 "`bao operator generate-root`. Source: secrets/openbao/.")
+    return {**spec, "keep": keep}
 
 
 def desired(snapshot: dict[str, dict[str, str]], boot: dict | None) -> list[dict]:
@@ -156,18 +167,24 @@ class Bw:
         return base64.b64encode(json.dumps(obj).encode()).decode()
 
 
-def field_list(spec: dict) -> list[dict]:
-    fields = [{"name": k, "value": v, "type": HIDDEN, "linkedId": None}
-              for k, v in sorted(spec.get("fields", {}).items())]
-    fields.append({"name": "_digest", "value": spec["digest"], "type": 0, "linkedId": None})
+def kept(spec: dict, name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in spec.get("keep", ()))
+
+
+def field_list(spec: dict, mark: str, current: dict | None) -> list[dict]:
+    fields = [field for field in (current or {}).get("fields") or [] if kept(spec, field["name"])]
+    fields += [{"name": k, "value": v, "type": HIDDEN, "linkedId": None}
+               for k, v in spec.get("fields", {}).items()]
+    fields.sort(key=lambda field: field["name"])
+    fields.append({"name": "_digest", "value": mark, "type": 0, "linkedId": None})
     return fields
 
 
-def item_body(spec: dict, folder_id: str, current: dict | None = None) -> dict:
+def item_body(spec: dict, folder_id: str, mark: str, current: dict | None = None) -> dict:
     body = dict(current or {})
     body.update({"organizationId": None, "folderId": folder_id, "name": spec["name"],
                  "notes": spec["notes"], "favorite": False, "reprompt": 0,
-                 "fields": field_list(spec)})
+                 "fields": field_list(spec, mark, current)})
     if spec["kind"] == "ssh":
         body.update({"type": 5, "sshKey": {"privateKey": spec["private"],
                                            "publicKey": spec["public"],
@@ -182,6 +199,31 @@ def current_digest(item: dict) -> str | None:
         if field.get("name") == "_digest":
             return field.get("value")
     return None
+
+
+def is_current(item: dict, spec: dict) -> bool:
+    stored = {attachment.get("fileName") for attachment in item.get("attachments") or []}
+    expected = {f"{name}.txt" for name in spec.get("attachments", {})}
+    return current_digest(item) == spec["digest"] and expected <= stored
+
+
+def store(bw: Bw, spec: dict, folder_id: str, item: dict | None) -> None:
+    attachments = spec.get("attachments", {})
+    replaced = [a for a in (item or {}).get("attachments") or []
+                if not kept(spec, a["fileName"].removesuffix(".txt"))]
+    mark = PENDING if attachments or replaced else spec["digest"]
+    body = bw.encoded(item_body(spec, folder_id, mark, item))
+    if item:
+        saved = bw.json("edit", "item", item["id"], stdin=body)
+    else:
+        saved = bw.json("create", "item", stdin=body)
+    for attachment in replaced:
+        bw.run("delete", "attachment", attachment["id"], "--itemid", saved["id"])
+    upload_attachments(bw, saved["id"], attachments)
+    if mark == PENDING:
+        stored = bw.json("get", "item", saved["id"])
+        bw.json("edit", "item", saved["id"],
+                stdin=bw.encoded(item_body(spec, folder_id, spec["digest"], stored)))
 
 
 def sync(bw: Bw, specs: list[dict], dry_run: bool, log=print) -> dict:
@@ -201,7 +243,7 @@ def sync(bw: Bw, specs: list[dict], dry_run: bool, log=print) -> dict:
 
     for spec in specs:
         item = by_name.get(spec["name"])
-        if item and current_digest(item) == spec["digest"]:
+        if item and is_current(item, spec):
             stats["unchanged"] += 1
             continue
         action = "updated" if item else "created"
@@ -210,14 +252,7 @@ def sync(bw: Bw, specs: list[dict], dry_run: bool, log=print) -> dict:
             f" (+{len(spec.get('attachments', {}))} attachments)" if spec.get("attachments") else ""))
         if dry_run:
             continue
-        body = item_body(spec, folder["id"], item)
-        if item:
-            saved = bw.json("edit", "item", item["id"], stdin=bw.encoded(body))
-            for attachment in item.get("attachments") or []:
-                bw.run("delete", "attachment", attachment["id"], "--itemid", item["id"])
-        else:
-            saved = bw.json("create", "item", stdin=bw.encoded(body))
-        upload_attachments(bw, saved["id"], spec.get("attachments", {}))
+        store(bw, spec, folder["id"], item)
 
     wanted = {spec["name"] for spec in specs}
     for name in sorted(set(by_name) - wanted):

@@ -266,18 +266,17 @@ internal class ChatAdapter(
         private val markdown = ChatMarkdown(markdownStyle(views.root))
 
         init {
-            views.chatImage.outlineProvider = RoundedOutline(views.root.resources.getDimension(R.dimen.chat_image_radius))
-            views.chatImage.clipToOutline = true
             views.chatBubble.setOnLongClickListener { openMenu() }
             views.chatText.setOnLongClickListener { openMenu() }
             views.chatRetry.setOnClickListener { callback.onRetry(item as ChatItem.Bubble) }
-            views.chatVoicePlay.setOnClickListener { firstMedia(ChatAttachmentKind.VOICE)?.let(callback::onVoice) }
-            views.chatImage.setOnClickListener { firstMedia(ChatAttachmentKind.IMAGE)?.let(callback::onImage) }
-            views.chatImage.setOnLongClickListener { openMenu() }
+            views.chatVoicePlay.setOnClickListener { voiceOf(item as ChatItem.Bubble)?.let(callback::onVoice) }
         }
 
-        private fun firstMedia(kind: ChatAttachmentKind): BubbleMedia? =
-            (item as ChatItem.Bubble).media.firstOrNull { it.kind == kind }
+        private val images = BubbleImages(views.chatImages, callback, ::openMenu)
+        private val files = BubbleFiles(views.chatFiles)
+
+        private fun voiceOf(bubble: ChatItem.Bubble): BubbleMedia? =
+            bubble.media.firstOrNull { it.kind == ChatAttachmentKind.VOICE }
 
         private fun openMenu(): Boolean {
             callback.onBubbleMenu(item as ChatItem.Bubble, views.chatBubble)
@@ -335,18 +334,15 @@ internal class ChatAdapter(
         }
 
         private fun bindMedia(bubble: ChatItem.Bubble) {
-            val image = bubble.media.firstOrNull { it.kind == ChatAttachmentKind.IMAGE }
-            val voice = bubble.media.firstOrNull { it.kind == ChatAttachmentKind.VOICE }
-            val file = bubble.media.firstOrNull { it.kind == ChatAttachmentKind.FILE }
-            views.chatImage.setVisible(image != null)
+            val pictures = bubble.media.filter { it.kind == ChatAttachmentKind.IMAGE }
+            val voice = voiceOf(bubble)
             views.chatBubble.layoutParams = (views.chatBubble.layoutParams as ConstraintLayout.LayoutParams).apply {
-                width = if (image != null) ConstraintLayout.LayoutParams.MATCH_CONSTRAINT else ConstraintLayout.LayoutParams.WRAP_CONTENT
+                width = if (pictures.isNotEmpty()) ConstraintLayout.LayoutParams.MATCH_CONSTRAINT else ConstraintLayout.LayoutParams.WRAP_CONTENT
             }
-            image?.let { callback.bindImage(it, views.chatImage) }
+            images.bind(pictures)
             views.chatVoice.setVisible(voice != null)
             voice?.let { bindVoice(it, bubble.playback) }
-            views.chatFile.setVisible(file != null)
-            views.chatFileName.text = file?.let { fileLabel(views.root.context, it) }
+            files.bind(bubble.media.filter { it.kind == ChatAttachmentKind.FILE })
             bindTranscript(bubble, voice)
         }
 
@@ -437,12 +433,6 @@ internal fun markdownStyle(view: View): MarkdownStyle = MarkdownStyle(
 
 internal fun fileLabel(context: Context, media: BubbleMedia): String =
     "${media.name} · ${Formatter.formatShortFileSize(context, media.size)}"
-
-internal class RoundedOutline(private val radius: Float) : android.view.ViewOutlineProvider() {
-    override fun getOutline(view: View, outline: android.graphics.Outline) {
-        outline.setRoundRect(0, 0, view.width, view.height, radius)
-    }
-}
 
 internal fun alertColors(card: ChatAlert): Pair<Int, Int> = when {
     card.resolved -> MaterialR.attr.colorOutlineVariant to ThemeR.attr.colorSuccess

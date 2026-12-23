@@ -21,6 +21,7 @@ key in OpenBao when they are missing, copies the agent and restricts the key to 
   --dry-run  print the steps without changing HAOS or OpenBao
 
 HAOS_IP and NODE_LAN_IP default to the values in OpenBao.
+The SSH config and host keys come from `mise run secrets:pull`. Safe to run again.
 EOF
 }
 
@@ -33,7 +34,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument: $1 (supported: --dry-run)" ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done

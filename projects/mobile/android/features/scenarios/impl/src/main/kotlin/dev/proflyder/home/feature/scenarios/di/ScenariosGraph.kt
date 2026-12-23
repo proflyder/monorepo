@@ -8,11 +8,8 @@ import dev.proflyder.home.feature.scenarios.ScenarioRepository
 import dev.proflyder.home.feature.scenarios.data.ConnectScenarioRemote
 import dev.proflyder.home.feature.scenarios.data.ScenarioRemote
 import dev.proflyder.home.feature.scenarios.data.StoreScenarioRepository
-import dev.proflyder.home.feature.scenarios.domain.DeleteScenario
 import dev.proflyder.home.feature.scenarios.domain.LoadScenario
-import dev.proflyder.home.feature.scenarios.domain.RunScenario
 import dev.proflyder.home.feature.scenarios.domain.SaveScenario
-import dev.proflyder.home.feature.scenarios.domain.SetScenarioEnabled
 import dev.proflyder.home.feature.scenarios.ScenariosScope
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
@@ -28,9 +25,6 @@ interface ScenariosGraph {
     val repository: ScenarioRepository
     val loadScenario: LoadScenario
     val saveScenario: SaveScenario
-    val deleteScenario: DeleteScenario
-    val setScenarioEnabled: SetScenarioEnabled
-    val runScenario: RunScenario
 
     @ContributesTo(AppScope::class)
     @GraphExtension.Factory

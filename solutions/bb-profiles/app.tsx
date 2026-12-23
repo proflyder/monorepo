@@ -8,6 +8,7 @@ import {
   type PluginThreadHeaderActionProps,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, ProjectRow } from "./server";
+import type { Machine } from "./lib/policy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -42,6 +43,7 @@ function useProfiles() {
   const [active, setActive] = useState(cache.active);
   const [folderPicker, setFolderPicker] = useState(cache.folderPicker);
   const [error, setError] = useState<string | null>(null);
+  const [isFresh, setIsFresh] = useState(false);
   const refetch = useCallback(() => {
     rpc.call("state").then(
       (state) => {
@@ -53,17 +55,18 @@ function useProfiles() {
         setProfiles(state.profiles);
         setActive(state.active);
         setFolderPicker(state.folderPicker);
+        setIsFresh(true);
       },
       (cause) => setError(String(cause)),
     );
   }, [rpc]);
   useEffect(refetch, [refetch]);
   useRealtime("profiles-changed", refetch);
-  return { rpc, profiles, active, folderPicker, error, setError, refetch };
+  return { rpc, profiles, active, isFresh, folderPicker, error, setError, refetch };
 }
 
 function ProfileSwitcher({ dismiss }: { dismiss(): void }) {
-  const { rpc, profiles, active, setError, error } = useProfiles();
+  const { rpc, profiles, active, isFresh, setError, error } = useProfiles();
   const { threads } = useSidebarThreads();
   const navigate = useBbNavigate();
   const switchTo = (name: string) => {
@@ -84,11 +87,11 @@ function ProfileSwitcher({ dismiss }: { dismiss(): void }) {
     profiles.length === 2 ? profiles.find((name) => name !== active) : undefined;
   const toggled = useRef(false);
   useEffect(() => {
-    if (toggleTarget === undefined || toggled.current) return;
+    if (!isFresh || toggleTarget === undefined || toggled.current) return;
     toggled.current = true;
     switchTo(toggleTarget);
-  }, [toggleTarget]);
-  if (toggleTarget !== undefined) return null;
+  }, [isFresh, toggleTarget]);
+  if (toggleTarget !== undefined && error === null) return null;
   return (
     <div className="flex flex-col gap-1 p-2">
       <div className="px-1 text-xs font-medium text-muted-foreground">Profile</div>
@@ -141,6 +144,9 @@ function ProfilesPage() {
   const [projectName, setProjectName] = useState("");
   const [projectPath, setProjectPath] = useState("");
   const [projectProfile, setProjectProfile] = useState<string | null>(null);
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [machine, setMachine] = useState<string | null>(null);
+  const newProjectProfile = projectProfile ?? active;
   const navigate = useBbNavigate();
   const choosePath = () => {
     rpc.call("pickFolder", null).then(
@@ -165,6 +171,25 @@ function ProfilesPage() {
     );
   }, [rpc, setError]);
   useEffect(load, [load]);
+  const loadMachines = useCallback(() => {
+    if (!profiles.includes(newProjectProfile)) return;
+    rpc.call("listMachines", { profile: newProjectProfile }).then(
+      (result) => {
+        const [only, ...others] = result.machines;
+        setMachines(result.machines);
+        setMachine((current) =>
+          result.machines.some(({ id }) => id === current)
+            ? current
+            : others.length === 0
+              ? (only?.id ?? null)
+              : null,
+        );
+      },
+      (cause) => setError(String(cause)),
+    );
+  }, [rpc, setError, profiles, newProjectProfile]);
+  useEffect(loadMachines, [loadMachines]);
+  useRealtime("profiles-changed", loadMachines);
   useRealtime("profiles-changed", load);
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">
@@ -206,7 +231,8 @@ function ProfilesPage() {
               .call("addProject", {
                 name: projectName.trim(),
                 path: projectPath.trim(),
-                profile: projectProfile ?? active,
+                profile: newProjectProfile,
+                ...(machine === null ? {} : { hostId: machine }),
               })
               .then(
                 (result) => {
@@ -252,7 +278,7 @@ function ProfilesPage() {
           <select
             className={selectClass}
             aria-label="Profile for the new project"
-            value={projectProfile ?? active}
+            value={newProjectProfile}
             onChange={(event) => setProjectProfile(event.target.value)}
           >
             {profiles.map((profile) => (
@@ -261,9 +287,26 @@ function ProfilesPage() {
               </option>
             ))}
           </select>
+          <select
+            className={selectClass}
+            aria-label="Machine for the new project"
+            value={machine ?? ""}
+            onChange={(event) => setMachine(event.target.value)}
+          >
+            <option value="" disabled>
+              Machine…
+            </option>
+            {machines.map(({ id, name: machineName }) => (
+              <option key={id} value={id}>
+                {machineName}
+              </option>
+            ))}
+          </select>
           <Button
             type="submit"
-            disabled={projectName.trim() === "" || projectPath.trim() === ""}
+            disabled={
+              projectName.trim() === "" || projectPath.trim() === "" || machine === null
+            }
           >
             Add project
           </Button>

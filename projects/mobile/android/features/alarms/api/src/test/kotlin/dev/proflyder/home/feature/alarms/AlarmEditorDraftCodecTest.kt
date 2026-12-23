@@ -32,10 +32,14 @@ class AlarmEditorDraftCodecTest {
             minute = 15,
             repeat = RepeatKind.ONCE,
             onceDate = date,
+            datePicked = true,
         )
         val restored = AlarmEditorDraftCodec.fromMap(AlarmEditorDraftCodec.toMap(draft))!!
         assertEquals(RepeatKind.ONCE, restored.repeat)
         assertEquals(date, restored.onceDate)
+        assertEquals(true, restored.datePicked)
+        assertEquals(true, AlarmEditorDraftCodec.fromMap(AlarmEditorDraftCodec.toMap(draft) - "alarm_date_picked")?.datePicked)
+        assertEquals(false, AlarmEditorDraftCodec.fromMap(AlarmEditorDraftCodec.toMap(draft.copy(datePicked = false)))?.datePicked)
     }
 
     @Test

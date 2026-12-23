@@ -8,6 +8,7 @@ PACKAGE_VERSION = "0.1.0"
 LIB_DEPS = [
     "//packages/rust/home-config:home_config",
     "//packages/rust/home-http:home_http",
+    "//packages/rust/home-probe:home_probe",
     "//packages/rust/home-runtime:home_runtime",
     "//packages/rust/home-secret:home_secret",
     "//packages/rust/home-sqlite:home_sqlite",
@@ -64,7 +65,7 @@ rust_test(
     name = "unit_tests",
     size = "small",
     crate = ":currency_bot_lib",
-    data = [
+    data = glob(["src/**/*.rs"]) + [
         "//solutions/currency-bot/testdata:contract",
         "//solutions/currency-bot/testdata:rates_html",
         "//solutions/currency-bot/testdata:store_schema",

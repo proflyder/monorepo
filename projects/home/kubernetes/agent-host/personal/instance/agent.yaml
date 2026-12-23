@@ -2,7 +2,6 @@ instance: personal
 state_dir: /data
 persona_file: persona.md
 context_files: [context.md]
-bb_profile: personal
 skills:
   dir: skills
   enabled: [report, alert]
@@ -120,12 +119,9 @@ channels:
       - mcp__home__StationReminder*
       - mcp__home__StationTimeRoute*
       - mcp__home__schedule_alarm_*
-      - mcp__home__schedule_timer_*
-      - mcp__home__schedule_reminder_*
       - mcp__home__alarm_*
     skills: []
     process: warm
-    reply_budget_ms: 6000
     turn_params:
       effort: low
   telegram:

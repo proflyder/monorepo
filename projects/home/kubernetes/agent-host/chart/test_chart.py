@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -49,6 +50,13 @@ def one(docs, kind, name=None):
     if len(found) != 1:
         raise AssertionError(f"{kind}/{name}: {len(found)}")
     return found[0]
+
+
+def chart_digest():
+    digest = hashlib.sha256()
+    for path in [CHART / "values.yaml", *sorted((CHART / "templates").iterdir())]:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
 
 
 def load_all(path):
@@ -167,6 +175,18 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(release["spec"]["values"]["image"], "${AGENT_HOST_IMAGE}")
         self.assertEqual(release["spec"]["chart"]["spec"]["chart"], "./projects/home/kubernetes/agent-host/chart")
         self.assertEqual(release["spec"]["upgrade"]["remediation"]["strategy"], "rollback")
+
+    def test_release_upgrades_only_when_the_chart_or_values_change(self):
+        release = load_all(BASE / "helmrelease.yaml")[0]
+        self.assertEqual(release["spec"]["chart"]["spec"]["reconcileStrategy"], "ChartVersion")
+        chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
+        self.assertEqual(chart["annotations"]["proflyder.dev/content-sha256"], chart_digest(),
+                         "the chart changed: raise version in Chart.yaml and update the hash")
+        for overlay in (WORK, PERSONAL):
+            generators = yaml.safe_load((overlay / "kustomization.yaml").read_text())["configMapGenerator"]
+            values = [item for item in generators if item["name"].endswith("-values")]
+            self.assertEqual([item["options"]["labels"] for item in values],
+                             [{"reconcile.fluxcd.io/watch": "Enabled"}])
 
     def test_work_overlay_reads_workspace_and_mcp_secrets_from_instance_paths(self):
         kustomization = yaml.safe_load((WORK / "kustomization.yaml").read_text())

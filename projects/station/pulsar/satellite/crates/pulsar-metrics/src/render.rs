@@ -412,6 +412,12 @@ pub fn render(metrics: &Metrics, sample: &SystemSample) -> String {
         "Detector cutoff in use.",
         metrics.wake_threshold.get(),
     );
+    gauge(
+        &mut out,
+        "pulsar_wake_detector_failed",
+        "1 while the Ricardo detector does not run.",
+        metrics.wake_detector_failed.get(),
+    );
     let (wake_model, wake_version) = metrics
         .wake_model
         .get()

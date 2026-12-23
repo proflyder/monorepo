@@ -7,7 +7,6 @@ pub struct StageClock {
     phrase_end_ms: Option<i64>,
     stt_end_ms: Option<i64>,
     intent_start_ms: Option<i64>,
-    intent_ended: bool,
     answer_ms: Option<i64>,
     playback_ms: Option<i64>,
 }
@@ -26,7 +25,6 @@ impl StageClock {
             VaEvent::IntentStart => {
                 self.intent_start_ms.get_or_insert(now_ms);
             }
-            VaEvent::IntentEnd => self.intent_ended = true,
             _ => {}
         }
     }
@@ -46,14 +44,12 @@ impl StageClock {
     }
 
     pub fn finished(&self) -> impl Iterator<Item = (AssistantStage, f64)> {
-        let completed = self.intent_ended;
         [
             (AssistantStage::Stt, self.phrase_end_ms, self.stt_end_ms),
             (AssistantStage::Intent, self.intent_start_ms, self.answer_ms),
             (AssistantStage::Tts, self.answer_ms, self.playback_ms),
         ]
         .into_iter()
-        .filter(move |_| completed)
         .filter_map(|(stage, from, to)| Some((stage, (to? - from?) as f64 / 1000.0)))
     }
 }
@@ -110,14 +106,21 @@ mod tests {
     }
 
     #[test]
-    fn a_run_cut_before_the_intent_end_has_no_stages() {
+    fn stages_do_not_need_the_intent_end_event() {
         let mut c = StageClock::default();
         c.phrase_ended(1_000);
         c.on_event(VaEvent::SttEnd, 1_300);
         c.on_event(VaEvent::IntentStart, 1_300);
         c.answer_ready(2_000);
         c.playback_started(2_500);
-        assert_eq!(durations(&c), []);
+        assert_eq!(
+            durations(&c),
+            [
+                (AssistantStage::Stt, 0.3),
+                (AssistantStage::Intent, 0.7),
+                (AssistantStage::Tts, 0.5),
+            ]
+        );
     }
 
     #[test]

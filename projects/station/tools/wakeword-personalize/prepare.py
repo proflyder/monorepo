@@ -93,7 +93,7 @@ def prepare(recordings, alignments, full_asr):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description="Cut private recordings into clips and split them by day")
     for name in ["recordings", "alignments", "asr", "output"]:
         p.add_argument("--" + name, required=True, type=Path)
     a = p.parse_args()

@@ -101,7 +101,7 @@ class LiveAssistantSwitch(
     private fun apply(directory: AssistantDirectory) {
         val kept = current.value.selectedId?.takeIf { id -> directory.instances.any { it.id == id } }
         val chosen = kept ?: directory.defaultId
-        current.value = AssistantChoice(directory.instances, chosen)
+        current.value = AssistantChoice(directory.instances, chosen, directory.defaultId)
         selected.set(chosen)
     }
 }

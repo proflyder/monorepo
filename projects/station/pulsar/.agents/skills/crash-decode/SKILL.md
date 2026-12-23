@@ -18,7 +18,8 @@ report may be in `/tmp/pulsar.log.1`.
 
 ## 2. Take the debug file of the same build
 
-- Release: the asset `pulsar-<arch>.debug` of the tag that `pulsar --version` shows.
+- Release: the workflow artifact with `satellite/build/<arch>/pulsar.debug` from the run that built
+  the version `pulsar --version` shows (`gh run download <id>`).
 - Locally: `satellite/build/<arch>/pulsar.debug` **of the same commit**.
 
 ## 3. Check

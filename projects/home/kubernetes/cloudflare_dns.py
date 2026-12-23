@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import urllib.error
@@ -59,10 +60,13 @@ def ensure_a_record(api: Cloudflare, name: str, address: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        raise SystemExit(__doc__)
-    token_file, name, address = argv
-    print(ensure_a_record(Cloudflare(read_token(token_file)), name, address))
+    parser = argparse.ArgumentParser(
+        description="Create or update a DNS-only A record in Cloudflare.")
+    parser.add_argument("token_file", help="file with a CLOUDFLARE_API_TOKEN= line")
+    parser.add_argument("name", help="full host name of the record")
+    parser.add_argument("address", help="IPv4 address")
+    args = parser.parse_args(argv)
+    print(ensure_a_record(Cloudflare(read_token(args.token_file)), args.name, args.address))
     return 0
 
 

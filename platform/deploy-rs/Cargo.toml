@@ -23,6 +23,7 @@ base64 = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
 hex = { workspace = true }
+home-config = { path = "../../packages/rust/home-config" }
 regex = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }

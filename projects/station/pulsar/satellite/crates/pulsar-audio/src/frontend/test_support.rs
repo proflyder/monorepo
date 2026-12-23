@@ -128,6 +128,7 @@ impl WakeEngine for ScriptedEngine {
 pub(super) struct ScriptedDetector {
     results: VecDeque<Result<Detection, DetectorError>>,
     fed: usize,
+    resets: VecDeque<Result<(), DetectorError>>,
 }
 
 impl ScriptedDetector {
@@ -135,7 +136,18 @@ impl ScriptedDetector {
         Self {
             results: results.into(),
             fed: 0,
+            resets: VecDeque::new(),
         }
+    }
+}
+
+impl TestHarness {
+    pub(super) fn script_resets(&mut self, resets: Vec<Result<(), DetectorError>>) {
+        self.processing.detector_mut().unwrap().resets = resets.into();
+    }
+
+    pub(super) fn fed(&mut self) -> usize {
+        self.processing.detector_mut().unwrap().fed
     }
 }
 
@@ -146,6 +158,10 @@ impl Detector for ScriptedDetector {
             hit: false,
             score: -1.0,
         }))
+    }
+
+    fn reset(&mut self) -> Result<(), DetectorError> {
+        self.resets.pop_front().unwrap_or(Ok(()))
     }
 }
 
@@ -221,6 +237,12 @@ impl FixedClock {
             mono: Arc::new(std::sync::atomic::AtomicI64::new(0)),
             utc: 0,
         }
+    }
+}
+
+impl FixedClock {
+    pub(super) fn advance(&self, ms: i64) {
+        self.mono.fetch_add(ms, Relaxed);
     }
 }
 

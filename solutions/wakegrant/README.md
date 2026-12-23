@@ -59,7 +59,7 @@ All values come from the environment; secrets are files only.
 | `WAKE_GRANT_LISTEN` | `127.0.0.1:8099` | HTTP listen address |
 | `WAKE_GRANT_DB_PATH` | `wakegrant.db` | SQLite file (PVC in the home deployment) |
 | `WAKE_GRANT_ISSUER_TOKEN_FILE` | — (required) | issuer bearer token |
-| `WAKE_GRANT_ISSUER_TOKEN` | — | direct token value (wins over `_FILE`) |
+| `WAKE_GRANT_ISSUER_TOKEN` | — | direct token value, used only when `_FILE` is not set |
 | `WAKE_GRANT_MACHINES_FILE` | — (required) | machine → key map |
 | `WAKE_GRANT_MAX_TTL_SECONDS` | `600` | operator cap inside 30..600 |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

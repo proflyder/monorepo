@@ -7,7 +7,7 @@ from faster_whisper import WhisperModel
 import argparse
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description="Align the wake word in a recording and write its boundaries")
     p.add_argument('--run',required=True,type=Path)
     p.add_argument('--model',default='small')
     args=p.parse_args()

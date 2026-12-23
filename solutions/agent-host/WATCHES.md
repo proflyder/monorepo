@@ -88,7 +88,8 @@ The run prompt is the task and a minimal envelope, no repeated docs:
   "links":[{"label":"...","url":"https://..."}],
   "status":"new|pending|done","followup_due":"RFC 3339, optional",
   "reply":{"target":"where to reply","label":"DM | #channel | thread in #channel","draft":"reply text"}}],
- "notes":"...","problems":[{"kind":"needs_auth|tool_missing|other","detail":"..."}],
+ "notes":"...","problems":[{"kind":"needs_auth|tool_missing|other",
+  "source":"server or site name","detail":"..."}],
  "cursor":"opaque string","sleep_until":"RFC 3339",
  "cache":{"<name>":{"value":<any JSON>,"expires_at":"RFC 3339"}}}
 ```
@@ -115,9 +116,13 @@ surrounding text is parsed from the first `{` to the last `}`.
 ### Items
 
 - Dedup by `key`: a seen key is never delivered again, even if returned.
+- One run delivers at most 50 new or pending items. If the report has more, the
+  run records a failure and keeps the old `cursor`, so the rest come with the
+  next run.
 - `pending`: delivered once and tracked; next check at `followup_due`, else
   after `followup.after`. When the runner returns it as `done`, a short "done"
-  card replies to the original.
+  card replies to the original. Buttons and quotes work on every card of the
+  item, not only the first.
 - Pending longer than `stale_after`: removed from pending and escalated as a
   reply to the original card.
 - `notes` never go to chat or Telegram: see `last_notes` in `/health.watches`
@@ -127,6 +132,14 @@ State: `state_dir/watches/<id>.json` on the PVC (temp file + rename): run
 counters, last error, seen keys (up to 5000), pending, the last 300 items and
 their Telegram card ids, active escalations, `cache`, `cursor`,
 `sleep_until`, `last_tick`.
+
+The copy in memory is the truth and every change is written at once. A run
+applies its result to the current state after the model turn, so a draft edit,
+a skip or a send pressed during the run stays. If the file cannot be written,
+runs go on from memory and the owner gets one error; the changes are lost only
+if the process restarts before a write succeeds. A file that cannot be read is
+renamed to `<id>.json.damaged`, the watch starts from an empty state and the
+owner is told, because old items can come again.
 
 Scheduler: an interval counts from the previous scheduled run
 (`last_scheduled`; manual runs do not move it); cron is the next matching
@@ -143,7 +156,7 @@ first run after start is at least 30 s later. One run per watch at a time.
   Channel, phases, `write_tools`, state and run sessions stay the watch's own.
   Text typed in a shared session goes to its owner's channel, prefixed with a
   note about each watch writing there. Buttons and quote replies to a card go
-  to the watch channel through `route_next_turn`.
+  to the watch channel, which the queued turn carries (`WatchTurn.channel`).
 - At start, pinned sessions no longer in config (removed or redirected
   watches, removed `chat.speaker`, `chat.alerts`, `tracks`) are unpinned and
   archived with history; the app gets a `session` event with
@@ -171,7 +184,7 @@ a section break.
 - `_` and `*` inside a word (`snake_case`, `2*3`) stay text; unclosed markup
   and non-`http(s)` links are shown as is.
 - A card is: bold title, `verdict`, `summary`, then one links line built from
-  `links`. Non-`http(s)` links render as "label: address".
+  `links`. Over 3800 chars only the summary is shortened, never the draft. Non-`http(s)` links render as "label: address".
 - Telegram: `parse_mode=HTML` with escaping, link previews off. On a Bot API
   400 `can't parse entities` the same message is resent as plain text. Over
   4096 chars it splits by sections, then lines; an entity is never cut.
@@ -195,7 +208,10 @@ visible place, never from `target`. Buttons:
   `watch-<id>.action.reply` (tracks: `tracks.action.reply`). This is the only
   place where `write_tools.allow_in.action:reply` lifts the send ban. The
   reply is closed at press time, so a second press gets "already sent or
-  cancelled", not a second turn.
+  cancelled", not a second turn. The result comes from the completion event of
+  the write tool, not from the answer text. If the tool started and never
+  finished, or agent-host restarted meanwhile, the card says that the result is
+  unknown and the buttons stay closed. Unfinished sends are settled at start.
 - Edit (`watch:reply-edit`): the bot asks for new text as a reply; the next
   such reply replaces the draft without a model and resends the card. One
   press, one replacement. Track worker comments use the same mechanism.
@@ -238,7 +254,9 @@ write_tools:
 The owner gets a Telegram message and a session message for each distinct
 error: a runner error by kind, a timeout, a non-JSON answer, `needs-auth` or a
 failure of an MCP server whose tools are in `tools`/`connectors`, a denied
-tool, `problems` from the answer. The signature is kind plus subject; a
+tool, `problems` from the answer, a damaged or unwritable state file. The
+signature is kind plus subject (for `problems` the `source`, without case, so
+other wording of `detail` is the same error); a
 repeat in later runs is not sent. After a run without the error the signature
 is cleared and a new occurrence is reported again. MCP servers not in the
 instance's `mcp_servers` do not enter `LoginState`, so account connectors
@@ -342,7 +360,7 @@ both sides (`style` → `secondary`, `state` → `expired`).
   the send turn's answer: one starting with `sent` or the Russian
   `отправлен` ("sent") counts as sent; otherwise, or on a turn error, the
   reply reopens and send and edit return. Other buttons are untouched.
-- Routing and `write_tools` are the producer's (`route_next_turn`), so a
+- Routing and `write_tools` are the producer's (`WatchTurn.channel`), so a
   reply sent from the app uses the same `*.action.reply` channel.
 
 ## Code notes
@@ -355,8 +373,10 @@ both sides (`style` → `secondary`, `state` → `expired`).
   need their own channel.
 - `src/watch/schedule.rs` does intervals and cron without external crates
   (next minute searched up to a year ahead, zones through `jiff`).
-- A phase-specific button turn: `Host::route_next_turn` sets the channel of
-  the session's next turn and `TurnInput.channel` passes it to the runner.
+- A phase-specific button turn: `cards::send_turn` stores the prompt and the
+  channel under the message's client id, `HostTurns` finds them by the reply
+  that is streaming, and `TurnInput.channel` passes the channel to the runner.
+  Other messages of the session never see it.
   cli-stream uses that channel's settings for the cold process; cli-rpc
   ignores the field.
 - Watch tests run on the scripted `FakeRunner` (`FakeRunner::script`) with a

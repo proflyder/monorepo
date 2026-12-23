@@ -2,18 +2,18 @@ package dev.proflyder.home.feature.alarms
 
 import dev.proflyder.home.core.model.RepeatKind
 import java.time.LocalDate
-import java.time.LocalDateTime
 
 data class AlarmEditorDraft(
     val existingId: String? = null,
     val existingRevision: Long? = null,
     val label: String = "",
-    val hour: Int = defaultAlarmTime(LocalDateTime.now()).hour,
-    val minute: Int = defaultAlarmTime(LocalDateTime.now()).minute,
+    val hour: Int,
+    val minute: Int,
     val repeat: RepeatKind = RepeatKind.ONCE,
     val weekdays: List<Int> = emptyList(),
     val enabled: Boolean = true,
-    val onceDate: LocalDate? = LocalDate.now(),
+    val onceDate: LocalDate? = null,
+    val datePicked: Boolean = false,
 )
 
 object AlarmEditorDraftCodec {
@@ -26,6 +26,7 @@ object AlarmEditorDraftCodec {
     private const val KEY_WEEKDAYS = "alarm_weekdays"
     private const val KEY_ENABLED = "alarm_enabled"
     private const val KEY_ONCE_DATE = "alarm_once_date"
+    private const val KEY_DATE_PICKED = "alarm_date_picked"
 
     fun toMap(draft: AlarmEditorDraft): Map<String, Any?> = mapOf(
         KEY_EXISTING_ID to draft.existingId,
@@ -37,6 +38,7 @@ object AlarmEditorDraftCodec {
         KEY_WEEKDAYS to ArrayList(draft.weekdays),
         KEY_ENABLED to draft.enabled,
         KEY_ONCE_DATE to draft.onceDate?.toString(),
+        KEY_DATE_PICKED to draft.datePicked,
     )
 
     fun fromMap(values: Map<String, Any?>): AlarmEditorDraft? {
@@ -63,6 +65,7 @@ object AlarmEditorDraftCodec {
             weekdays = weekdays,
             enabled = values[KEY_ENABLED] as? Boolean ?: true,
             onceDate = onceDate,
+            datePicked = values[KEY_DATE_PICKED] as? Boolean ?: true,
         )
     }
 }

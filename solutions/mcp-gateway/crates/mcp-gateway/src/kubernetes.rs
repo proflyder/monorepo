@@ -419,10 +419,21 @@ impl Client {
             escape_segment(namespace),
             escape_segment(pod)
         );
-        let body = self
-            .send(reqwest::Method::GET, "kubernetes logs", &path, None, None)
+        let mut response = self
+            .open(reqwest::Method::GET, "kubernetes logs", &path, None, None)
             .await?;
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|source| Error::Transport {
+            operation: "kubernetes logs",
+            source,
+        })? {
+            body.extend_from_slice(&chunk);
+            if body.len() > 2 * MAX_BODY_BYTES {
+                body.drain(..body.len() - MAX_BODY_BYTES);
+            }
+        }
+        let start = body.len().saturating_sub(MAX_BODY_BYTES);
+        Ok(String::from_utf8_lossy(&body[start..]).into_owned())
     }
 
     pub async fn patch_restart(
@@ -485,6 +496,23 @@ impl Client {
         body: Option<&Value>,
         content_type: Option<&str>,
     ) -> Result<Vec<u8>, Error> {
+        let body = self
+            .open(method, operation, path, body, content_type)
+            .await?
+            .bytes()
+            .await
+            .map_err(|source| Error::Transport { operation, source })?;
+        Ok(body[..body.len().min(MAX_BODY_BYTES)].to_vec())
+    }
+
+    async fn open(
+        &self,
+        method: reqwest::Method,
+        operation: &'static str,
+        path: &str,
+        body: Option<&Value>,
+        content_type: Option<&str>,
+    ) -> Result<reqwest::Response, Error> {
         let token = self.auth_token()?;
         let mut request = self
             .http
@@ -507,17 +535,13 @@ impl Client {
             .await
             .map_err(|source| Error::Transport { operation, source })?;
         let status = response.status().as_u16();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|source| Error::Transport { operation, source })?;
         if status != 200 {
             return Err(Error::Status {
                 operation: format!("{operation} {method} {path}"),
                 status,
             });
         }
-        Ok(body[..body.len().min(MAX_BODY_BYTES)].to_vec())
+        Ok(response)
     }
 
     fn auth_token(&self) -> Result<Option<String>, Error> {

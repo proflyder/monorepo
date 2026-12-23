@@ -60,5 +60,6 @@ class AlarmQuickOffsetStateTest {
 
         assertEquals(0, updated.hour)
         assertEquals(20, updated.minute)
+        assertEquals(LocalDate.of(2026, 11, 9), updated.onceDate)
     }
 }

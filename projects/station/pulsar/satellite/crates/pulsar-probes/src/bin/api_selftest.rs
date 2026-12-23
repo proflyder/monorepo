@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use pulsar_esphome::{
-    ApiConfig, ApiEvent, ApiHandle, BinarySensorId, ButtonId, Capabilities, DeviceIdentity,
-    EventId, LightState, MediaCommand, MediaState, NumberId, SelectId, SensorId, SwitchId, TextId,
-    TextSensorId, WakeWordInfo, spawn,
+    ApiConfig, ApiEvent, ApiHandle, BinarySensorId, ButtonEvent, ButtonId, Capabilities,
+    DeviceIdentity, LightState, MediaCommand, MediaState, NumberId, SelectId, SensorId, SwitchId,
+    TextId, TextSensorId, WakeWordInfo, spawn,
 };
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{Instant, interval_at, sleep_until};
@@ -345,7 +345,7 @@ async fn run(port: u16, name: String, run_s: i64, key_path: Option<PathBuf>) -> 
                 if api.connected() {
                     lux += 1.5;
                     api.publish_sensor(SensorId::Illuminance, lux);
-                    api.fire_event(EventId::Button, "action");
+                    api.fire_button(ButtonEvent::Action);
                 }
             }
             _ = term.recv() => break,

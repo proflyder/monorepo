@@ -27,14 +27,16 @@ patches in `patches/`.
 | `app-wakegrant`, `app-intercom`, `app-phone-push`, `app-secrets-gateway`, `app-currency-bot`, `app-mcp-gateway` | `<unit>/manifests` |
 | `app-ha-executors` | `scheduler/manifests` (scheduler + ha-bridge + ha-control + ha-scenario) |
 | `app-ha-config-sync` | `ha-config-sync/manifests` |
+| `app-station-updater` | `station-updater`; also depends on `flux-image-policies` |
 | `app-voice-runtime` | `projects/home-assistant/deploy/flux` (`HelmRelease/runtime`: STT/TTS, voice-proxy, health exporter) |
 | `app-agent-host-work` | `projects/home/kubernetes/agent-host/work` (`HelmRelease/agent-host-work`, `AGENT_HOST_INSTANCE=work`) |
 | `app-agent-host-personal` | `projects/home/kubernetes/agent-host/personal`; `dependsOn: app-voice-runtime` (see below) |
 
 Paths are relative to `projects/home/kubernetes/` unless absolute. Order:
 `platform-external-secrets -> platform-cert-manager -> platform-traefik ->
-platform-routes`, all wrapped by `platform`; everything else `dependsOn:
-platform`.
+platform-routes`, all wrapped by `platform`; everything else
+`dependsOn: platform` except `nexus`, which must not wait for it, and
+`nexus-provision`, which waits for `nexus`.
 
 Still manual, on purpose: OpenBao (source of every Secret, must recover
 without GitOps), host firewalls (`management-firewall/`, `voice-firewall/`),
@@ -103,11 +105,34 @@ The full URL is the repository secret `FLUX_RECEIVER_URL` (read it from
 
 ## Rollback
 
-Suspend `imageupdateautomation/home-app-pins` first (otherwise it writes the
-newest tag back), then `flux suspend` of the Kustomization plus a revert of
-the pins commit, never `kubectl rollout undo`. `suspend: true` is a rollback/drill lever, not a steady
-state. Do not delete a Kustomization: `prune: true` would remove the workload;
-app PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
+The normal rollback is a revert commit in `develop` through a PR: the merge
+publishes a new version with the old code and Flux installs it. Never
+`kubectl rollout undo`.
+
+Emergency, when there is no time for a build: pin the old digest by hand. Suspend
+the image automation first, otherwise it writes the newest tag back within 10
+minutes.
+
+```bash
+mise run kubectl -- -n flux-system patch imageupdateautomation/home-app-pins \
+  --type=merge -p '{"spec":{"suspend":true}}'
+git fetch origin deploy/home-apps
+git log --oneline origin/deploy/home-apps -- pins/home-app-images.yaml
+```
+
+Revert the commit that changed the image on `deploy/home-apps` and push it; Flux
+applies it within 1-2 minutes. While the automation is suspended no app gets a new
+image. Merge the revert in `develop`, wait until its image is published and its
+`ImagePolicy` shows the new tag, then resume with the same command and
+`"suspend":false`.
+
+The same patch on `kustomization/<name>` freezes one unit (drills, manual work
+on its objects). A frozen unit does not take pins, so do not freeze it to roll it
+back. Suspension is not a steady state. The `flux` CLI is not installed; where a
+README says `flux suspend` or `flux resume`, it means this patch.
+
+Do not delete a Kustomization: `prune: true` would remove the workload; app PVCs
+carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
 For the voice runtime, `HelmRelease/runtime` remediation rolls back a failed
 upgrade or smoke hook.
 
@@ -186,9 +211,9 @@ and the digest from `versions.sh`; Flux adopts it afterwards).
 mise run kubectl -- get kustomizations,helmreleases,gitrepositories -A
 mise run kubectl -- -n flux-system annotate kustomization flux-system \
   reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
-mise run kubectl -- -n flux-system suspend kustomization/vaultwarden
-mise run kubectl -- -n flux-system resume kustomization/vaultwarden
 ```
+
+Freeze one Kustomization: see "Rollback".
 
 New service: Kustomize directory without secret values (`${PLACEHOLDER}` +
 key in `flux-settings`/`flux-app-settings`), Kustomization CR under
@@ -203,9 +228,8 @@ projects/home/kubernetes/flux/test_flux.py`) renders every Kustomization with
 release adoption, dependency chain, ExternalSecret paths and absence of
 committed secrets.
 
-`PostBuildVariables` walks the inputs of every Kustomization with
-`postBuild` (resources, patches, generator files) without a cluster and fails
-on any `${VAR}` that its `substitute`/`substituteFrom` does not provide: Flux
+`PostBuildVariables` renders every Kustomization with `postBuild` without a
+cluster and fails on any `${VAR}` that its `substitute`/`substituteFrom` does not provide: Flux
 substitutes in strict mode, so a literal like `${KEY}` in a JSON generator
 file breaks the whole Kustomization. `$${VAR}` (escape) and `${VAR:=default}`
 are allowed. Keys of `flux-app-settings` live only in OpenBao, so they are

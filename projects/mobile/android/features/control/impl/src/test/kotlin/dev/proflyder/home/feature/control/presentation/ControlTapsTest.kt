@@ -84,12 +84,12 @@ class ControlTapsTest {
 
     @Test
     fun aProvidedTileIsActivatedByItsKey() {
-        val tile = QuickTile.Provided(ProvidedTile("vpn", order = 1, labelRes = 0, iconRes = 0))
+        val item = SpeedDialItem.Tile(QuickTile.Provided(ProvidedTile("vpn", order = 1, labelRes = 0, iconRes = 0)))
         assertEquals(
             ControlReaction.Dispatch(ControlIntent.ActivateTile("vpn")),
-            ControlTaps.tap(TapTarget.Tile(tile), state),
+            ControlTaps.tap(TapTarget.Dial(item), state),
         )
-        assertEquals(ControlReaction.None, ControlTaps.hold(TapTarget.Tile(tile), state))
+        assertEquals(ControlReaction.None, ControlTaps.hold(TapTarget.Dial(item), state))
     }
 
     @Test

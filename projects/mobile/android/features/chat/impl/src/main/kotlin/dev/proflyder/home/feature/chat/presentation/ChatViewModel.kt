@@ -23,17 +23,17 @@ import dev.proflyder.home.feature.chat.ChatRoute
 import dev.proflyder.home.feature.chat.data.ChatSessionsRepository
 import dev.proflyder.home.feature.chat.data.SessionAction
 import dev.proflyder.home.feature.chat.data.SessionActions
-import dev.proflyder.home.feature.chat.data.SessionsSnapshot
+import dev.proflyder.home.feature.chat.data.ConversationKey
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.AudioVoiceRecorder
 import dev.proflyder.home.feature.chat.data.ChatComponents
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.ChatRepository
 import dev.proflyder.home.feature.chat.data.ChatTimeline
-import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LocalAttachment
 import dev.proflyder.home.feature.chat.data.MediaRef
 import dev.proflyder.home.feature.chat.data.Prepared
+import dev.proflyder.home.feature.chat.data.REJECT_TOO_MANY
 import dev.proflyder.home.feature.chat.data.VoiceCapture
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -41,16 +41,11 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import java.time.ZoneId
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingCommand
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 
@@ -67,12 +62,37 @@ internal data class ChatUiState(
     val activeTool: String? = null,
     val stoppableReplyId: String? = null,
     val editing: CardEdit? = null,
+    val stash: ComposerStash? = null,
     val commands: List<ChatCommand>? = null,
     val palette: List<PaletteEntry> = emptyList(),
     val header: SessionHeaderView? = null,
 ) {
-    val canSend: Boolean get() = draft.isNotBlank() || pending.isNotEmpty()
+    val canSend: Boolean get() = draft.isNotBlank() || editing == null && pending.isNotEmpty()
+
+    val attached: Int get() = pending.size + stash?.pending.orEmpty().size
+
+    fun startEdit(edit: CardEdit, quote: ChatQuote, text: String): ChatUiState = copy(
+        draft = text,
+        replyTo = quote,
+        pending = emptyList(),
+        palette = emptyList(),
+        editing = edit,
+        stash = stash ?: ComposerStash(draft, replyTo, pending),
+    )
+
+    fun closeEdit(): ChatUiState = when (stash) {
+        null -> this
+        else -> copy(
+            draft = stash.draft,
+            replyTo = stash.replyTo,
+            pending = stash.pending + pending,
+            editing = null,
+            stash = null,
+        )
+    }
 }
+
+internal data class ComposerStash(val draft: String, val replyTo: ChatQuote?, val pending: List<LocalAttachment>)
 
 internal data class CardEdit(val messageId: String, val action: String)
 
@@ -81,6 +101,7 @@ internal sealed interface ChatIntent {
     data object Send : ChatIntent
     data object Refresh : ChatIntent
     data object LoadOlder : ChatIntent
+    data class Reveal(val messageId: String) : ChatIntent
     data class ReplyTo(val bubble: ChatItem.Bubble) : ChatIntent
     data object CancelReply : ChatIntent
     data class Retry(val bubble: ChatItem.Bubble) : ChatIntent
@@ -106,10 +127,11 @@ internal sealed interface ChatEvent {
     data class Open(val sessionId: String) : ChatEvent
     data object ShowSessions : ChatEvent
     data object WatchBusy : ChatEvent
+    data object FocusLost : ChatEvent
 }
 
 internal class ConversationSources(
-    val sessionId: String,
+    val key: ConversationKey,
     val repository: ChatRepository,
     val sessions: ChatSessionsRepository,
     val actions: SessionActions,
@@ -127,12 +149,15 @@ internal class ChatViewModel(
     private val repository: ChatRepository = sources.repository
     private val acting = MutableStateFlow(emptySet<String>())
     private val requested = MutableStateFlow(false)
-    val sessionId: String get() = sources.sessionId
+    private var loadingCommands = false
+    private var revealing = false
+    val sessionId: String get() = sources.key.sessionId
+    val instance: String? get() = sources.key.instance
 
     init {
-        whileObserved(::timelineState)
+        viewModelScope.whileObserved(mutableState.subscriptionCount, ::timelineState)
+        viewModelScope.whileObserved(mutableState.subscriptionCount) { sources.sessions.session(sources.key).map(::onSession) }
         recording.state.onEach(::onRecording).launchIn(viewModelScope)
-        sources.sessions.sessions.onEach(::onSessions).launchIn(viewModelScope)
     }
 
     override fun handle(intent: ChatIntent) {
@@ -142,7 +167,7 @@ internal class ChatViewModel(
             ChatIntent.Refresh -> launch { report(repository.refresh()) }
             ChatIntent.LoadOlder -> if (currentState.hasMore) launch { repository.loadOlder() }
             is ChatIntent.ReplyTo -> replyTo(intent.bubble)
-            ChatIntent.CancelReply -> updateState { copy(replyTo = null, editing = null) }
+            ChatIntent.CancelReply -> updateState { if (editing != null) closeEdit() else copy(replyTo = null) }
             is ChatIntent.Retry -> retry(intent.bubble)
             is ChatIntent.Discard -> discard(intent.bubble)
             ChatIntent.Stop -> stop()
@@ -159,24 +184,36 @@ internal class ChatViewModel(
     private fun handleInteractive(intent: ChatIntent) {
         when (intent) {
             is ChatIntent.PickCommand -> pick(intent.entry)
+            is ChatIntent.Reveal -> reveal(intent.messageId)
             is ChatIntent.Suggest -> repository.send(intent.suggestion.text, null)
             is ChatIntent.HeaderAction -> onHeaderAction(intent.action)
             else -> handleMedia(intent)
         }
     }
 
+    private fun reveal(messageId: String) {
+        if (revealing || !currentState.loaded) return
+        revealing = true
+        launch { if (!repository.loadBackTo(messageId)) emit(ChatEvent.FocusLost) }.invokeOnCompletion { revealing = false }
+    }
+
     private fun onInput(text: String) {
-        updateState { copy(draft = text, palette = ChatPalette.entries(text, commands.orEmpty(), now(), zone())) }
+        updateState { copy(draft = text, palette = paletteFor(text, commands)) }
         if (ChatPalette.opens(text) && currentState.commands == null) loadCommands()
     }
 
+    private fun ChatUiState.paletteFor(text: String, commands: List<ChatCommand>?): List<PaletteEntry> =
+        if (editing != null) emptyList() else ChatPalette.entries(text, commands.orEmpty(), now(), zone())
+
     private fun loadCommands() {
-        updateState { copy(commands = emptyList()) }
-        launch { onCommands(repository.commands()) }
+        if (loadingCommands) return
+        loadingCommands = true
+        launch { onCommands(repository.commands()) }.invokeOnCompletion { loadingCommands = false }
     }
 
-    private fun onCommands(commands: List<ChatCommand>) = updateState {
-        copy(commands = commands, palette = ChatPalette.entries(draft, commands, now(), zone()))
+    private fun onCommands(loaded: Outcome<List<ChatCommand>>) {
+        val commands = (loaded as? Outcome.Success)?.value ?: return
+        updateState { copy(commands = commands, palette = paletteFor(draft, commands)) }
     }
 
     private fun pick(entry: PaletteEntry) {
@@ -190,7 +227,7 @@ internal class ChatViewModel(
     private fun runLocal(command: LocalCommand) {
         updateState { copy(draft = "", palette = emptyList()) }
         when (command) {
-            LocalCommand.NEW_CHAT -> launch { opened(sources.sessions.create()) }
+            LocalCommand.NEW_CHAT -> launch { opened(sources.sessions.create(instance)) }
             LocalCommand.CHATS -> emit(ChatEvent.ShowSessions)
         }
     }
@@ -210,7 +247,7 @@ internal class ChatViewModel(
     private fun onHeaderAction(action: ChatHeaderAction) {
         when {
             action.kind == ChatHeaderActionKind.RUN && action.watchId != null -> runWatch()
-            else -> action.command?.let(::sendCommand)
+            else -> action.command?.let { repository.send(it, null) }
         }
     }
 
@@ -234,20 +271,23 @@ internal class ChatViewModel(
         when (intent) {
             is ChatIntent.AttachImage -> launch { accept(media.prepareImage(intent.source)) }
             is ChatIntent.AttachFile -> launch { accept(media.prepareFile(intent.source)) }
-            is ChatIntent.RemovePending -> updateState { copy(pending = pending.filterNot { it.path == intent.path }) }
+            is ChatIntent.RemovePending -> removePending(intent.path)
             ChatIntent.StartRecording -> if (recording.start()) player.release()
             is ChatIntent.FinishRecording -> finishRecording(intent.send)
-            is ChatIntent.ToggleVoice -> launch { media.localPath(intent.media.ref)?.let { player.toggle(viewModelScope, intent.media.key, it) } }
+            is ChatIntent.ToggleVoice -> launch { playVoice(intent.media) }
             else -> Unit
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun whileObserved(source: () -> Flow<Unit>) {
-        SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS).command(mutableState.subscriptionCount)
-            .distinctUntilChanged()
-            .flatMapLatest { command -> if (command == SharingCommand.START) source() else emptyFlow() }
-            .launchIn(viewModelScope)
+    private suspend fun playVoice(voice: BubbleMedia) {
+        val played = media.localPath(voice.ref)?.let { player.toggle(viewModelScope, voice.key, it) }
+        if (played != true) emit(ChatEvent.Rejected(REJECT_PLAYBACK))
+    }
+
+    private fun removePending(path: String) {
+        val removed = currentState.pending.firstOrNull { it.path == path } ?: return
+        updateState { copy(pending = pending - removed) }
+        launch { media.discard(removed) }
     }
 
     private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, acting, requested, ::onTimeline)
@@ -264,9 +304,7 @@ internal class ChatViewModel(
         )
     }
 
-    private fun onSessions(snapshot: SessionsSnapshot) {
-        snapshot.find(sources.sessionId)?.let { updateState { copy(session = it) } }
-    }
+    private fun onSession(session: ChatSession) = updateState { copy(session = session) }
 
     private fun stop() {
         val id = currentState.stoppableReplyId ?: return
@@ -274,7 +312,7 @@ internal class ChatViewModel(
     }
 
     private fun act(action: SessionAction) {
-        launch { acted(action, sources.actions.perform(action)) }
+        launch { acted(action, sources.actions.perform(instance, action)) }
     }
 
     private fun acted(action: SessionAction, outcome: Outcome<Unit>) {
@@ -296,9 +334,10 @@ internal class ChatViewModel(
     }
 
     private fun sendEdit(edit: CardEdit, text: String) {
-        updateState { copy(draft = "", replyTo = null, editing = null) }
-        perform(edit.messageId, edit.action, text.trim())
+        perform(edit.messageId, edit.action, text.trim()) { finishEdit(edit) }
     }
+
+    private fun finishEdit(edit: CardEdit) = updateState { if (editing == edit) closeEdit() else this }
 
     private fun onCardAction(card: ChatItem.Card, action: ChatCardAction) {
         if (!card.enabled) return
@@ -311,34 +350,25 @@ internal class ChatViewModel(
 
     private fun editCard(card: ChatItem.Card, action: ChatCardAction) {
         val draft = card.card.reply?.draft ?: return
-        updateState {
-            copy(
-                draft = draft,
-                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft),
-                editing = CardEdit(card.messageId, action.id),
-                pending = emptyList(),
-            )
-        }
+        val quote = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft)
+        updateState { startEdit(CardEdit(card.messageId, action.id), quote, draft) }
     }
 
     private fun commentCard(card: ChatItem.Card, action: ChatCardAction) {
-        updateState {
-            copy(
-                draft = "",
-                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, card.card.title),
-                editing = CardEdit(card.messageId, action.id),
-                pending = emptyList(),
-            )
-        }
+        val quote = ChatQuote(card.messageId, ChatRole.ASSISTANT, card.card.title)
+        updateState { startEdit(CardEdit(card.messageId, action.id), quote, "") }
     }
 
-    private fun perform(messageId: String, action: String, text: String?) {
+    private fun perform(messageId: String, action: String, text: String?, onDone: () -> Unit = {}) {
         if (messageId in acting.value) return
         acting.update { it + messageId }
-        launch {
-            report(repository.act(messageId, action, text))
-            acting.update { it - messageId }
-        }
+        launch { finishAction(messageId, repository.act(messageId, action, text), onDone) }
+    }
+
+    private fun finishAction(messageId: String, outcome: Outcome<Unit>, onDone: () -> Unit) {
+        acting.update { it - messageId }
+        if (outcome is Outcome.Success) onDone()
+        report(outcome)
     }
 
     private fun finishRecording(send: Boolean) {
@@ -348,19 +378,30 @@ internal class ChatViewModel(
 
     private fun sendVoice(voice: LocalAttachment) {
         repository.send("", currentState.replyTo, listOf(voice))
-        updateState { copy(replyTo = null) }
+        updateState { if (editing != null) closeEdit() else copy(replyTo = null) }
     }
 
     private fun accept(prepared: Prepared) {
         when (prepared) {
-            is Prepared.Ready -> updateState { copy(pending = (pending + prepared.attachment).takeLast(MAX_PENDING)) }
+            is Prepared.Ready -> attach(prepared.attachment)
             is Prepared.Rejected -> emit(ChatEvent.Rejected(prepared.key))
         }
     }
 
+    private fun attach(attachment: LocalAttachment) {
+        if (currentState.attached >= MAX_PENDING) return refuse(attachment)
+        updateState { copy(pending = pending + attachment) }
+    }
+
+    private fun refuse(attachment: LocalAttachment) {
+        emit(ChatEvent.Rejected(REJECT_TOO_MANY))
+        launch { media.discard(attachment) }
+    }
+
     private fun replyTo(bubble: ChatItem.Bubble) {
         val id = bubble.messageId ?: return
-        updateState { copy(replyTo = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text), editing = null) }
+        val quote = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text)
+        updateState { closeEdit().copy(replyTo = quote) }
     }
 
     private fun retry(bubble: ChatItem.Bubble) {
@@ -395,6 +436,8 @@ internal class ChatViewModel(
     }
 }
 
+internal const val REJECT_PLAYBACK = "chat_voice_playback"
+
 internal val BubbleMedia.ref: MediaRef get() = MediaRef(id, path)
 
 @ContributesIntoMap(AppScope::class, binding = binding<SavedStateViewModelFactory>())
@@ -404,8 +447,13 @@ class ChatViewModelSource internal constructor(
     private val components: ChatComponents,
 ) : SavedStateViewModelFactory {
     override fun create(savedState: SavedStateHandle): ViewModel {
-        val sessionId = savedState.destination(ChatConversationDestination)?.sessionId ?: ChatRoute.LEGACY_SESSION_ID
-        val sources = ConversationSources(sessionId, components.repository(sessionId), components.sessions, components.sessionActions)
-        return ChatViewModel(sources, components.media, AudioVoiceRecorder(components.media::newVoiceFile), ChatVoicePlayer())
+        val destination = savedState.destination(ChatConversationDestination)
+        val key = ConversationKey(
+            instance = destination?.instance ?: components.selectedInstance,
+            sessionId = destination?.sessionId ?: ChatRoute.LEGACY_SESSION_ID,
+        )
+        val sources = ConversationSources(key, components.repository(key), components.sessions, components.sessionActions)
+        val media = components.media(key.instance)
+        return ChatViewModel(sources, media, AudioVoiceRecorder(media::newVoiceFile), ChatVoicePlayer())
     }
 }

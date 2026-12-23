@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use crate::device::{PcmDevice, PcmError, PcmInfo, PcmRequest, Step};
 
 pub struct FakeDevice {
@@ -12,6 +14,8 @@ pub struct FakeDevice {
     pub closed: u32,
     pub fail_open: Option<Step>,
     pub fail_write: Option<i32>,
+    pub fail_avail: Option<i32>,
+    pub received: Arc<Mutex<Vec<u8>>>,
 }
 
 impl FakeDevice {
@@ -28,6 +32,8 @@ impl FakeDevice {
             closed: 0,
             fail_open: None,
             fail_write: None,
+            fail_avail: None,
+            received: Arc::default(),
         }
     }
 
@@ -63,17 +69,25 @@ impl PcmDevice for FakeDevice {
         self.info
     }
 
-    fn write(&mut self, _data: &[u8], frames: usize) -> Result<usize, PcmError> {
+    fn write(&mut self, data: &[u8], frames: usize) -> Result<usize, PcmError> {
         if let Some(code) = self.fail_write.take() {
             return Err(PcmError::new(Step::Write, code));
         }
         let n = frames.min(self.buffer - self.queued);
         self.queued += n;
         self.written_frames += n;
+        let frame = data.len().checked_div(frames).unwrap_or(0);
+        self.received
+            .lock()
+            .unwrap()
+            .extend_from_slice(&data[..n * frame]);
         Ok(n)
     }
 
     fn avail(&mut self) -> Result<usize, PcmError> {
+        if let Some(code) = self.fail_avail.take() {
+            return Err(PcmError::new(Step::Avail, code));
+        }
         Ok(self.buffer - self.queued)
     }
 
