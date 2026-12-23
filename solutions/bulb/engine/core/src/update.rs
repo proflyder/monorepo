@@ -548,13 +548,45 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
-pub fn restart() -> anyhow::Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    Supervisor,
+    Relaunch,
+}
+
+impl Restart {
+    #[must_use]
+    pub const fn new(supervised: bool) -> Self {
+        if supervised {
+            Self::Supervisor
+        } else {
+            Self::Relaunch
+        }
+    }
+
+    #[must_use]
+    pub const fn exit_code(self) -> i32 {
+        match self {
+            Self::Supervisor => crate::host::wallpaper::UNEXPECTED_EXIT,
+            Self::Relaunch => 0,
+        }
+    }
+}
+
+fn restart(how: Restart) -> anyhow::Result<()> {
+    if how == Restart::Relaunch {
+        relaunch()?;
+    }
+    std::process::exit(how.exit_code());
+}
+
+fn relaunch() -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
     std::process::Command::new(exe)
         .args(std::env::args_os().skip(1))
         .spawn()
         .context("start the updated engine")?;
-    std::process::exit(0);
+    Ok(())
 }
 
 pub fn run_all(logon_provider: bool) -> Vec<(&'static str, anyhow::Result<Outcome>)> {
@@ -572,7 +604,7 @@ pub fn run_all(logon_provider: bool) -> Vec<(&'static str, anyhow::Result<Outcom
     results
 }
 
-pub fn spawn_auto(hours: u32, logon_provider: bool) {
+pub fn spawn_auto(hours: u32, logon_provider: bool, how: Restart) {
     let Ok(target) = std::env::current_exe() else {
         return;
     };
@@ -581,7 +613,7 @@ pub fn spawn_auto(hours: u32, logon_provider: bool) {
             crate::logfile::error(&format!(
                 "engine {version} did not stay up; rolled back to the previous binary"
             ));
-            if let Err(e) = restart() {
+            if let Err(e) = restart(how) {
                 crate::logfile::error(&format!("restart: {e:#}"));
             }
         }
@@ -607,7 +639,7 @@ pub fn spawn_auto(hours: u32, logon_provider: bool) {
             }
             if stamp(&target) != started {
                 crate::logfile::info("engine binary changed on disk; restarting");
-                if let Err(e) = restart() {
+                if let Err(e) = restart(how) {
                     crate::logfile::error(&format!("restart: {e:#}"));
                 }
             }
@@ -631,6 +663,14 @@ mod tests {
 
     fn tags(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_supervised_engine_leaves_the_restart_to_its_task() {
+        assert_eq!(Restart::new(true), Restart::Supervisor);
+        assert_ne!(Restart::new(true).exit_code(), 0);
+        assert_eq!(Restart::new(false), Restart::Relaunch);
+        assert_eq!(Restart::new(false).exit_code(), 0);
     }
 
     #[test]

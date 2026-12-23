@@ -43,6 +43,8 @@ enum Command {
         silent: bool,
         #[arg(long)]
         wallpaper: bool,
+        #[arg(long, hide = true)]
+        supervised: bool,
     },
     Snapshot {
         #[arg(long)]
@@ -202,6 +204,7 @@ fn main() -> std::process::ExitCode {
         seconds: None,
         silent: false,
         wallpaper: false,
+        supervised: false,
     });
     if !matches!(
         command,
@@ -346,11 +349,16 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             seconds,
             silent,
             wallpaper,
+            supervised,
         } => {
             let config = load(config_arg)?;
             platform::report_memory();
             if wallpaper && cfg!(windows) && config.update.enabled {
-                update::spawn_auto(config.update.hours, config.update.logon_provider);
+                update::spawn_auto(
+                    config.update.hours,
+                    config.update.logon_provider,
+                    update::Restart::new(supervised),
+                );
             }
             let poller = Poller::start(&config);
             let ask = if wallpaper {
@@ -397,5 +405,26 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             drop(poller);
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scheduled_command_line_runs_a_supervised_wallpaper() {
+        let line = install::wallpaper_arguments(std::path::Path::new("engine.toml"));
+        let args = line.split(' ').map(|a| a.trim_matches('"'));
+        let cli = Cli::try_parse_from(std::iter::once("bulb-engine").chain(args)).unwrap();
+        assert_eq!(cli.config, Some(PathBuf::from("engine.toml")));
+        assert!(matches!(
+            cli.command,
+            Some(Command::Run {
+                wallpaper: true,
+                supervised: true,
+                ..
+            })
+        ));
     }
 }

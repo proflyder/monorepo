@@ -13,7 +13,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::monitor::MonitorHandle;
 use winit::window::{Window, WindowId, WindowLevel};
 
-const UNEXPECTED_EXIT: i32 = 75;
+pub const UNEXPECTED_EXIT: i32 = 75;
 const POLL: Duration = Duration::from_millis(1000);
 const FRAME_LOG_SECS: f64 = 60.;
 

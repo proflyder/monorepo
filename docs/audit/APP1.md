@@ -4,14 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-01. After a self-update nothing restarts a crashing engine, so the automatic rollback does not start
-
-- P2, bug, size M
-- Where: `engine/core/src/update.rs:551`, `engine/core/src/update.rs:575`, `engine/core/src/install.rs:73`
-- Problem: `restart()` starts the new exe as a plain child process and exits with 0. The scheduled task has `RestartOnFailure` and a logon trigger only, and the process it started has just finished successfully. If the new version crashes at start, nobody starts it again: the wallpaper stays off until the next logon, and the probation counter grows by one per logon instead of one per minute. README "Self-update" relies on the crash loop ("it crashes at start and gets restarted") to reach the fourth start and roll back. Crash recovery is also lost for a healthy version from its first self-update until the next logon.
-- Evidence: the exit code, the spawn and the task XML are `confirmed` by reading. That Task Scheduler does not supervise a child after its action process exits with 0 is `plausible`: it follows from how the setting is documented, but was not tried on Windows.
-- Fix: exit with a non-zero code (the host already uses 75 for this) and let the task restart the replaced exe, or run `schtasks /Run` for the task after the old process ends. Cover the choice with a test of the restart path. M
-
 ## APP1-02. Scene motion becomes choppy and then stops after hours of uptime because phases and time are `f32`
 
 - P2, bug, size M
