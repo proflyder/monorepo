@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-02. ha-config-sync reports success after an interrupted or half-failed delivery, and HA keeps running the old config
-
-- P2, design, size M
-- Where: `CS/sync.rs:237-242`, `CS/sync.rs:279-289`, `CS/sync.rs:542-562`, `CS/sync.rs:124`, `CS/app.rs:67-83`
-- Problem: Progress is judged only by file hashes and an in-memory flag. If files reach the disk but the check, reload or restart does not happen, the next cycle finds no drift, resets the backoff and records a successful check. This happens when the apply answer is lost, when the pod dies between apply and reload, when `restore` fails during rollback, and when the pod is replaced while a restart is deferred. The new files then stay unloaded, possibly without having passed `check_config`, until HA restarts for another reason. SIGTERM makes it more likely: the cycle is awaited inside the `select!` arm, so the signal is not handled until the pod is killed.
-- Fix: Keep an "applied but not activated" marker with the desired digest next to the backups on the agent side, clear it only after `verify_hashes`, and run the check, reload and restart steps while it exists. Create the shutdown future once and check it between steps. M
-
 ## VOI1-03. After an HA restart during a ring the alarm state is stuck and «стоп» cannot clear it
 
 - P2, bug, size S
@@ -125,13 +118,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Where: `VP/domain/cancel.rs:5-15`, `HV/custom_sentences/ru/station_control.yaml` (`StationCancel`)
 - Problem: HA knows 11 cancel phrases and voice-proxy 9. In a follow-up HA bypasses local intents, so these two go to the assistant as a normal request.
 - Fix: Add both phrases, and a test that compares the proxy list with the YAML. S
-
-## VOI1-19. A failing deferred restart is repeated without backoff
-
-- P3, bug, size S
-- Where: `CS/sync.rs:243-268`
-- Problem: The deferred branch neither checks nor records the retry backoff, and `restart_pending` stays set after a failure. If HA needs more than five minutes to boot, each following cycle that finds it up restarts it again.
-- Fix: Use the same backoff in this branch, and stop repeating a restart after HA has gone down and come back. S
 
 ## VOI1-20. The HAOS agent leaves staging directories and can name the wrong file
 

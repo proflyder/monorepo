@@ -8,6 +8,7 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 use crate::agent::SshAgent;
 
@@ -34,7 +35,7 @@ pub async fn run() -> anyhow::Result<()> {
     let agent = SshAgent::new(&config.ssh);
     let ha =
         Ha::new(config.ha_url.clone(), config.ha_token.clone()).context("Home Assistant client")?;
-    let mut syncer = Syncer::new(
+    let syncer = Syncer::new(
         agent,
         ha,
         desired,
@@ -43,6 +44,12 @@ pub async fn run() -> anyhow::Result<()> {
         config.mode,
         config.restart_guard_entity.clone(),
     );
+    let (request_stop, mut stop) = watch::channel(false);
+    let mut syncer = syncer.with_stop(stop.clone());
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = request_stop.send(true);
+    });
 
     let listener = TcpListener::bind(&config.metrics_addr)
         .await
@@ -74,7 +81,7 @@ pub async fn run() -> anyhow::Result<()> {
                     "sync cycle finished"
                 );
             }
-            _ = shutdown_signal() => {
+            _ = stop.wait_for(|requested| *requested) => {
                 tracing::info!("shutdown requested");
                 break;
             }

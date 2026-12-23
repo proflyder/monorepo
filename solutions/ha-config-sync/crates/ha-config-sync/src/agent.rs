@@ -6,7 +6,7 @@ use std::time::Duration;
 use base64::Engine as _;
 
 use crate::config::SshSettings;
-use crate::protocol::{self, AgentHash, DesiredFile, PROTOCOL_VERSION};
+use crate::protocol::{self, AgentHash, DesiredFile, PROTOCOL_VERSION, Pending};
 
 pub const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const AGENT_MAX_ANSWER_BYTES: usize = 1 << 20;
@@ -122,6 +122,16 @@ pub async fn apply(
 
 pub async fn restore(agent: &dyn Agent, id: &str) -> Result<(), AgentError> {
     success(agent.call(&format!("restore {id}"), b"").await?)?;
+    Ok(())
+}
+
+pub async fn pending(agent: &dyn Agent) -> Result<Pending, AgentError> {
+    let stdout = success(agent.call("pending", b"").await?)?;
+    protocol::parse_pending(&stdout).map_err(AgentError::from)
+}
+
+pub async fn activated(agent: &dyn Agent) -> Result<(), AgentError> {
+    success(agent.call("activated", b"").await?)?;
     Ok(())
 }
 

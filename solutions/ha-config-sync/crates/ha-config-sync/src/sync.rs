@@ -2,12 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tokio::sync::watch;
+
 use crate::agent::{self, Agent, AgentError};
 use crate::config::Mode;
 use crate::ha::{HaApi, HaError};
 use crate::manifest::{Plan, ReloadCheck, VerifyKind};
 use crate::metrics::{ApplyResult, Metrics};
-use crate::protocol::{AgentHash, DesiredFile, PROTOCOL_VERSION};
+use crate::protocol::{
+    AgentHash, DesiredFile, OLDEST_PROTOCOL_VERSION, PENDING_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    Pending,
+};
 
 pub const BACKOFF_BASE: Duration = Duration::from_secs(5 * 60);
 pub const BACKOFF_CAP: Duration = Duration::from_secs(6 * 60 * 60);
@@ -88,6 +93,7 @@ pub enum Outcome {
     RolledBack,
     Failed,
     Backoff,
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +111,15 @@ impl CycleReport {
 #[derive(Debug)]
 enum Stop {
     Deferred,
+    Interrupted,
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    NotRequested,
+    Requested,
+    WentDown,
 }
 
 pub struct Syncer<A: Agent, H: HaApi> {
@@ -121,7 +135,9 @@ pub struct Syncer<A: Agent, H: HaApi> {
     restart_down_timeout: Duration,
     restart_poll: Duration,
     reload_retry_delay: Duration,
-    restart_pending: bool,
+    pending: Pending,
+    agent_keeps_pending: bool,
+    stop: Option<watch::Receiver<bool>>,
     prune_keep: u32,
     backoff: Backoff,
 }
@@ -153,7 +169,9 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             restart_down_timeout: RESTART_DOWN_TIMEOUT,
             restart_poll: RESTART_POLL,
             reload_retry_delay: RELOAD_RETRY_DELAY,
-            restart_pending: false,
+            pending: Pending::default(),
+            agent_keeps_pending: false,
+            stop: None,
             prune_keep: crate::config::DEFAULT_PRUNE_KEEP,
             backoff: Backoff::new(),
         }
@@ -189,9 +207,32 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         self
     }
 
-    fn set_restart_pending(&mut self, pending: bool) {
-        self.restart_pending = pending;
-        self.metrics.set_restart_pending(pending);
+    #[must_use]
+    pub fn with_stop(mut self, stop: watch::Receiver<bool>) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    fn set_pending(&mut self, pending: Pending) {
+        self.metrics
+            .set_restart_pending(self.plan.needs_restart(&pending.paths));
+        self.pending = pending;
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.stop.as_ref().is_some_and(|stop| *stop.borrow())
+    }
+
+    async fn pause(&self, duration: Duration) -> Result<(), Stop> {
+        let Some(stop) = &self.stop else {
+            tokio::time::sleep(duration).await;
+            return Ok(());
+        };
+        let mut stop = stop.clone();
+        tokio::select! {
+            () = tokio::time::sleep(duration) => Ok(()),
+            Ok(_) = stop.wait_for(|requested| *requested) => Err(Stop::Interrupted),
+        }
     }
 
     pub async fn cycle(&mut self) -> CycleReport {
@@ -199,7 +240,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         match agent::version(&self.agent).await {
             Ok(version) => {
                 self.metrics.set_agent_version(&version.to_string());
-                if version != PROTOCOL_VERSION {
+                if !(OLDEST_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version) {
                     tracing::error!(
                         expected = PROTOCOL_VERSION,
                         found = version,
@@ -208,6 +249,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                     self.metrics.record_check(false, unix_now());
                     return CycleReport::new(Outcome::Failed, 0);
                 }
+                self.agent_keeps_pending = version >= PENDING_PROTOCOL_VERSION;
             }
             Err(error) => {
                 tracing::error!(error = %error, "agent version call failed");
@@ -234,37 +276,21 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             self.metrics.record_check(true, unix_now());
             return CycleReport::new(Outcome::Observed, drift);
         }
-        if drifted.is_empty() && !self.restart_pending {
+        if self.agent_keeps_pending {
+            match agent::pending(&self.agent).await {
+                Ok(pending) => self.set_pending(pending),
+                Err(error) => {
+                    tracing::error!(error = %error, "agent pending call failed");
+                    self.metrics.record_check(false, unix_now());
+                    return CycleReport::new(Outcome::Failed, drift);
+                }
+            }
+        }
+        if drifted.is_empty() && self.pending.paths.is_empty() {
             tracing::debug!("no drift");
             self.backoff.reset();
             self.metrics.record_check(true, unix_now());
             return CycleReport::new(Outcome::Unchanged, 0);
-        }
-        if drifted.is_empty() {
-            let mut restarted = false;
-            return match self.restart_flow(&mut restarted).await {
-                Ok(()) => {
-                    if let Err(error) = self.verify_hashes().await {
-                        tracing::error!(error = ?error, "deferred restart verification failed");
-                        self.metrics.record_check(false, unix_now());
-                        CycleReport::new(Outcome::Failed, 0)
-                    } else {
-                        self.set_restart_pending(false);
-                        self.metrics.record_check(true, unix_now());
-                        tracing::info!("deferred restart completed");
-                        CycleReport::new(Outcome::Restarted, 0)
-                    }
-                }
-                Err(Stop::Deferred) => {
-                    self.metrics.record_check(false, unix_now());
-                    CycleReport::new(Outcome::Deferred, 0)
-                }
-                Err(Stop::Failed(reason)) => {
-                    tracing::error!(reason = %reason, "deferred restart failed");
-                    self.metrics.record_check(false, unix_now());
-                    CycleReport::new(Outcome::Failed, 0)
-                }
-            };
         }
         if !self.backoff.allows(&self.desired_digest, started) {
             tracing::warn!(
@@ -275,25 +301,43 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             self.metrics.record_check(false, unix_now());
             return CycleReport::new(Outcome::Backoff, drift);
         }
+        if self.stop_requested() {
+            return CycleReport::new(Outcome::Interrupted, drift);
+        }
 
-        let backup = match agent::apply(&self.agent, &self.desired).await {
-            Ok(backup) => backup,
-            Err(error) => {
-                tracing::error!(error = %error, drift, "agent apply failed");
-                self.metrics.record_apply_timestamp(unix_now());
-                self.metrics.count_apply(ApplyResult::Failed);
-                self.backoff.record_failure(&self.desired_digest, started);
-                self.metrics.record_check(false, unix_now());
-                return CycleReport::new(Outcome::Failed, drift);
+        let (backup, before) = if drifted.is_empty() {
+            tracing::info!(
+                files = self.pending.paths.len(),
+                "delivered files are not activated yet"
+            );
+            (self.pending.backup.clone(), Pending::default())
+        } else {
+            let before = self.pending.clone();
+            match self.deliver(&drifted).await {
+                Ok(backup) => (Some(backup), before),
+                Err(error) => {
+                    tracing::error!(error = %error, drift, "agent apply failed");
+                    if matches!(error, AgentError::Exit(Some(_))) {
+                        self.set_pending(before);
+                    }
+                    self.metrics.record_apply_timestamp(unix_now());
+                    self.metrics.count_apply(ApplyResult::Failed);
+                    self.backoff.record_failure(&self.desired_digest, started);
+                    self.metrics.record_check(false, unix_now());
+                    return CycleReport::new(Outcome::Failed, drift);
+                }
             }
         };
-        tracing::info!(backup = %backup, drift, "agent applied desired files");
 
-        let pending_before = self.restart_pending;
-        let mut restarted = false;
-        match self.apply_steps(&drifted, &mut restarted).await {
+        let mut restart = Restart::NotRequested;
+        match self.activate(&mut restart).await {
             Ok(()) => {
-                self.set_restart_pending(false);
+                if let Err(error) = self.clear_pending().await {
+                    tracing::error!(error = %error, "activated files are still marked as pending");
+                    self.backoff.record_failure(&self.desired_digest, started);
+                    self.metrics.record_check(false, unix_now());
+                    return CycleReport::new(Outcome::Failed, drift);
+                }
                 self.metrics.record_apply_timestamp(unix_now());
                 self.metrics.count_apply(ApplyResult::Success);
                 self.metrics.record_check(true, unix_now());
@@ -302,20 +346,36 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                     tracing::warn!(error = %error, "prune failed");
                 }
                 tracing::info!(drift, "desired files applied and verified");
-                CycleReport::new(Outcome::Applied, drift)
+                CycleReport::new(
+                    if drifted.is_empty() && restart != Restart::NotRequested {
+                        Outcome::Restarted
+                    } else {
+                        Outcome::Applied
+                    },
+                    drift,
+                )
             }
             Err(Stop::Deferred) => {
-                self.set_restart_pending(true);
-                self.metrics.record_apply_timestamp(unix_now());
-                self.metrics.count_apply(ApplyResult::Deferred);
+                if !drifted.is_empty() {
+                    self.metrics.record_apply_timestamp(unix_now());
+                    self.metrics.count_apply(ApplyResult::Deferred);
+                }
                 self.metrics.record_check(false, unix_now());
                 tracing::warn!("restart deferred by guard entity");
                 CycleReport::new(Outcome::Deferred, drift)
             }
+            Err(Stop::Interrupted) => {
+                tracing::warn!(?restart, "activation interrupted by shutdown");
+                if restart == Restart::WentDown
+                    && let Err(error) = self.clear_pending().await
+                {
+                    tracing::warn!(error = %error, "restarted files stay marked as pending");
+                }
+                CycleReport::new(Outcome::Interrupted, drift)
+            }
             Err(Stop::Failed(reason)) => {
-                tracing::error!(reason = %reason, "apply failed, rolling back");
-                let rolled_back = self.rollback(&backup, &drifted, restarted).await;
-                self.set_restart_pending(pending_before);
+                tracing::error!(reason = %reason, "activation failed, rolling back");
+                let rolled_back = self.rollback(backup.as_deref(), before, restart).await;
                 self.metrics.record_apply_timestamp(unix_now());
                 self.metrics.count_apply(if rolled_back {
                     ApplyResult::RolledBack
@@ -336,6 +396,24 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         }
     }
 
+    async fn deliver(&mut self, drifted: &BTreeSet<String>) -> Result<String, AgentError> {
+        let mut pending = self.pending.clone();
+        pending.paths.extend(drifted.iter().cloned());
+        self.set_pending(pending);
+        let backup = agent::apply(&self.agent, &self.desired).await?;
+        self.pending.backup.get_or_insert_with(|| backup.clone());
+        tracing::info!(backup = %backup, drift = drifted.len(), "agent applied desired files");
+        Ok(backup)
+    }
+
+    async fn clear_pending(&mut self) -> Result<(), AgentError> {
+        if self.agent_keeps_pending {
+            agent::activated(&self.agent).await?;
+        }
+        self.set_pending(Pending::default());
+        Ok(())
+    }
+
     fn drifted(&self, hashes: &BTreeMap<String, AgentHash>) -> BTreeSet<String> {
         self.desired
             .iter()
@@ -346,11 +424,8 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             .collect()
     }
 
-    async fn apply_steps(
-        &self,
-        drifted: &BTreeSet<String>,
-        restarted: &mut bool,
-    ) -> Result<(), Stop> {
+    async fn activate(&self, restart: &mut Restart) -> Result<(), Stop> {
+        let paths = &self.pending.paths;
         let check = self
             .ha
             .check_config()
@@ -363,9 +438,13 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                 truncate(&detail, 256)
             )));
         }
-        self.reload_and_verify(drifted).await?;
-        if self.plan.needs_restart(drifted) || self.restart_pending {
-            self.restart_flow(restarted).await?;
+        let needs_restart = self.plan.needs_restart(paths);
+        if needs_restart {
+            self.restart_allowed().await?;
+        }
+        self.reload_and_verify(paths).await?;
+        if needs_restart {
+            self.restart_and_wait(restart).await?;
         }
         self.verify_hashes().await
     }
@@ -429,7 +508,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                     truncate(&missing, 256)
                 )));
             }
-            tokio::time::sleep(self.reload_retry_delay).await;
+            self.pause(self.reload_retry_delay).await?;
             for service in &again {
                 self.reload(service).await?;
             }
@@ -470,7 +549,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         }
     }
 
-    async fn restart_flow(&self, restarted: &mut bool) -> Result<(), Stop> {
+    async fn restart_allowed(&self) -> Result<(), Stop> {
         if let Some(entity) = self.restart_guard_entity.as_deref() {
             match self.ha.state(entity).await {
                 Ok(state) if state == "off" => {}
@@ -481,9 +560,16 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                 }
             }
         }
+        Ok(())
+    }
+
+    async fn restart_and_wait(&self, restart: &mut Restart) -> Result<(), Stop> {
+        if self.stop_requested() {
+            return Err(Stop::Interrupted);
+        }
         self.request_restart().await?;
-        *restarted = true;
-        self.wait_for_ha_cycle().await
+        *restart = Restart::Requested;
+        self.wait_for_ha_cycle(restart).await
     }
 
     async fn request_restart(&self) -> Result<(), Stop> {
@@ -497,7 +583,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         }
     }
 
-    async fn wait_for_ha_cycle(&self) -> Result<(), Stop> {
+    async fn wait_for_ha_cycle(&self, restart: &mut Restart) -> Result<(), Stop> {
         let down_deadline = Instant::now() + self.restart_down_timeout;
         loop {
             if self.ha.ping().await.is_err() {
@@ -508,8 +594,9 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                     "Home Assistant did not go down after the restart request".to_owned(),
                 ));
             }
-            tokio::time::sleep(self.restart_poll).await;
+            self.pause(self.restart_poll).await?;
         }
+        *restart = Restart::WentDown;
         let up_deadline = Instant::now() + self.restart_timeout;
         loop {
             if self.ha.ping().await.is_ok() {
@@ -520,7 +607,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                     "Home Assistant did not answer after restart".to_owned(),
                 ));
             }
-            tokio::time::sleep(self.restart_poll).await;
+            self.pause(self.restart_poll).await?;
         }
     }
 
@@ -539,7 +626,11 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
         Ok(())
     }
 
-    async fn rollback(&self, backup: &str, drifted: &BTreeSet<String>, restarted: bool) -> bool {
+    async fn rollback(&mut self, backup: Option<&str>, before: Pending, restart: Restart) -> bool {
+        let Some(backup) = backup else {
+            tracing::error!("no backup is known for the delivered files");
+            return false;
+        };
         let restored = match agent::restore(&self.agent, backup).await {
             Ok(()) => true,
             Err(error) => {
@@ -547,15 +638,18 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                 false
             }
         };
-        for service in self.plan.reload_services(drifted) {
+        for service in self.plan.reload_services(&self.pending.paths) {
             if self.reload(&service).await.is_err() {
                 tracing::error!(service, "rollback reload failed");
             }
         }
-        if restarted && let Err(error) = self.ha.call_service("homeassistant.restart").await {
+        if restart != Restart::NotRequested
+            && let Err(error) = self.ha.call_service("homeassistant.restart").await
+        {
             tracing::error!(error = %error, "rollback restart failed");
         }
         if restored {
+            self.set_pending(before);
             tracing::warn!(backup, "rolled back to the previous files");
         }
         restored
@@ -664,6 +758,10 @@ mod tests {
     struct FakeAgent {
         files: Mutex<BTreeMap<String, Vec<u8>>>,
         corrupt_after_apply: bool,
+        lose_apply_answer: bool,
+        fail_restore: bool,
+        pending: Mutex<Pending>,
+        saved_pending: Mutex<Pending>,
         version: String,
         calls: Mutex<Vec<String>>,
         restore_calls: AtomicUsize,
@@ -680,6 +778,10 @@ mod tests {
                         .collect(),
                 ),
                 corrupt_after_apply: false,
+                lose_apply_answer: false,
+                fail_restore: false,
+                pending: Mutex::new(Pending::default()),
+                saved_pending: Mutex::new(Pending::default()),
                 version: format!("ha-config-agent {PROTOCOL_VERSION}\n"),
                 calls: Mutex::new(Vec::new()),
                 restore_calls: AtomicUsize::new(0),
@@ -726,6 +828,7 @@ mod tests {
                     }
                     "apply" => {
                         let text = std::str::from_utf8(stdin).expect("stdin");
+                        let mut changed = BTreeSet::new();
                         {
                             let mut snapshots = self.snapshots.lock().expect("snapshots");
                             snapshots.clear();
@@ -737,16 +840,41 @@ mod tests {
                                     .decode(encoded)
                                     .expect("base64");
                                 assert_eq!(sha(&content), hash);
+                                if files.get(path) != Some(&content) {
+                                    changed.insert(path.to_owned());
+                                }
                                 snapshots.insert(path.to_owned(), files.get(path).cloned());
                                 files.insert(path.to_owned(), content);
                             }
                             drop(files);
                             drop(snapshots);
                         }
+                        {
+                            let mut pending = self.pending.lock().expect("pending");
+                            *self.saved_pending.lock().expect("saved") = pending.clone();
+                            pending
+                                .backup
+                                .get_or_insert_with(|| "20260101T000000Z".to_owned());
+                            pending.paths.extend(changed);
+                        }
+                        if self.lose_apply_answer {
+                            return Ok(AgentAnswer {
+                                stdout: Vec::new(),
+                                exit_code: None,
+                            });
+                        }
                         b"20260101T000000Z\n".to_vec()
                     }
                     verb if verb.starts_with("restore ") => {
                         self.restore_calls.fetch_add(1, Ordering::Relaxed);
+                        if self.fail_restore {
+                            return Ok(AgentAnswer {
+                                stdout: Vec::new(),
+                                exit_code: Some(1),
+                            });
+                        }
+                        *self.pending.lock().expect("pending") =
+                            self.saved_pending.lock().expect("saved").clone();
                         {
                             let snapshots = self.snapshots.lock().expect("snapshots");
                             let mut files = self.files.lock().expect("files");
@@ -763,6 +891,18 @@ mod tests {
                             drop(files);
                             drop(snapshots);
                         }
+                        Vec::new()
+                    }
+                    "pending" => {
+                        let pending = self.pending.lock().expect("pending").clone();
+                        let mut out = String::new();
+                        for line in pending.backup.iter().chain(&pending.paths) {
+                            let _ = writeln!(out, "{line}");
+                        }
+                        out.into_bytes()
+                    }
+                    "activated" => {
+                        *self.pending.lock().expect("pending") = Pending::default();
                         Vec::new()
                     }
                     verb if verb.starts_with("prune ") => Vec::new(),
@@ -1277,6 +1417,182 @@ files:
             metrics
                 .render()
                 .contains("ha_config_sync_restart_pending 0\n")
+        );
+    }
+
+    async fn lost_apply_answer(version: u32) {
+        let ha = FakeHaState::new();
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let mut agent = FakeAgent::new(&[("scripts.yaml", b"a: 0\n")]);
+        agent.version = format!("ha-config-agent {version}\n");
+        agent.lose_apply_answer = true;
+        let desired = desired(&[("scripts.yaml", b"a: 1\n")]);
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let mut syncer = syncer(agent, desired, &url, metrics.clone(), None);
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Failed);
+        assert!(calls.lock().expect("calls").is_empty());
+
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Backoff);
+        assert!(
+            metrics
+                .render()
+                .contains("ha_config_sync_last_check_success 0\n")
+        );
+
+        syncer.backoff.reset();
+        let report = syncer.cycle().await;
+        assert_eq!(report.outcome, Outcome::Applied);
+        assert_eq!(report.drift, 0);
+        assert_eq!(
+            calls.lock().expect("calls").as_slice(),
+            ["check_config", "script.reload"]
+        );
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Unchanged);
+    }
+
+    #[tokio::test]
+    async fn files_delivered_with_a_lost_answer_are_activated_later() {
+        lost_apply_answer(PROTOCOL_VERSION).await;
+        lost_apply_answer(OLDEST_PROTOCOL_VERSION).await;
+    }
+
+    #[tokio::test]
+    async fn a_new_process_finishes_the_deferred_restart_of_the_old_one() {
+        let ha = FakeHaState::new();
+        ha.set_guard("on");
+        let url = start_ha(ha.clone()).await;
+        let agent = FakeAgent::new(&[("shell_commands.yaml", b"a: 0\n")]);
+        let desired = desired(&[("shell_commands.yaml", b"a: 1\n")]);
+        let guard = Some("input_boolean.alarm_ringing");
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let mut old = syncer(agent, desired.clone(), &url, metrics, guard);
+        assert_eq!(old.cycle().await.outcome, Outcome::Deferred);
+
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let mut new = syncer(old.agent, desired, &url, metrics.clone(), guard);
+        assert_eq!(new.cycle().await.outcome, Outcome::Deferred);
+        assert!(
+            metrics
+                .render()
+                .contains("ha_config_sync_restart_pending 1\n")
+        );
+        ha.set_guard("off");
+        assert_eq!(new.cycle().await.outcome, Outcome::Restarted);
+        assert_eq!(new.cycle().await.outcome, Outcome::Unchanged);
+    }
+
+    #[tokio::test]
+    async fn a_failed_restore_never_becomes_a_successful_check() {
+        let mut ha = FakeHaState::new();
+        ha.config_valid = false;
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let mut agent = FakeAgent::new(&[("scripts.yaml", b"a: 0\n")]);
+        agent.fail_restore = true;
+        let desired = desired(&[("scripts.yaml", b"a: 1\n")]);
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let mut syncer = syncer(agent, desired, &url, metrics.clone(), None);
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Failed);
+
+        syncer.backoff.reset();
+        syncer.agent.fail_restore = false;
+        calls.lock().expect("calls").clear();
+        let report = syncer.cycle().await;
+        assert_eq!(report.outcome, Outcome::RolledBack);
+        assert_eq!(report.drift, 0);
+        assert_eq!(
+            calls.lock().expect("calls").first().map(String::as_str),
+            Some("check_config")
+        );
+        assert_eq!(
+            syncer.agent.files.lock().expect("files")["scripts.yaml"],
+            b"a: 0\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_deferred_restart_waits_for_the_backoff() {
+        let mut ha = FakeHaState::new();
+        ha.restart_down_pings = 0;
+        ha.set_guard("on");
+        let calls = ha.calls.clone();
+        let url = start_ha(ha.clone()).await;
+        let agent = FakeAgent::new(&[("shell_commands.yaml", b"a: 0\n")]);
+        let desired = desired(&[("shell_commands.yaml", b"a: 1\n")]);
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let mut syncer = syncer(
+            agent,
+            desired,
+            &url,
+            metrics,
+            Some("input_boolean.alarm_ringing"),
+        )
+        .with_restart_down_timeout(Duration::from_millis(50));
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Deferred);
+        ha.set_guard("off");
+        assert_eq!(syncer.cycle().await.outcome, Outcome::RolledBack);
+        calls.lock().expect("calls").clear();
+        assert_eq!(syncer.cycle().await.outcome, Outcome::Backoff);
+        assert!(calls.lock().expect("calls").is_empty());
+    }
+
+    async fn stopped_during_restart(down_pings: usize) -> Syncer<FakeAgent, Ha> {
+        let mut ha = FakeHaState::new();
+        ha.restart_down_pings = down_pings;
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let agent = FakeAgent::new(&[("shell_commands.yaml", b"a: 0\n")]);
+        let desired = desired(&[("shell_commands.yaml", b"a: 1\n")]);
+        let metrics = Arc::new(Metrics::new(Mode::Apply));
+        let (request_stop, stop) = watch::channel(false);
+        let mut syncer = syncer(agent, desired, &url, metrics, None)
+            .with_restart_timeout(Duration::from_secs(60))
+            .with_restart_down_timeout(Duration::from_secs(60))
+            .with_stop(stop);
+        let report = tokio::time::timeout(Duration::from_secs(10), async {
+            let (report, ()) = tokio::join!(syncer.cycle(), async {
+                while !calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .any(|call| call == "homeassistant.restart")
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                request_stop.send(true).expect("stop");
+            });
+            report
+        })
+        .await
+        .expect("cycle ends soon after the stop request");
+        assert_eq!(report.outcome, Outcome::Interrupted);
+        assert_eq!(syncer.agent.restore_calls.load(Ordering::Relaxed), 0);
+        syncer
+    }
+
+    #[tokio::test]
+    async fn a_stop_request_ends_the_restart_wait_without_a_rollback() {
+        let before_down = stopped_during_restart(0).await;
+        assert!(
+            !before_down
+                .agent
+                .pending
+                .lock()
+                .expect("pending")
+                .paths
+                .is_empty()
+        );
+        let after_down = stopped_during_restart(usize::MAX).await;
+        assert!(
+            after_down
+                .agent
+                .pending
+                .lock()
+                .expect("pending")
+                .paths
+                .is_empty()
         );
     }
 

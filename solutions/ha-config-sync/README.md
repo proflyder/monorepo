@@ -10,12 +10,15 @@ supplies the environment below.
 
 ## How a cycle works
 
-1. Ask the forced-command SSH agent for its protocol version. A mismatch is
-   logged and reported, and the cycle stops.
+1. Ask the forced-command SSH agent for its protocol version. Versions 1 and 2
+   are accepted; any other is logged and reported, and the cycle stops.
 2. Ask the agent for the SHA-256 of every managed path and compare with the
    files carried by the service. Only different files (including `MISSING`)
    are drifted.
-3. `SYNC_MODE=observe` stops here; otherwise an empty drift set stops here.
+3. `SYNC_MODE=observe` stops here. Otherwise the cycle also stops when nothing
+   drifted and no delivered file is waiting for activation (see
+   [Activation](#activation)); with waiting files and no drift it goes on from
+   step 5.
 4. `apply`: the agent stages the exact bytes, verifies SHA-256, backs up the
    previous files (recording which paths did not exist) and moves the staged
    files into place.
@@ -31,10 +34,9 @@ supplies the environment below.
    reloads after `RELOAD_RETRY_DELAY` (5 s), up to three attempts in total;
    then the cycle fails and rolls back.
 7. If a drifted file is marked `restart: true`, the optional guard entity must
-   be `off`; otherwise the restart is deferred **without a rollback** and kept
-   in memory (`ha_config_sync_restart_pending 1`): because the files are
-   already on disk, every later cycle retries the guard, the restart and the
-   wait even when there is no drift. A permitted restart calls
+   be `off`; it is read before the reloads. Otherwise the activation is deferred
+   **without a rollback** (`ha_config_sync_restart_pending 1`), and every later
+   cycle tries again. A permitted restart calls
    `homeassistant.restart`; a transport error, timeout or 5xx from that call is
    treated as "restart in progress" (only a 4xx is a failure), then the service
    first watches `GET /api/` go down (up to 90 s) and waits for it to answer
@@ -43,9 +45,26 @@ supplies the environment below.
 9. Any failure in steps 4–8 restores the backup, repeats the same reload plan
    and restarts again if it had restarted. `rolled_back` means the files were
    restored; a reload or restart error during rollback is logged only. A rolled-back desired digest is
-   retried with exponential backoff: five minutes, doubling, capped at six
+   retried with exponential backoff, also when the failure came from a deferred
+   activation: five minutes, doubling, capped at six
    hours. A new desired digest resets the backoff.
 10. After a successful cycle the agent prunes backups to the newest ten.
+
+### Activation
+
+Files on disk are not a loaded configuration. The delivered files that Home
+Assistant has not confirmed yet are the *pending* set. It is recorded before the
+files move and cleared only after step 8, so a lost answer, a failed restore or
+a replaced pod leads to another activation and not to a clean check.
+
+With agent protocol 2 the set lives on the host (`state/pending`) and survives
+the pod. Every backup carries a copy of it, and `restore` puts that copy back.
+With protocol 1 it is only in memory; install the new agent to get the rest.
+
+SIGTERM is checked before a delivery, before a restart and during the waits.
+An interrupted activation is not rolled back; the next process continues it. If
+Home Assistant already went down for the restart, the set is cleared so that it
+does not restart twice.
 
 Logs are structured JSON. They name files and outcomes but never tokens or file
 contents; the `check_config` error text is truncated before it is logged.
@@ -116,6 +135,8 @@ symlinks at any managed component are rejected.
 | `hashes` | one relative path per line | `<sha256\|MISSING> <path>` per line |
 | `apply` | `<path> <sha256> <base64 content>` per line | backup id |
 | `restore <id>` | — | — |
+| `pending` | — | first pending backup id, then one path per line; empty when nothing is pending |
+| `activated` | — | — |
 | `prune <keep>` | — | — |
 
 The agent runs with `set -f` (no pathname expansion), so a verb argument such
@@ -135,7 +156,9 @@ The config root `/mnt/data/supervisor/homeassistant` and state root
 dropbear does not forward client environment.
 
 The protocol version lives in `PROTOCOL_VERSION` in the script and in
-`src/protocol.rs`; a unit test asserts they match.
+`src/protocol.rs`; a unit test asserts they match. The controller must accept the
+previous version too, because the owner installs the agent after the image is
+out. `pending` and `activated` exist since version 2.
 
 ## Security model
 
@@ -171,7 +194,7 @@ Prometheus text on `METRICS_ADDR/metrics`, liveness on `/healthz`.
 | `ha_config_sync_last_check_timestamp_seconds` | last cycle end |
 | `ha_config_sync_last_apply_timestamp_seconds` | last apply attempt end |
 | `ha_config_sync_apply_total{result="success\|rolled_back\|failed\|deferred"}` | apply outcomes; `rolled_back` means files restored |
-| `ha_config_sync_restart_pending` | `1` while a guard-deferred restart is outstanding |
+| `ha_config_sync_restart_pending` | `1` while a delivered file still waits for a restart |
 | `ha_config_sync_agent_info{version="…"} 1` | reported agent protocol |
 | `ha_config_sync_desired_info{digest="…"} 1` | desired-set digest |
 | `ha_config_sync_mode{mode="apply\|observe"} 1` | configured mode |
@@ -186,7 +209,7 @@ bazel test //solutions/ha-config-sync/... //packages/rust/forced-ssh/...
 
 `tests/agent.rs` embeds the real script, runs it with `sh` against a temporary
 root and covers hashes, apply, restore (including files that did not exist
-before), path escapes, unknown verbs and pruning.
+before), the pending set, path escapes, unknown verbs and pruning.
 
 The home deployment, secrets and rollback are in
 [`projects/home/kubernetes/ha-config-sync/README.md`](../../projects/home/kubernetes/ha-config-sync/README.md).
