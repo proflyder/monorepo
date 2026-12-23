@@ -138,7 +138,7 @@ fn version_and_hashes_match_the_protocol() {
     fixture.write("custom_sentences/ru/station_alarm.yaml", b"b: 2\n");
 
     let version = fixture.run_ok("version", b"");
-    assert_eq!(version, "ha-config-agent 1\n");
+    assert_eq!(version, "ha-config-agent 2\n");
 
     let hashes = fixture.run_ok(
         "hashes",
@@ -190,6 +190,45 @@ fn apply_creates_a_backup_and_restore_brings_the_old_state_back() {
 }
 
 #[test]
+fn delivered_files_stay_pending_until_they_are_activated() {
+    let fixture = Fixture::new();
+    fixture.ensure_root();
+    fixture.write("scripts.yaml", b"old: true\n");
+    fixture.write("templates.yaml", b"same: true\n");
+    assert_eq!(fixture.run_ok("pending", b""), "");
+
+    let same = apply_line("templates.yaml", b"same: true\n");
+    fixture.run_ok("apply", same.as_bytes());
+    assert_eq!(fixture.run_ok("pending", b""), "");
+
+    let first = format!("{}{same}", apply_line("scripts.yaml", b"new: 1\n"));
+    let first_backup = fixture.run_ok("apply", first.as_bytes());
+    let after_first = format!("{first_backup}scripts.yaml\n");
+    assert_eq!(fixture.run_ok("pending", b""), after_first);
+
+    let second = format!(
+        "{}{}",
+        apply_line("scripts.yaml", b"new: 2\n"),
+        apply_line("shell_commands.yaml", b"restart: true\n"),
+    );
+    let second_backup = fixture.run_ok("apply", second.as_bytes());
+    assert_eq!(
+        fixture.run_ok("pending", b""),
+        format!("{after_first}shell_commands.yaml\n")
+    );
+
+    fixture.run_ok(&format!("restore {}", second_backup.trim()), b"");
+    assert_eq!(fixture.run_ok("pending", b""), after_first);
+    fixture.run_ok(&format!("restore {}", first_backup.trim()), b"");
+    assert_eq!(fixture.run_ok("pending", b""), "");
+    assert_eq!(fixture.read("scripts.yaml"), Some(b"old: true\n".to_vec()));
+
+    fixture.run_ok("apply", first.as_bytes());
+    fixture.run_ok("activated", b"");
+    assert_eq!(fixture.run_ok("pending", b""), "");
+}
+
+#[test]
 fn a_sha256_mismatch_is_rejected_before_any_write() {
     let fixture = Fixture::new();
     fixture.ensure_root();
@@ -205,6 +244,53 @@ fn a_sha256_mismatch_is_rejected_before_any_write() {
 }
 
 #[cfg(unix)]
+#[test]
+fn a_rejected_delivery_leaves_no_staging_files() {
+    let fixture = Fixture::new();
+    fixture.ensure_root();
+    let mut stdin = apply_line("automations.yaml", b"[]\n");
+    stdin.push_str("scripts.yaml broken\n");
+    let output = fixture.run_with("apply", stdin.as_bytes(), &[], None);
+    assert!(!output.status.success());
+    assert!(!fixture.state().join("staging").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_move_names_the_file_that_failed() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = Fixture::new();
+    fixture.write("automations.yaml", b"old\n");
+    fixture.write("custom_sentences/ru/light.yaml", b"old\n");
+    let locked = fixture.root().join("custom_sentences/ru");
+    let mode = |mode| {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let stdin = [
+        apply_line("automations.yaml", b"new\n"),
+        apply_line("custom_sentences/ru/light.yaml", b"new\n"),
+        apply_line("scripts.yaml", b"new\n"),
+    ]
+    .concat();
+    mode(0o555);
+    let output = fixture.run_with("apply", stdin.as_bytes(), &[], None);
+    mode(0o755);
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    if output.status.success() {
+        return;
+    }
+    assert!(
+        error.contains("move failed for custom_sentences/ru/light.yaml"),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.read("automations.yaml").as_deref(),
+        Some(&b"old\n"[..])
+    );
+    assert!(!fixture.state().join("staging").exists());
+}
+
 #[test]
 fn escaping_paths_and_symlinks_are_rejected() {
     let fixture = Fixture::new();
@@ -247,7 +333,7 @@ fn the_configured_source_address_is_enforced() {
     let fixture = Fixture::new();
     fixture.ensure_root();
 
-    assert_eq!(fixture.run_ok("version", b"").trim(), "ha-config-agent 1");
+    assert_eq!(fixture.run_ok("version", b"").trim(), "ha-config-agent 2");
 
     let allowed = [("HA_CONFIG_AGENT_ALLOWED_FROM", "192.0.2.10")];
     let with_client = [
@@ -256,7 +342,7 @@ fn the_configured_source_address_is_enforced() {
     ];
     assert_eq!(
         fixture.run_ok_with("version", b"", &with_client).trim(),
-        "ha-config-agent 1"
+        "ha-config-agent 2"
     );
 
     for list in ["192.0.2.10,192.0.2.11", "192.0.2.10 192.0.2.11"] {
@@ -266,7 +352,7 @@ fn the_configured_source_address_is_enforced() {
         ];
         assert_eq!(
             fixture.run_ok_with("version", b"", &environment).trim(),
-            "ha-config-agent 1"
+            "ha-config-agent 2"
         );
     }
 
@@ -292,7 +378,7 @@ fn the_configured_source_address_is_enforced() {
     ];
     assert_eq!(
         fixture.run_ok_with("version", b"", &connection).trim(),
-        "ha-config-agent 1"
+        "ha-config-agent 2"
     );
 }
 

@@ -1,10 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+pub const OLDEST_PROTOCOL_VERSION: u32 = 1;
+
+pub const PENDING_PROTOCOL_VERSION: u32 = 2;
 
 pub const AGENT_NAME: &str = "ha-config-agent";
 
@@ -218,6 +222,38 @@ pub fn parse_hashes(
         }
     }
     Ok(hashes)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pending {
+    pub backup: Option<String>,
+    pub paths: BTreeSet<String>,
+}
+
+pub fn parse_pending(stdout: &[u8]) -> Result<Pending, ProtocolError> {
+    let text = std::str::from_utf8(stdout)
+        .map_err(|_| ProtocolError::Answer("pending is not UTF-8".to_owned()))?;
+    let mut lines = text.lines().filter(|line| !line.is_empty());
+    let Some(backup) = lines.next() else {
+        return Ok(Pending::default());
+    };
+    if !is_backup_id(backup) {
+        return Err(ProtocolError::Answer(format!(
+            "invalid pending backup: {}",
+            truncate(backup, 64)
+        )));
+    }
+    let mut paths = BTreeSet::new();
+    for path in lines {
+        if !is_managed_path(path) {
+            return Err(ProtocolError::Path(path.to_owned()));
+        }
+        paths.insert(path.to_owned());
+    }
+    Ok(Pending {
+        backup: Some(backup.to_owned()),
+        paths,
+    })
 }
 
 fn is_sha256(value: &str) -> bool {

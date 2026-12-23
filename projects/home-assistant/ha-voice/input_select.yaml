@@ -1,14 +1,12 @@
 music_route:
   name: "Режим музыки"
   options:
-    - "Music Assistant"
     - "Spotify Connect"
-  initial: "Spotify Connect"
+    - "Music Assistant"
   icon: mdi:music
 ricardo_voice_profile:
   name: "Профиль Рикардо"
   options:
     - "Личный"
     - "Рабочий"
-  initial: "Личный"
   icon: mdi:account-voice
