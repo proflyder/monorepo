@@ -6,6 +6,7 @@ use std::time::Duration;
 use agent_host::api::{self, ApiState};
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
+use agent_host::runner::{Event, FailureKind};
 use agent_host::store::Store;
 use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
 use agent_host::tracks::{self, TrackStore, Tracks};
@@ -139,6 +140,28 @@ async fn eventually(check: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("condition not reached");
+}
+
+fn tool_started() -> Event {
+    Event::ToolStarted {
+        id: "send".to_owned(),
+        name: "mcp__account_chat__send_message".to_owned(),
+    }
+}
+
+fn tool_completed(ok: bool) -> Event {
+    Event::ToolCompleted {
+        id: "send".to_owned(),
+        name: "mcp__account_chat__send_message".to_owned(),
+        ok,
+    }
+}
+
+fn completed(text: &str) -> Event {
+    Event::Completed {
+        text: text.to_owned(),
+        usage: None,
+    }
 }
 
 fn press(id: &str, card: i64, data: &str) -> Value {
@@ -284,7 +307,11 @@ impl Harness {
     }
 
     fn script_sent(&self) {
-        self.runner.script(FakeReply::Text("sent".to_owned()));
+        self.runner.script(FakeReply::Events(vec![
+            tool_started(),
+            tool_completed(true),
+            completed("sent"),
+        ]));
     }
 
     fn current(&self, id: &str) -> Message {
@@ -1205,44 +1232,68 @@ async fn a_failed_track_send_reopens_the_track_reply() {
     assert!(ids(&harness.current(&card.id)).contains(&"reply-edit".to_owned()));
 }
 
-#[test]
-fn send_outcomes_are_read_from_the_reply() {
-    use agent_host::cards::send_failure;
-    let message = |text: &str, status: home_chat::model::Status| Message {
-        id: "r".to_owned(),
-        session_id: String::new(),
-        seq: 1,
-        version: 1,
-        client_id: None,
-        role: home_chat::model::Role::Assistant,
-        kind: home_chat::model::Kind::Text,
-        text: text.to_owned(),
-        reply_to: None,
-        status,
-        error: None,
-        attachments: Vec::new(),
-        transcript: None,
-        alert: None,
-        card: None,
-        suggestions: Vec::new(),
-        created_at: 0,
-        updated_at: 0,
-    };
-    let done = home_chat::model::Status::Done;
-    assert_eq!(send_failure(&Ok(message("Sent.", done))), None);
-    assert_eq!(send_failure(&Ok(message("Отправлено", done))), None);
-    assert_eq!(
-        send_failure(&Ok(message("timeout", done))).as_deref(),
-        Some("timeout")
-    );
-    assert_eq!(
-        send_failure(&Ok(message("", home_chat::model::Status::Failed))).as_deref(),
-        Some(text::NO_ANSWER_REASON)
-    );
-    assert_eq!(
-        send_failure(&Err(home_chat::model::ErrorKey::ChatInterrupted)).as_deref(),
-        Some("chat_interrupted")
-    );
+#[tokio::test]
+async fn a_completed_send_tool_counts_as_sent_whatever_the_answer_says() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        tool_completed(true),
+        completed("**Сообщение отправлено**"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SENT_NOTE)).await;
+    assert!(!ids(&harness.current(&card.id)).contains(&"reply-send".to_owned()));
+}
+
+#[tokio::test]
+async fn a_send_cut_after_the_tool_started_is_unknown_and_stays_closed() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        Event::failed(FailureKind::Timeout, "turn timed out"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SEND_UNKNOWN_NOTE))
+        .await;
+    assert!(!ids(&harness.current(&card.id)).contains(&"reply-send".to_owned()));
+}
+
+#[tokio::test]
+async fn a_send_that_the_tool_refused_can_be_repeated() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        tool_completed(false),
+        completed("sent"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| ids(&harness.current(&card.id)).contains(&"reply-send".to_owned())).await;
+}
+
+#[tokio::test]
+async fn a_send_cut_by_a_restart_is_settled_at_start() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    let reply = harness.card_message("watch-inbox", "Item a").id;
+    let key = harness.telegram_of(&card);
+    let setting = format!("card.sending.{reply}");
+    harness
+        .host
+        .store
+        .set_setting(&setting, &key.to_string())
+        .unwrap();
+    agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat))
+        .resume_sends();
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SEND_UNKNOWN_NOTE))
+        .await;
+    eventually(|| harness.host.store.setting(&setting).unwrap().is_none()).await;
 }
 
 #[tokio::test]

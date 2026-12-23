@@ -12,7 +12,6 @@ pub mod connectors;
 pub mod contract;
 pub mod conversations;
 pub mod egress;
-pub mod failures;
 pub mod fake;
 pub mod helpers;
 pub mod host;
@@ -22,6 +21,7 @@ pub mod local_commands;
 pub mod login;
 pub mod markup;
 pub mod mcp_catalog;
+pub mod outcomes;
 pub mod overlay;
 pub mod palette;
 pub mod policy;
@@ -367,6 +367,7 @@ pub async fn serve(
         });
         runtime.set_notifier(notifier).await;
     }
+    cards::Actions::new(Arc::clone(&host), Arc::clone(&chat)).resume_sends();
     if let Some(watches) = &watches {
         watches.spawn(&stop);
     }

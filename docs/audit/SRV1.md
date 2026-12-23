@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Audited at `ec2d00fc`. Paths are relative to `solutions/agent-host/crates/agent-host/`
 
-## SRV1-12. The result of a send is guessed from the model's text
-
-- P3, workaround, size M
-- Where: `src/cards.rs:24`, `src/cards.rs:303-326`
-- Problem: Only an answer that starts with "sent" or «отправлен» counts as success. "**sent**", «Сообщение отправлено» or a timeout after a real post reopens the buttons, and a second press posts twice. The follow-up lives in memory, so a restart during a send leaves the card at «Отправка ответа…».
-- Fix: Take the result from the send tool's completion event, show "unknown, check the thread" after a timeout, and settle unfinished sends at start. M
-
 ## SRV1-13. Telegram can offer Send for a draft that is only partly shown
 
 - P3, bug, size S

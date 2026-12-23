@@ -426,6 +426,22 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete_setting(&self, key: &str) -> Result<(), StoreError> {
+        self.lock()
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    pub fn settings(&self, prefix: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let connection = self.lock();
+        let rows = connection
+            .prepare("SELECT key, value FROM settings WHERE key GLOB ?1 || '*' ORDER BY key")?
+            .query_map(params![prefix], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(connection);
+        Ok(rows)
+    }
+
     pub fn find_by_prefix(&self, prefix: &str) -> Result<Option<String>, StoreError> {
         Ok(self
             .lock()

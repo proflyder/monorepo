@@ -154,13 +154,18 @@ impl HostTurns {
             .running(turn.session)
             .ok()
             .and_then(|replies| replies.into_iter().next());
-        let failed = |kind| {
+        if let Some(reply) = &reply {
+            self.host.outcomes.begin(reply);
+        }
+        let observe = |event: &Event| {
             if let Some(reply) = &reply {
-                self.host.failures.note(reply, kind);
+                self.host.outcomes.follow(reply, event, |tool| {
+                    self.host.config.write_tools.is_write(tool)
+                });
             }
         };
         let completed = match self.start(&planned).await {
-            Ok(events) => forward(events, &sink, rendered, failed).await,
+            Ok(events) => forward(events, &sink, rendered, observe).await,
             Err(key) => {
                 let _sent = sink.send(TurnEvent::Failed(key)).await;
                 false
@@ -497,19 +502,16 @@ async fn forward(
     mut events: mpsc::Receiver<Event>,
     sink: &mpsc::Sender<TurnEvent>,
     rendered: bool,
-    failed: impl Fn(FailureKind) + Send,
+    observe: impl Fn(&Event) + Send,
 ) -> bool {
     let mut completed = false;
     while let Some(event) = events.recv().await {
+        observe(&event);
         let mapped = match event {
             Event::Completed { text, .. } if rendered => {
                 Some(TurnEvent::Completed(crate::watch::render_reply(&text)))
             }
             Event::TextDelta { .. } if rendered => None,
-            Event::Failed { kind, .. } => {
-                failed(kind);
-                Some(TurnEvent::Failed(failure_key(kind)))
-            }
             other => turn_event(other),
         };
         let Some(mapped) = mapped else {
@@ -561,8 +563,9 @@ pub fn settled(host: &Host, reply: Result<Message, ErrorKey>) -> Result<Message,
         return Ok(message);
     }
     Err(host
-        .failures
+        .outcomes
         .of(&message.id)
+        .and_then(|outcome| outcome.failure)
         .unwrap_or_else(|| key_failure(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed))))
 }
 

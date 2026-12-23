@@ -38,7 +38,7 @@ pub struct Host {
     pub threads: std::sync::OnceLock<Arc<crate::threads::Threads>>,
     pub bb: std::sync::OnceLock<Arc<crate::bb_tools::BbTools>>,
     pub connectors: Arc<ConnectorHealth>,
-    pub failures: crate::failures::Failures,
+    pub outcomes: crate::outcomes::Outcomes,
     active: Arc<Mutex<HashSet<String>>>,
     released: Arc<Notify>,
 }
@@ -76,7 +76,7 @@ impl Host {
             alerts: std::sync::OnceLock::new(),
             threads: std::sync::OnceLock::new(),
             bb: std::sync::OnceLock::new(),
-            failures: crate::failures::Failures::default(),
+            outcomes: crate::outcomes::Outcomes::default(),
             active: Arc::default(),
             released: Arc::default(),
         }

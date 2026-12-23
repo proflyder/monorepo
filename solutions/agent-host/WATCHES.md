@@ -205,7 +205,10 @@ visible place, never from `target`. Buttons:
   `watch-<id>.action.reply` (tracks: `tracks.action.reply`). This is the only
   place where `write_tools.allow_in.action:reply` lifts the send ban. The
   reply is closed at press time, so a second press gets "already sent or
-  cancelled", not a second turn.
+  cancelled", not a second turn. The result comes from the completion event of
+  the write tool, not from the answer text. If the tool started and never
+  finished, or agent-host restarted meanwhile, the card says that the result is
+  unknown and the buttons stay closed. Unfinished sends are settled at start.
 - Edit (`watch:reply-edit`): the bot asks for new text as a reply; the next
   such reply replaces the draft without a model and resends the card. One
   press, one replacement. Track worker comments use the same mechanism.

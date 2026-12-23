@@ -8,6 +8,7 @@ use home_chat::model::{
 use serde_json::json;
 
 use crate::host::Host;
+use crate::outcomes::Write;
 use crate::store::QueuedTurn;
 use crate::telegram::fill;
 use crate::tracks::{self, Tracks};
@@ -23,7 +24,7 @@ const REMOTE_OF: &str = "card.remote.";
 const REMOTE_KEY: &str = "card.remote-key.";
 const CLIENT_PREFIX: &str = "card-";
 const FAILURE_REASON_CHARS: usize = 200;
-const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
+const SENDING_OF: &str = "card.sending.";
 
 pub const REPLY_ACTIONS: [&str; 3] = [SEND_ACTION, EDIT_ACTION, SKIP_ACTION];
 pub const BUILTIN_ACTIONS: [&str; 13] = [
@@ -319,37 +320,40 @@ pub fn send_turn(
     sent
 }
 
-#[must_use]
-pub fn send_failure(outcome: &Result<Message, ErrorKey>) -> Option<String> {
-    match outcome {
-        Err(key) => Some(key.as_str().to_owned()),
-        Ok(message) if message.status == home_chat::model::Status::Failed => {
-            Some(message.error.map_or_else(
-                || text::NO_ANSWER_REASON.to_owned(),
-                |key| key.as_str().to_owned(),
-            ))
-        }
-        Ok(message) => {
-            let answer = message.text.trim();
-            let lowered = answer.to_lowercase();
-            let sent = SENT_MARKERS
-                .iter()
-                .any(|marker| lowered.starts_with(marker));
-            (!sent).then(|| {
-                if answer.is_empty() {
-                    text::NO_ANSWER_REASON.to_owned()
-                } else {
-                    home_chat::store::truncate(answer, FAILURE_REASON_CHARS)
-                }
-            })
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendResult {
+    Sent,
+    Failed(String),
+    Unknown,
 }
 
 #[must_use]
-pub fn after_send(view: View, failure: Option<&str>) -> View {
-    let Some(reason) = failure else {
-        return view.noted(text::SENT_NOTE);
+pub fn send_result(outcome: &Result<Message, ErrorKey>, write: Option<Write>) -> SendResult {
+    match write {
+        Some(Write::Done) => return SendResult::Sent,
+        Some(Write::Started) | None => return SendResult::Unknown,
+        Some(Write::Failed | Write::None) => {}
+    }
+    let reason = match outcome {
+        Err(key) => key.as_str().to_owned(),
+        Ok(message) if message.status == home_chat::model::Status::Failed => {
+            message.error.map_or_else(
+                || text::NO_ANSWER_REASON.to_owned(),
+                |key| key.as_str().to_owned(),
+            )
+        }
+        Ok(message) if message.text.trim().is_empty() => text::NO_ANSWER_REASON.to_owned(),
+        Ok(message) => home_chat::store::truncate(message.text.trim(), FAILURE_REASON_CHARS),
+    };
+    SendResult::Failed(reason)
+}
+
+#[must_use]
+pub fn after_send(view: View, result: &SendResult) -> View {
+    let reason = match result {
+        SendResult::Sent => return view.noted(text::SENT_NOTE),
+        SendResult::Unknown => return view.noted(text::SEND_UNKNOWN_NOTE),
+        SendResult::Failed(reason) => reason,
     };
     let restored = actions_of(&[
         (SEND_ACTION.to_owned(), text::SEND_LABEL.to_owned()),
@@ -373,8 +377,19 @@ pub fn next_view(view: View, action: &str, pressed: Option<&Pressed>) -> View {
     match pressed {
         None => view.settled(CardState::Expired, Some(text::ACTION_GONE_TEXT.to_owned())),
         Some(Pressed::Edit) => view,
+        Some(Pressed::Swap { actions, note }) if action == tracks::CLOSE_ACTION => {
+            let mut view = view;
+            view.actions = actions_of(actions);
+            view.settled(CardState::Open, note.clone())
+        }
         Some(Pressed::Swap { actions, note }) => {
-            with_worker_actions(view, action, actions).settled(CardState::Open, note.clone())
+            let view = with_worker_actions(view, action, actions);
+            let state = if view.actions.is_empty() {
+                CardState::Done
+            } else {
+                CardState::Open
+            };
+            view.settled(state, note.clone())
         }
         Some(Pressed::Turn(_)) if action == SEND_ACTION => {
             view.without(&REPLY_ACTIONS).noted(text::SENDING_NOTE)
@@ -605,6 +620,13 @@ impl Actions {
     }
 
     pub fn follow_send(&self, key: i64, reply_id: String) {
+        let sending = format!("{SENDING_OF}{reply_id}");
+        if let Err(error) = self.host.store.set_setting(&sending, &key.to_string()) {
+            eprintln!(
+                "{}",
+                json!({ "event": "send_not_recorded", "key": key, "error": error.to_string() })
+            );
+        }
         let host = Arc::clone(&self.host);
         let chat = Arc::clone(&self.chat);
         let delivery = self.delivery();
@@ -612,9 +634,17 @@ impl Actions {
         let tracks = self.on_track(key);
         let events = chat.subscribe();
         tokio::spawn(async move {
-            let outcome = chat.follow(events, &reply_id, |_| {}).await;
-            let failure = send_failure(&outcome);
-            if failure.is_some() {
+            let settled = chat
+                .message(&reply_id)
+                .ok()
+                .filter(|message| message.status.is_final());
+            let outcome = match settled {
+                Some(message) => Ok(message),
+                None => chat.follow(events, &reply_id, |_| {}).await,
+            };
+            let write = host.outcomes.of(&reply_id).map(|outcome| outcome.write);
+            let result = send_result(&outcome, write);
+            if matches!(result, SendResult::Failed(_)) {
                 let reopened = tracks.map_or_else(
                     || watches.is_some_and(|watches| watches.reopen_reply(key)),
                     |tracks| tracks.reopen_reply(key),
@@ -624,10 +654,20 @@ impl Actions {
                 }
             }
             settle(&host, &chat, delivery, key, |view| {
-                after_send(view, failure.as_deref())
+                after_send(view, &result)
             })
             .await;
+            let _forgotten = host.store.delete_setting(&sending);
         });
+    }
+
+    pub fn resume_sends(&self) {
+        let unfinished = self.host.store.settings(SENDING_OF).unwrap_or_default();
+        for (setting, key) in unfinished {
+            if let Ok(key) = key.parse() {
+                self.follow_send(key, setting[SENDING_OF.len()..].to_owned());
+            }
+        }
     }
 
     pub fn start_turn(&self, turn: &WatchTurn) -> Result<Message, ErrorKey> {

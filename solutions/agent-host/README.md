@@ -282,7 +282,8 @@ a turn. A turn error is returned as the answer text; the non-stream response
 also carries `agent_failure: {kind, message}`. Owner-facing failure texts have
 one table, `FailureKind::text`, used by completions, the speaker, the app
 stream and Telegram. The shared chat stores only an error key, so the kind of
-the last 64 failed turns is kept in memory (`src/failures.rs`).
+the last 64 turns, with the state of their write tool, is kept in memory
+(`src/outcomes.rs`).
 
 `system_message` in `chat/stream` is ignored: the channel prompt comes from
 config. Images in messages are not passed yet.
