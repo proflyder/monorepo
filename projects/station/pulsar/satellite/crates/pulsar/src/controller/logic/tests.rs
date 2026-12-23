@@ -600,6 +600,25 @@ fn run_binding_table() {
             ],
         ),
         (
+            "HA refuses the request with an error",
+            &[
+                (Start, b(true, false, false)),
+                (Ev(Error, true), b(false, false, false)),
+                (Ev(RunEnd, true), b(false, false, false)),
+            ],
+        ),
+        (
+            "an error of the replaced run is not ours",
+            &[
+                (Start, b(true, false, false)),
+                (Ev(RunStart, true), b(false, true, false)),
+                (Start, b(true, true, true)),
+                (Ev(Error, false), b(true, true, true)),
+                (Ev(RunEnd, false), b(true, false, false)),
+                (Ev(Error, true), b(false, false, false)),
+            ],
+        ),
+        (
             "an event type newer than the build counts like any other",
             &[
                 (Start, b(true, false, false)),
@@ -725,17 +744,6 @@ fn followup_window_needs_ha_speech_events() {
     f.on_event(VaEvent::RunStart, false);
     assert_eq!(f.window_ms(7), None);
     assert!(f.awaiting_speech());
-}
-
-#[test]
-fn followup_silence_is_quiet_only_before_speech() {
-    assert!(!Followup::default().silent("stt-no-text-recognized"));
-    let mut f = Followup::default().next_turn();
-    f.on_event(VaEvent::RunStart, false);
-    assert!(f.silent("stt-no-text-recognized"));
-    assert!(!f.silent("stt-stream-failed"));
-    f.on_event(VaEvent::SttVadStart, false);
-    assert!(!f.silent("stt-no-text-recognized"));
 }
 
 #[test]

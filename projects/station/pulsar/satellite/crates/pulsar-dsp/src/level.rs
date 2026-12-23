@@ -19,12 +19,7 @@ impl LevelDb {
         if pcm.is_empty() {
             return Self::SILENCE;
         }
-        let mut sq = 0.0f64;
-        for &s in pcm {
-            let v = f64::from(s) * (1.0 / 32768.0);
-            sq = v.mul_add(v, sq);
-        }
-        Self::from_mean_square((sq / pcm.len() as f64) as f32)
+        Self::from_mean_square(pcm_mean_square(pcm))
     }
 
     pub fn as_f32(self) -> f32 {
@@ -44,6 +39,15 @@ pub fn mean_square(d: &[f32]) -> f32 {
         sq = f64::from(v).mul_add(f64::from(v), sq);
     }
     (sq / d.len() as f64) as f32
+}
+
+pub fn pcm_mean_square(pcm: &[i16]) -> f32 {
+    let mut sq = 0.0f64;
+    for &s in pcm {
+        let v = f64::from(s) * (1.0 / 32768.0);
+        sq = v.mul_add(v, sq);
+    }
+    (sq / pcm.len() as f64) as f32
 }
 
 pub fn level_db(values: &[f32; LEVEL_CHUNKS]) -> LevelDb {

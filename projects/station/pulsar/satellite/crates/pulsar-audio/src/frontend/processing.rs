@@ -7,7 +7,7 @@ use std::time::Duration;
 use pulsar_core::MusicFrame;
 use pulsar_dsp::endpoint::EndpointPrior;
 use pulsar_dsp::level::{
-    LEVEL_CHUNKS, LEVEL_SAMPLES, LevelHistory, level_db, mean_square, percentile_db,
+    LEVEL_CHUNKS, LEVEL_SAMPLES, LevelHistory, level_db, pcm_mean_square, percentile_db,
 };
 use pulsar_dsp::{Ring, SpectrumAnalyzer, to_s16_scaled, to_s16_slice};
 use pulsar_model::{Capture as CaptureLayout, Preroll, PrerollRule};
@@ -214,14 +214,15 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             self.reset_gain_window();
             return out;
         };
-        self.gain_hist[self.gain_pos] = mean_square(d);
-        self.gain_pos = (self.gain_pos + 1) % LEVEL_CHUNKS;
-        self.gain_filled = (self.gain_filled + 1).min(LEVEL_CHUNKS);
         let stored = if d.len() == self.frame && self.frame > 0 {
             to_s16_scaled(d, db_to_gain(self.mic_gain), &mut self.pcm_chunk);
+            self.gain_hist[self.gain_pos] = pcm_mean_square(&self.pcm_chunk);
+            self.gain_pos = (self.gain_pos + 1) % LEVEL_CHUNKS;
+            self.gain_filled = (self.gain_filled + 1).min(LEVEL_CHUNKS);
             self.ring.push_chunk(&self.pcm_chunk)
         } else {
             self.ring.clear();
+            self.reset_gain_window();
             false
         };
         if !stored {
@@ -386,6 +387,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
                 if db != self.mic_gain {
                     self.mic_gain = db;
                     self.ring.clear();
+                    self.reset_gain_window();
                 }
             }
             FrontendCmd::WakeHandled => self.state.apply(StateEvent::WakeHandled),
@@ -480,6 +482,7 @@ mod tests {
     use crate::engine::Spotted;
     use crate::frontend::state::FrontendState;
     use crate::frontend::test_support::*;
+    use pulsar_dsp::endpoint::EndOfSpeech;
     use pulsar_dsp::{Ring, to_s16_slice};
     use pulsar_model::{WakePreroll, profile_from_compatible};
 
@@ -598,6 +601,56 @@ mod tests {
         let prior = full.expect("full window at the last chunk").expect("prior");
         assert_eq!(prior.noise_db, -20.0);
         assert_eq!(prior.speech_db, -20.0);
+    }
+
+    #[test]
+    fn the_wake_reference_and_the_ha_stream_have_the_same_gain() {
+        let (noise, speech) = (Step::outputs(512, 0.0002, 0.5), 0.004);
+        let mut script: Vec<Step> = (0..20).map(|_| noise.clone()).collect();
+        script.extend((0..27).map(|_| Step::outputs(512, speech, 0.5)));
+        script.extend((0..20).map(|_| Step::outputs(512, speech / 2.0, 0.5)));
+        script.extend((0..60).map(|_| noise.clone()));
+        let mut det = miss_then_hit(46, 0.95);
+        det.extend(misses(80));
+        let (mut h, _log, _clock) = harness(ScriptedEngine::new(script), vec![], det, None, true);
+        h.cmd.send(FrontendCmd::SetMicGain(34)).unwrap();
+        let mut end = None;
+        for _ in 0..47 {
+            if let Some((_, _, prior)) = wake_of(&process(&mut h, 0)) {
+                end = prior.map(|p| EndOfSpeech::new(Some(p)));
+            }
+        }
+        let mut end = end.expect("wake with a full window");
+        let reference = end.heard().reference_db.expect("reference");
+        assert!((reference + 14.0).abs() < 0.2, "{reference}");
+        let ended = (0..80).find(|_| {
+            process(&mut h, 0).iter().any(|ev| match ev {
+                FrontendEvent::Audio(pcm) => end.push(pcm, false),
+                _ => false,
+            })
+        });
+        assert_eq!(ended, Some(20 + 43));
+    }
+
+    #[test]
+    fn a_gain_change_empties_the_wake_reference_window() {
+        let (mut h, _log, _clock) = harness(
+            ScriptedEngine::new(steps(47, 0.1)),
+            vec![],
+            miss_then_hit(46, 0.95),
+            None,
+            true,
+        );
+        let mut prior = None;
+        for k in 0..47 {
+            if k == 40 {
+                h.cmd.send(FrontendCmd::SetMicGain(20)).unwrap();
+            }
+            if let Some((_, _, p)) = wake_of(&process(&mut h, 0)) {
+                prior = Some(p);
+            }
+        }
+        assert_eq!(prior, Some(None));
     }
 
     #[test]

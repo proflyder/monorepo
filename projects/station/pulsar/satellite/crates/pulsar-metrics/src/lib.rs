@@ -7,7 +7,9 @@ mod metrics;
 mod render;
 pub mod system;
 
-pub use metrics::{AssistantStage, Histogram, Metrics, PipelineResult, PlaybackKind};
+pub use metrics::{
+    AssistantStage, EndedBy, Histogram, Metrics, PipelineResult, PlaybackKind, RunKind,
+};
 
 pub const DEFAULT_PORT: u16 = 9101;
 
@@ -54,6 +56,10 @@ pub fn observe_wake_to_stt(seconds: f64) {
 
 pub fn observe_wake_to_answer(seconds: f64) {
     global().observe_wake_to_answer(seconds);
+}
+
+pub fn listening_ended(run: RunKind, by: EndedBy, since_voice: Option<f64>) {
+    global().listening_ended(run, by, since_voice);
 }
 
 pub fn observe_stage(stage: AssistantStage, seconds: f64) {

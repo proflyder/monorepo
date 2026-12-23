@@ -308,7 +308,7 @@ unsaved until the next change or flush.
   rejection), which the `FirstStage` rule rests on. No model uses it now: both Lite 2 models and
   "Yandex" on the Midi do not emit event 3 (only 2), while "Alisa" on the Midi has event 3 in the same
   chunk as the confirmation 5 and counts nothing; all use `Fixed`. The processing thread holds a ring
-  of the last 1.024 s of `VQE_OMNI_WITH_GAIN` (32 chunks of 32 ms, 64 of 16 ms on the Mini 3 and Mini)
+  of the last 1.024 s of the stream HA gets, `VQE_OMNI` times the microphone gain (32 chunks of 32 ms, 64 of 16 ms on the Mini 3 and Mini)
   and puts into `FrontendEvent::Wake { preroll }` the audio from the word's end to the confirming
   chunk inclusive. The length is the rule from `Preroll` for the model id (the directory name, `alisa`
   / `yandex`) or for `ricardo` when the custom detector is active (its native directory stays `alisa`
@@ -328,7 +328,7 @@ unsaved until the next change or flush.
   exactly once per `Wake`, after `on_wake`; the pre-roll goes into `start_pipeline` or the
   arbitration's `arb_audio`.
 - Wake-event recording (`pulsar-wake-events`, contract v1, RICARDO.md "Wake-event recording"): the
-  processing thread additionally holds a 31-second ring of the same `VQE_OMNI_WITH_GAIN` (~1 MB) and
+  processing thread additionally holds a 31-second ring of the detector's input `VQE_OMNI_WITH_GAIN` (~1 MB) and
   accumulates windows of confirmed triggers (`hit`, 3 s before + 1 s after), local maxima of the
   windowed mean in the 0.5..cutoff band (`near`) and presses of "Wake: not heard" (`miss`, the last
   30 s). Finished buffers go to the `wake-events` thread through a bounded channel (`try_send`;

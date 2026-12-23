@@ -137,6 +137,7 @@ pub enum PipelineResult {
     Ok,
     Error,
     Timeout,
+    Cancelled,
 }
 
 impl PipelineResult {
@@ -145,10 +146,63 @@ impl PipelineResult {
             Self::Ok => 0,
             Self::Error => 1,
             Self::Timeout => 2,
+            Self::Cancelled => 3,
         }
     }
 
-    pub(crate) const LABELS: [&'static str; 3] = ["ok", "error", "timeout"];
+    pub(crate) const LABELS: [&'static str; 4] = ["ok", "error", "timeout", "cancelled"];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    Wake,
+    Followup,
+    Button,
+    Conversation,
+}
+
+impl RunKind {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Wake => 0,
+            Self::Followup => 1,
+            Self::Button => 2,
+            Self::Conversation => 3,
+        }
+    }
+
+    pub(crate) const LABELS: [&'static str; 4] = ["wake", "followup", "button", "conversation"];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        Self::LABELS[self.index()]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndedBy {
+    Local,
+    Ha,
+    Limit,
+    NoSpeech,
+}
+
+impl EndedBy {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Local => 0,
+            Self::Ha => 1,
+            Self::Limit => 2,
+            Self::NoSpeech => 3,
+        }
+    }
+
+    pub(crate) const LABELS: [&'static str; 4] = ["local", "ha", "limit", "no_speech"];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        Self::LABELS[self.index()]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +254,9 @@ pub struct Metrics {
     pub(crate) wake_model: OnceLock<(String, String)>,
     pub(crate) ha_connected: Gauge,
     pub(crate) ha_reconnects: Counter,
-    pub(crate) pipeline: [Counter; 3],
+    pub(crate) pipeline: [Counter; 4],
+    pub(crate) endpoint: [[Counter; 4]; 4],
+    pub(crate) endpoint_delay: [Histogram; 4],
     pub(crate) wake_to_stt: Histogram,
     pub(crate) wake_to_answer: Histogram,
     pub(crate) stages: [Histogram; 3],
@@ -236,7 +292,9 @@ impl Metrics {
             wake_model: OnceLock::new(),
             ha_connected: Gauge::new(),
             ha_reconnects: Counter::new(),
-            pipeline: [const { Counter::new() }; 3],
+            pipeline: [const { Counter::new() }; 4],
+            endpoint: [const { [const { Counter::new() }; 4] }; 4],
+            endpoint_delay: [const { Histogram::new(&ASSISTANT_BOUNDS) }; 4],
             wake_to_stt: Histogram::new(&ASSISTANT_BOUNDS),
             wake_to_answer: Histogram::new(&ASSISTANT_BOUNDS),
             stages: [const { Histogram::new(&ASSISTANT_BOUNDS) }; 3],
@@ -297,6 +355,13 @@ impl Metrics {
 
     pub fn observe_wake_to_answer(&self, seconds: f64) {
         self.wake_to_answer.observe(seconds);
+    }
+
+    pub fn listening_ended(&self, run: RunKind, by: EndedBy, since_voice: Option<f64>) {
+        self.endpoint[run.index()][by.index()].inc();
+        if let Some(seconds) = since_voice {
+            self.endpoint_delay[by.index()].observe(seconds);
+        }
     }
 
     pub fn observe_stage(&self, stage: AssistantStage, seconds: f64) {
