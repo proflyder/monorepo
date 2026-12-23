@@ -13,11 +13,11 @@ data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.737@sha256:ba566bf3e239bab90a63f4763bc591c3fad062283da4528afacd5bacbdd51ae2" # {"$imagepolicy": "flux-system:agent-host"}
   BUILD_ID: "f4a0e685ffec"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot:1.0.739@sha256:3f1ede3ae4527a0035931590be47cbe008546ece6468c926c01231a192a9f82b" # {"$imagepolicy": "flux-system:currency-bot"}
-  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.737@sha256:55572b5f6f2be219c64ab2590f2b685f42fb3a6d9f2ea7d7641e6279f058ccfc" # {"$imagepolicy": "flux-system:ha-bridge"}
+  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.739@sha256:c4f4d028512afd9b072f8b88f33240dc5f18b0944a4e50577a6c74d4a1b90358" # {"$imagepolicy": "flux-system:ha-bridge"}
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync:1.0.739@sha256:6787a86fe83a1c6ba8f268f3320f67cf4f872413b65fa46742e1efde0d2c55b3" # {"$imagepolicy": "flux-system:ha-config-sync"}
   HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control:1.0.739@sha256:ffcaf2aa54b3c8f6d5c5780c89965fe4f81131a9e702e624b991fb89f331e1ee" # {"$imagepolicy": "flux-system:ha-control"}
-  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario:1.0.737@sha256:15a10fcc99d3b5504c43a71eb3d42873c3a850f7e6422576fdc4355d852e9801" # {"$imagepolicy": "flux-system:ha-scenario"}
-  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.737@sha256:6ffb41d4125d00f62cc55a9f861c55f01d92d6d06ab5aa83e0149c472e5a5131" # {"$imagepolicy": "flux-system:health-exporter"}
+  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario:1.0.739@sha256:277e40c00c5ca63551d9033877cc7c529e1a07ff88a0a745c43e0ea9b635f807" # {"$imagepolicy": "flux-system:ha-scenario"}
+  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.739@sha256:6ffb41d4125d00f62cc55a9f861c55f01d92d6d06ab5aa83e0149c472e5a5131" # {"$imagepolicy": "flux-system:health-exporter"}
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
   HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy:1.0.739@sha256:e29e716c82681914b2b54350a86dac9b2e00a9d5d782b49b82fbd15714f437c6" # {"$imagepolicy": "flux-system:home-deploy"}
