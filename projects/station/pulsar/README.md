@@ -656,7 +656,7 @@ The detector still runs for the log and the metrics. Each run logs one line: `li
 local|ha|limit|no_speech|abort, run wake|followup|button|conversation, last voice … ms ago,
 reference …, noise …`.
 
-Access to the music feature stream (port 8929) is the `motion_allow=` key in `state.conf`:
+Access to the music feature stream (port 8929) and the metrics (port 9101) is the `motion_allow=` key in `state.conf`:
 comma-separated addresses, empty by default, which allows loopback only. The value is set by the
 deploy: `_station-deploy.yml` takes `motion_allow` from `secret/ci/deploy-station` and after install
 writes it into the HA text entity `..._motion_allow_list` of the same device as the update entity
@@ -722,13 +722,14 @@ armhf build.
 The daemon exports metrics in Prometheus text format:
 
 ```bash
-curl -s http://<speaker-address>:9101/metrics
+ssh root@<speaker-address> wget -qO- http://127.0.0.1:9101/metrics
 ```
 
 The port is `9101` (the base, as in `pulsar_metrics::DEFAULT_PORT`; `PULSAR_PORT_OFFSET` shifts it
-with the station's other ports). It listens on `0.0.0.0`, without auth or TLS: a LAN endpoint for a
-home Prometheus, not to be published to the internet. There is no firewall on the speaker; if an
-inbound filter appears, allow `tcp/9101` only from the Prometheus address.
+with the station's other ports). There is no auth or TLS. It answers loopback and the addresses of
+the `motion_allow=` list (see the music feature stream above) and closes other connections at once:
+Prometheus and `ha-control` run on the same K3s node, so one list serves both ports. A request must
+arrive within 3 s.
 
 Exported (all names prefixed `pulsar_`):
 

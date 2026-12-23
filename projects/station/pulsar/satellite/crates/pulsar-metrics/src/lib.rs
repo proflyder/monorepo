@@ -1,6 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+use std::net::IpAddr;
+
 pub mod catalog;
 mod http;
 mod metrics;
@@ -20,8 +22,8 @@ pub fn global() -> &'static Metrics {
     &GLOBAL
 }
 
-pub fn start_http(port: u16) {
-    if let Err(e) = http::spawn(port, global()) {
+pub fn start_http(port: u16, permits: impl Fn(IpAddr) -> bool + Send + 'static) {
+    if let Err(e) = http::spawn(port, global(), permits) {
         tracing::warn!("metrics: cannot serve on port {port}: {e}");
     }
 }

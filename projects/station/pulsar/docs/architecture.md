@@ -424,7 +424,7 @@ unsaved until the next change or flush.
   `bands` gets the former version 1 byte for byte, so old apps and the relay work as before; old
   firmware ignores the query and gives version 1, and new clients accept both. The version 2 stream: 20
   packets/s of 382 bytes, ~7.6 KB/s.
-- Access: the address list from `motion_allow=` in `state.conf` (the HA entity `motion_allow`, set by
+- Access, shared with the metrics port: the address list from `motion_allow=` in `state.conf` (the HA entity `motion_allow`, set by
   the deploy from OpenBao — the K3s node address where `ha-control` runs); `PULSAR_MOTION_ALLOW`
   overrides the file. An empty list means loopback only. A change from HA applies to new connections
   without a restart (`SharedAccess`). Other connections are closed right after `accept`, before reading
