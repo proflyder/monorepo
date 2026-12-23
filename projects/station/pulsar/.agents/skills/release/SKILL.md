@@ -33,14 +33,12 @@ major.minor change.
 
 ## 4. PR and publish
 
-1. An ordinary PR to `develop`; merge is a squash after a green `ci-ok`.
-2. PR CI (`_native.yml`, `promote: false`) builds `aarch64` and `armhf` with the computed version,
-   radio and `SHA256SUMS`, checks `--version` under qemu and does an `oras push` to
-   `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` with provenance and the
-   `org.opencontainers.image.version` annotation. A push to `develop` runs `native-release`: it checks
-   `tree-<hash>` and provenance, takes the version from the annotation and sets the tags `<version>`
-   and `:latest` on the same digest; there is no rebuild. A broken release is rebuilt by hand
-   (`deploy-services.yml`, the `pulsar` checkbox).
+1. An ordinary PR to `develop`; merge is a squash after a green `ci-ok`. PR CI (`_native.yml`)
+   builds both architectures, radio and `SHA256SUMS`, checks `--version` under qemu and publishes
+   nothing.
+2. The merge builds again and publishes `ghcr.io/proflyder/pulsar-firmware:<version>` and `:latest`
+   with provenance. The whole procedure, with a broken release and rollback:
+   `../../../docs/OPERATIONS.md`, "Pulsar release and deploy".
 3. The version tag is immutable by content: re-publishing the same artifact is a no-op, different
    content under the same tag is an error. Do not overwrite an already published version, release the
    next one.
@@ -52,6 +50,5 @@ major.minor change.
 3. Check the artifact: `oras manifest fetch ghcr.io/proflyder/pulsar-firmware:<version>` — layers
    `pulsar-aarch64.bin`, `pulsar-armhf.bin`, `SHA256SUMS`, `zigbee-*.ybl`; the
    `org.opencontainers.image.version` annotation.
-4. Deploy to the station is the `deploy-station` job of the same workflow after approval in the
-   `Station` Environment (only for firmware that already reads `pulsar-firmware`). Re-deploying an
-   already published version is a `workflow_dispatch` deploy-home with `units=pulsar`.
+4. `station-updater` in K3s installs the version without an approval. To install at once:
+   `gh workflow run deploy-now.yml` or the HA button `input_button.station_firmware_update`.

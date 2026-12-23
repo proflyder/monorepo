@@ -126,7 +126,7 @@ internal class AlarmsViewModel(
         emit(AlarmsEvent.OpenRoute(Route.Screen(AlarmEditorDestination(id))))
     }
 
-    private fun onBusy(key: String?) = updateState { copy(busy = key != null) }
+    private fun onBusy(busy: Boolean) = updateState { copy(busy = busy) }
 
     private fun click(id: String) = when (currentState.selection.active) {
         true -> toggleSelection(id)

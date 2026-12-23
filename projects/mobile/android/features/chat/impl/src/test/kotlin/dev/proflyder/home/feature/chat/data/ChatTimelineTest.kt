@@ -29,7 +29,13 @@ class ChatTimelineTest {
         val done = streaming.copy(text = "Готово", status = ChatStatus.DONE, version = 9)
         val timeline = ChatTimeline().upsert(done).upsert(streaming.copy(version = 3))
         assertEquals("Готово", timeline.messages.single().text)
-        assertEquals(9L, timeline.cursor)
+    }
+
+    @Test
+    fun onlyStreamEventsAndPagesMoveTheCursor() {
+        val sent = streaming.copy(version = 11)
+        assertEquals(0L, ChatTimeline().upsert(sent).cursor)
+        assertEquals(11L, ChatTimeline().apply(ChatEvent.Upsert(sent)).cursor)
     }
 
     @Test

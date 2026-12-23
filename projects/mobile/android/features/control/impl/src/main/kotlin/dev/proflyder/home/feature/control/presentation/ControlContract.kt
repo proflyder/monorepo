@@ -11,7 +11,6 @@ import dev.proflyder.home.feature.control.ControlFilter
 import dev.proflyder.home.feature.control.ControlItem
 import dev.proflyder.home.feature.control.HubCard
 import dev.proflyder.home.feature.control.ProvidedTile
-import dev.proflyder.home.feature.control.QuickTile
 import dev.proflyder.home.feature.control.QuickTiles
 import dev.proflyder.home.feature.control.SpeedDialItem
 import dev.proflyder.home.feature.control.SpeedDialItems
@@ -87,16 +86,12 @@ internal sealed interface PinSubject {
 internal sealed interface TapTarget {
     data class Item(val item: ControlItem) : TapTarget
 
-    data class Tile(val tile: QuickTile) : TapTarget
-
     data class Dial(val item: SpeedDialItem) : TapTarget
 
     data class Hub(val card: HubCard) : TapTarget
 }
 
 internal sealed interface DeviceCommand {
-    data class Run(val entry: ControlEntry) : DeviceCommand
-
     data class Wake(val action: WakeFeedbackAction) : DeviceCommand
 
     data class Press(val entry: ControlEntry) : DeviceCommand
@@ -155,6 +150,8 @@ internal sealed interface ControlNotice {
     data class WakeMarked(val kind: WakeFeedbackKind) : ControlNotice
 
     data object CommandSent : ControlNotice
+
+    data class NoResponse(val entry: ControlEntry) : ControlNotice
 }
 
 internal sealed interface ControlEvent {

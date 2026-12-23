@@ -44,6 +44,7 @@ import dev.proflyder.home.feature.chat.presentation.sessions.SessionRowListener
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
 import java.time.ZoneOffset
 import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.everywhere
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatPagerControls
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsPagerViewModel
@@ -274,7 +275,7 @@ class ChatSessionsScreenshotTest {
         val switch = FakeAssistantSwitch().apply { choice.value = ChatFixtures.assistants }
         client.currentInstance = { switch.choice.value.selectedId }
         val scope = CoroutineScope(Dispatchers.Main)
-        val repository = LiveChatSessionsRepository(client, scope, switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
+        val repository = LiveChatSessionsRepository(client.everywhere(), scope, switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
         val model = ChatSessionsPagerViewModel(switch, repository)
         val binding = assistantTabs(name, 0)
         val fab = binding.chatSessionsNew

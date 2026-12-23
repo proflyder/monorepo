@@ -129,9 +129,10 @@ git -c credential.helper= \
 - Execution modes (`execute`, `shadow`, `control-*`) are Git state in
   `scheduler/manifests/kustomization.yaml`; drills use `flux suspend` plus an
   admin script, then `flux resume`.
-- Roll back an app by reverting the pins commit or `flux suspend`, not
-  `kubectl rollout undo`. Roll back a whole change with a new PR containing
-  `git revert <squash-commit>`; never rewrite `develop`.
+- Roll back an app or a whole change with a new PR containing
+  `git revert <squash-commit>`, not `kubectl rollout undo`; never rewrite
+  `develop`. Emergency path with pins:
+  `projects/home/kubernetes/flux/README.md` (Rollback).
 
 ## Versions and artifacts
 

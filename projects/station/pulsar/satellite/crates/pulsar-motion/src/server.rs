@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use pulsar_core::net::accept_exhausted;
 use socket2::{SockRef, TcpKeepalive};
 use tracing::{info, warn};
 
@@ -17,6 +18,7 @@ use crate::{PATH, priority, wire};
 const REQUEST_LIMIT: usize = 2048;
 const HEAD_DEADLINE: Duration = Duration::from_secs(3);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+const ACCEPT_RETRY: Duration = Duration::from_millis(500);
 pub const MAX_CONNECTIONS: usize = 8;
 
 pub fn spawn(port: u16, access: SharedAccess) -> io::Result<MotionTap> {
@@ -39,7 +41,7 @@ pub fn serve_on(listener: TcpListener, access: SharedAccess) -> io::Result<Motio
     let accept = Arc::clone(&shared);
     thread::Builder::new()
         .name("motion-accept".into())
-        .spawn(move || serve(&listener, &accept, &access))?;
+        .spawn(move || serve(listener.incoming(), &accept, &access))?;
     Ok(MotionTap::new(shared))
 }
 
@@ -59,9 +61,27 @@ impl Drop for Slot {
     }
 }
 
-fn serve(listener: &TcpListener, shared: &Arc<Shared>, access: &SharedAccess) {
+fn serve(
+    incoming: impl Iterator<Item = io::Result<TcpStream>>,
+    shared: &Arc<Shared>,
+    access: &SharedAccess,
+) {
     let open = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
+    let mut failing = false;
+    for stream in incoming {
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(e) if accept_exhausted(&e) => {
+                if !failing {
+                    warn!("motion: accept: {e}");
+                }
+                failing = true;
+                thread::sleep(ACCEPT_RETRY);
+                continue;
+            }
+            Err(_) => continue,
+        };
+        failing = false;
         let admitted = stream
             .peer_addr()
             .is_ok_and(|peer| access.permits(peer.ip()));
@@ -174,6 +194,23 @@ mod tests {
             motion_layout("GET /v1/motion?bands=64 HTTP/1.1\r\n\r\n"),
             Some(Layout::Spectrum)
         );
+    }
+
+    #[test]
+    fn accept_waits_when_descriptors_run_out() {
+        let (shared, _rx) = Shared::new();
+        let access = SharedAccess::new(crate::access::Access::parse(None));
+        let elapsed = |code: i32| {
+            let started = Instant::now();
+            serve(
+                std::iter::once(Err(io::Error::from_raw_os_error(code))),
+                &shared,
+                &access,
+            );
+            started.elapsed()
+        };
+        assert!(elapsed(libc::EMFILE) >= ACCEPT_RETRY);
+        assert!(elapsed(libc::ECONNABORTED) < ACCEPT_RETRY);
     }
 
     #[test]

@@ -266,6 +266,43 @@ fn show_accepts_paths_from_the_root_or_the_current_directory() {
 }
 
 #[test]
+fn context_finds_a_plain_type_from_a_crate_with_a_hyphen_in_its_name() {
+    let lab = Lab::with(
+        "shop",
+        &[
+            (
+                "crates/shop-core/src/model.rs",
+                "pub struct Ticket {\n    pub id: u32,\n}\n",
+            ),
+            (
+                "crates/shop-api/src/serve.rs",
+                "use shop_core::Ticket;\n\npub fn print_receipt(ticket: &Ticket) -> u32 {\n    ticket.id\n}\n",
+            ),
+        ],
+    );
+    let output = lab.ok("shop", &["context", "print receipt"]);
+    let defined =
+        "Defined elsewhere, used above:\ncrates/shop-core/src/model.rs:1-3 pub struct Ticket {";
+    assert!(output.contains(defined), "{output}");
+}
+
+#[test]
+fn show_suggests_a_nested_file_without_an_extension() {
+    let lab = Lab::with(
+        "shop",
+        &[
+            ("deploy/images/Makefile", "all:\n"),
+            ("src/a.rs", "fn a() {}\n"),
+        ],
+    );
+    let missing = lab.fails("shop", &["show", "deploy/images/Makefil"], 4);
+    assert!(
+        missing.contains("closest: deploy/images/Makefile"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn show_explains_what_is_missing_and_goes_on() {
     let lab = shop();
     lab.write("shop/secrets/key.txt", "hidden");

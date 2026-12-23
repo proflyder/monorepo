@@ -144,7 +144,7 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
         }
         text.push('\n');
         let path = dir.join(format!("{name}.md"));
-        std::fs::write(&path, text)?;
+        crate::isolation::write_changed(&path, text.as_bytes())?;
         prompts.insert(name.clone(), path);
     }
     Ok(prompts)
@@ -241,7 +241,7 @@ pub fn write_mcp_config(
     }
     let text = serde_json::to_string_pretty(&json!({ "mcpServers": entries }))
         .map_err(|error| RunnerError::Config(error.to_string()))?;
-    std::fs::write(path, text)?;
+    crate::isolation::write_changed(path, text.as_bytes())?;
     Ok(())
 }
 
@@ -572,6 +572,13 @@ impl Runner for CliStreamRunner {
 
     fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
         Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.forget(&id);
+            self.shared.warm.discard(&id).await;
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {

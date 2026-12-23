@@ -8,14 +8,16 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.SystemSnapshot
 import dev.proflyder.home.core.navigation.Route
+import dev.proflyder.home.core.network.SystemDashboardClient
 import dev.proflyder.home.feature.system.SystemDetailDestination
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemFixtures
 import dev.proflyder.home.feature.system.SystemRepository
 import dev.proflyder.home.feature.system.SystemState
 import dev.proflyder.home.feature.system.data.PollingSystemRepository
+import dev.proflyder.home.feature.system.data.SystemLoad
 import dev.proflyder.home.feature.system.data.SystemRefreshPolicy
-import dev.proflyder.home.feature.system.data.combine
+import dev.proflyder.home.feature.system.data.SystemSnapshotLoader
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,10 +72,13 @@ class SystemViewModelTest {
         backgroundScope.launch { viewModel.events.toList(events) }
 
         repository.mutable.value = SystemState(loading = false, snapshot = SystemFixtures.snapshot)
-        assertEquals(SystemFixtures.snapshot, viewModel.state.value.snapshot.snapshot)
+        assertEquals(SystemFixtures.snapshot, viewModel.state.value.system.snapshot)
 
         repository.mutable.value = repository.mutable.value.copy(loading = true)
-        repository.mutable.value = SystemState(false, SystemFixtures.snapshot, RemoteFailure.Offline("down"))
+        repository.mutable.value = SystemState(false, false, SystemFixtures.snapshot, RemoteFailure.Offline("down"))
+        assertEquals(emptyList<SystemEvent>(), events)
+        repository.mutable.value = repository.mutable.value.copy(loading = true, refreshing = true)
+        repository.mutable.value = SystemState(false, false, SystemFixtures.snapshot, RemoteFailure.Offline("down"))
         assertEquals(listOf(SystemEvent.RefreshFailed(RemoteFailure.Offline("down"))), events)
 
         access.mutable.value = AppAccessState.Ready(
@@ -94,14 +99,14 @@ class SystemViewModelTest {
 
     @Test
     fun theRepositoryPollsOnlyWhileObservedAndKeepsTheLastSnapshot() = runTest(StandardTestDispatcher()) {
-        val results = ArrayDeque<Outcome<SystemSnapshot>>(
-            listOf(Outcome.Success(SystemFixtures.snapshot), Outcome.Failure(RemoteFailure.Offline("down"))),
+        val results = ArrayDeque<SystemLoad>(
+            listOf(SystemLoad(SystemFixtures.snapshot), SystemLoad(SystemSnapshot(), RemoteFailure.Offline("down"))),
         )
         var calls = 0
         val repository = PollingSystemRepository(
             load = {
                 calls++
-                results.removeFirstOrNull() ?: Outcome.Success(SystemFixtures.empty)
+                results.removeFirstOrNull() ?: SystemLoad(SystemFixtures.empty)
             },
             scope = backgroundScope,
             policy = SystemRefreshPolicy(period = 30.seconds, stopTimeout = 1.seconds),
@@ -130,25 +135,18 @@ class SystemViewModelTest {
         advanceTimeBy(120.seconds)
         runCurrent()
         assertEquals(3, calls)
-        assertTrue(repository.state.value.snapshot != null)
+        assertFalse(repository.state.value.snapshot.isEmpty)
     }
 
     @Test
-    fun combineReturnsTheFirstFailure() {
+    fun oneFailedRequestKeepsTheOthers() = runTest {
         val snapshot = SystemFixtures.snapshot
-        val ok = combine(
-            Outcome.Success(snapshot.summary),
-            Outcome.Success(snapshot.hosts),
-            Outcome.Success(snapshot.cluster),
-            Outcome.Success(snapshot.devices),
-        )
-        assertEquals(Outcome.Success(snapshot), ok)
-        val failed = combine(
-            Outcome.Success(snapshot.summary),
-            Outcome.Failure(RemoteFailure.Offline("down")),
-            Outcome.Success(snapshot.cluster),
-            Outcome.Success(snapshot.devices),
-        )
-        assertTrue(failed is Outcome.Failure)
+        val client = object : SystemDashboardClient {
+            override suspend fun summary() = Outcome.Success(checkNotNull(snapshot.summary))
+            override suspend fun hosts() = Outcome.Success(checkNotNull(snapshot.hosts))
+            override suspend fun cluster() = Outcome.Failure(RemoteFailure.Timeout)
+            override suspend fun devices() = Outcome.Success(checkNotNull(snapshot.devices))
+        }
+        assertEquals(SystemLoad(snapshot.copy(cluster = null), RemoteFailure.Timeout), SystemSnapshotLoader(client).load())
     }
 }

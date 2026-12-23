@@ -59,17 +59,18 @@ internal object AlarmFormat {
 
     fun summary(context: Context, schedule: Schedule, nowUnix: Long): String {
         val repeat = repeatSummary(context, schedule)
-        return when {
-            isAlarmRinging(schedule, nowUnix) -> context.getString(R.string.alarms_card_ringing, repeat)
-            schedule.isSnoozed -> context.getString(
-                R.string.alarms_card_snoozed,
-                repeat,
-                instant(schedule.snoozeUntilUnix),
-            )
+        return when (alarmPhase(schedule, nowUnix)) {
+            AlarmPhase.RINGING -> context.getString(R.string.alarms_card_ringing, repeat)
+            AlarmPhase.SNOOZED -> context.getString(R.string.alarms_card_snoozed, repeat, instant(schedule.snoozeUntilUnix))
+            AlarmPhase.IDLE -> idleSummary(context, schedule, repeat, nowUnix)
+        }
+    }
+
+    private fun idleSummary(context: Context, schedule: Schedule, repeat: String, nowUnix: Long): String =
+        when {
             !schedule.enabled || schedule.nextDueUnix <= 0 -> context.getString(R.string.alarms_card_off, repeat)
             else -> upcoming(context, schedule, repeat, Instant.ofEpochSecond(nowUnix))
         }
-    }
 
     private fun upcoming(context: Context, schedule: Schedule, repeat: String, now: Instant): String =
         AlarmCountdownText.card(context.resources, schedule, now, ZoneId.systemDefault())

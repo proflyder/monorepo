@@ -16,7 +16,6 @@ addresses: `secrets/NETWORK.md`; physical install and recovery:
 | `bootstrap-host.sh` | no-subscription repository, disables enterprise/Ceph feeds, simulates the upgrade (the upgrade and reboot are separate steps) |
 | `set-startup-order.sh` | startup order 1/2/3 for HAOS, K3s, bb (runs as root: the PVE API needs `Sys.Modify`, which the API user lacks) |
 | `versions.sh` | CT template and Node.js versions |
-| `bootstrap-wifi-mapping.sh`, `backup-before-install.py` | one-off migration helpers, unused in operation |
 
 ## Terraform
 

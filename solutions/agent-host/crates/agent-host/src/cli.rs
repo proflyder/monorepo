@@ -8,6 +8,37 @@ use crate::runner::RunnerError;
 pub const DEFAULT_TERM: &str = "xterm-256color";
 pub const PASSED_TERMINAL_ENV: [&str; 3] = ["TERM", "COLORTERM", "LANG"];
 
+const STREAM_VARIABLES: [&str; 1] = ["mcp_config"];
+const VARIABLES: [&str; 9] = [
+    "instance",
+    "channel",
+    "state_dir",
+    "model",
+    "reasoning",
+    "allowed_tools",
+    "denied_tools",
+    "builtin_tools",
+    "system_prompt_file",
+];
+
+pub fn check_args(config: &InstanceConfig) -> Result<(), RunnerError> {
+    let stream = matches!(config.runner, RunnerConfig::CliStream(_));
+    let unknown = config
+        .interactive()
+        .into_iter()
+        .flat_map(|interactive| interactive.args.iter().flatten())
+        .flat_map(|arg| process::variables(arg))
+        .find(|name| {
+            !VARIABLES.contains(&name.as_str())
+                && !(stream && STREAM_VARIABLES.contains(&name.as_str()))
+        });
+    unknown.map_or(Ok(()), |name| {
+        Err(RunnerError::Config(format!(
+            "cli.args: unknown variable {{{name}}}"
+        )))
+    })
+}
+
 pub fn channel(config: &InstanceConfig, requested: Option<&str>) -> Result<String, RunnerError> {
     let chosen = requested
         .map(str::to_owned)
@@ -48,7 +79,6 @@ pub async fn command(
     vars.insert("instance", config.instance.clone());
     vars.insert("channel", channel.clone());
     vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
-    vars.insert("model", process_config.model.clone().unwrap_or_default());
     if let Some(selected) = config.channels.get(&channel) {
         selected.insert_model_vars(process_config.model.as_ref(), &mut vars);
     }
@@ -59,6 +89,16 @@ pub async fn command(
         crate::cli_stream::write_mcp_config(&path, &config.mcp_servers, policy)?;
         vars.insert("mcp_config", path.to_string_lossy().into_owned());
     }
+    vars.insert("allowed_tools", policy.allow.join(","));
+    vars.insert("denied_tools", policy.deny.join(","));
+    if let Some(selected) = config.channels.get(&channel) {
+        vars.insert("builtin_tools", selected.builtin_tools.join(","));
+    }
+    let prompts = crate::cli_stream::prepare_prompts(config)?;
+    vars.insert(
+        "system_prompt_file",
+        prompts[&channel].to_string_lossy().into_owned(),
+    );
     let groups = config
         .interactive()
         .map(|interactive| interactive.args.clone())

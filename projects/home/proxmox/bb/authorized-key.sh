@@ -7,7 +7,7 @@ authorized_key_line() {
 
 install_authorized_key() {
   local target=$1 owner=$2 keyfile=$3 from=$4 command=$5
-  local key body directory
+  local key body directory line updated
   key=$(tr -d '\r' <"$keyfile")
   key=${key%$'\n'}
   [[ -n $key && $key != *$'\n'* ]] ||
@@ -31,10 +31,25 @@ install_authorized_key() {
   fi
   chmod 600 "$target"
 
-  if grep -qF -- "$body" "$target"; then
+  line=$(authorized_key_line "$from" "$command" "$key")
+  updated=$(mktemp "$directory/.authorized_keys.XXXXXX")
+  if ! {
+    KEY_BODY=$body awk '
+      /^[[:space:]]*#/ { print; next }
+      { for (i = 1; i <= NF; i++) if ($i == ENVIRON["KEY_BODY"]) next; print }
+    ' "$target" >"$updated" &&
+      printf '%s\n' "$line" >>"$updated" &&
+      chmod 600 "$updated" &&
+      { [[ -z $owner ]] || chown "$owner:$owner" "$updated"; }
+  }; then
+    rm -f "$updated"
+    return 1
+  fi
+  if [[ $(grep -F -- "$body" "$target" | grep -v '^[[:space:]]*#' || true) == "$line" ]]; then
+    rm -f "$updated"
     echo "restricted key already present in $target"
     return 0
   fi
-  authorized_key_line "$from" "$command" "$key" >>"$target"
+  mv -f "$updated" "$target"
   echo "restricted key installed in $target"
 }

@@ -103,4 +103,17 @@
     <string name="chat_header_action_run">Run now</string>
     <string name="chat_palette_detail">%1$s · %2$s</string>
     <string name="chat_suggestions">Suggested replies</string>
+    <string name="chat_error_chat_attachment_too_large">The file is too large.</string>
+    <string name="chat_error_chat_attachment_unsupported">This file type is not supported.</string>
+    <string name="chat_error_chat_attachment_not_found">The attachment is no longer on the server.</string>
+    <string name="chat_error_chat_attachment_missing">The attached file is no longer on the phone.</string>
+    <string name="chat_error_chat_attachment_unreadable">The file could not be read.</string>
+    <string name="chat_error_chat_too_many_attachments">A message can have up to 4 attachments.</string>
+    <string name="chat_error_chat_voice_format">The server could not read the voice message.</string>
+    <string name="chat_error_chat_voice_playback">The voice message could not be played.</string>
+    <string name="chat_error_chat_stt_failed">The voice message was not recognised.</string>
+    <string name="chat_error_chat_session_protected">This chat cannot be changed.</string>
+    <string name="chat_error_chat_card_not_found">The card is no longer available.</string>
+    <string name="chat_error_chat_action_unknown">This action is no longer available.</string>
+    <string name="chat_error_chat_action_failed">The action failed.</string>
 </resources>

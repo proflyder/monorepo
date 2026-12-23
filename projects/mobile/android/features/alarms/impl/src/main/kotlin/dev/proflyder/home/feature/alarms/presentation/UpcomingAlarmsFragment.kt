@@ -13,11 +13,11 @@ import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.feature.alarms.impl.R
 import dev.proflyder.home.feature.alarms.impl.databinding.FragmentAlarmsUpcomingBinding
 import dev.proflyder.home.feature.alarms.impl.databinding.ItemAlarmsUpcomingBinding
-import dev.proflyder.home.core.presentation.renderSlice
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal class UpcomingAlarmsFragment :
@@ -32,14 +32,14 @@ internal class UpcomingAlarmsFragment :
         val texts = UpcomingAlarmTexts(requireContext())
         val rows = listOf(binding.alarmsUpcomingFirst, binding.alarmsUpcomingSecond, binding.alarmsUpcomingThird)
             .map { UpcomingAlarmRow(ItemAlarmsUpcomingBinding.bind(it), texts, ::dispatch) }
-        render({ it }) { state -> renderRows(rows, state, viewModel.minute.value) }
-        viewLifecycleOwner.renderSlice(viewModel.minute, { it }) { minute -> renderRows(rows, viewModel.state.value, minute) }
+        render({ it }) { state -> renderRows(rows, state) }
     }
 
-    private fun renderRows(rows: List<UpcomingAlarmRow>, state: UpcomingAlarmsState, minute: Long) {
+    override fun onHostRefresh() = dispatch(UpcomingAlarmsIntent.Refresh)
+
+    private fun renderRows(rows: List<UpcomingAlarmRow>, state: UpcomingAlarmsState) {
         binding.root.setVisible(state.alarms.isNotEmpty())
-        val now = Instant.ofEpochSecond(minute * SECONDS_PER_MINUTE)
-        rows.forEachIndexed { index, row -> row.bind(state.alarms.getOrNull(index), state.nowUnix, now) }
+        rows.forEachIndexed { index, row -> row.bind(state.alarms.getOrNull(index), state.nowUnix) }
     }
 
     override fun onEvent(event: UpcomingAlarmsEvent) {
@@ -62,11 +62,11 @@ internal class UpcomingAlarmRow(
         views.root.setOnClickListener { id?.let { dispatch(UpcomingAlarmsIntent.Open(it)) } }
     }
 
-    fun bind(item: UpcomingAlarm?, nowUnix: Long, now: Instant) {
+    fun bind(item: UpcomingAlarm?, nowUnix: Long) {
         views.root.setVisible(item != null)
         id = item?.alarm?.id
         item ?: return
-        val detail = texts.detail(item, now)
+        val detail = texts.detail(item, nowUnix)
         views.alarmsUpcomingTitle.text = texts.headline(item, nowUnix)
         views.alarmsUpcomingDetail.text = detail.text
         views.alarmsUpcomingDetail.setTextColor(MaterialColors.getColor(views.alarmsUpcomingDetail, detail.colorAttr))
@@ -92,19 +92,20 @@ internal class UpcomingAlarmTexts(private val context: Context) : DueTextStrings
     fun headline(item: UpcomingAlarm, nowUnix: Long): String =
         context.getString(R.string.alarms_upcoming_subtitle, time(item, nowUnix), title(item))
 
-    fun detail(item: UpcomingAlarm, now: Instant): UpcomingDetail = when {
-        item.ringing -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_ringing))
-        else -> countdown(item, now)?.let(UpcomingDetail::accent)
+    fun detail(item: UpcomingAlarm, nowUnix: Long): UpcomingDetail = when (item.phase) {
+        AlarmPhase.RINGING -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_ringing))
+        AlarmPhase.SNOOZED -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_snoozed))
+        AlarmPhase.IDLE -> countdown(item, nowUnix)?.let(UpcomingDetail::accent)
             ?: UpcomingDetail.quiet(AlarmFormat.repeatSummary(context, item.alarm))
     }
 
-    private fun countdown(item: UpcomingAlarm, now: Instant): String? =
-        AlarmCountdownText.card(context.resources, item.alarm, now, ZoneId.systemDefault())
-
-    private fun time(item: UpcomingAlarm, nowUnix: Long): String {
-        val due = if (item.ringing) item.alarm.activeOccurrenceUnix else item.alarm.nextDueUnix
-        return DueText.format(due, ZoneId.systemDefault(), nowUnix, this)
+    private fun countdown(item: UpcomingAlarm, nowUnix: Long): String? {
+        val minute = Instant.ofEpochSecond(nowUnix).truncatedTo(ChronoUnit.MINUTES)
+        return AlarmCountdownText.card(context.resources, item.alarm, minute, ZoneId.systemDefault())
     }
+
+    private fun time(item: UpcomingAlarm, nowUnix: Long): String =
+        DueText.format(item.dueUnix, ZoneId.systemDefault(), nowUnix, this)
 }
 
 internal data class UpcomingDetail(val text: String, @AttrRes val colorAttr: Int) {

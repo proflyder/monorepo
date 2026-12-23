@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_SLACK: Duration = Duration::from_secs(15);
+const RATE_LIMIT_ATTEMPTS: u32 = 3;
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(30);
+const TYPING_METHOD: &str = "sendChatAction";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TelegramError {
@@ -14,12 +17,21 @@ pub enum TelegramError {
         method: &'static str,
         code: i64,
         description: String,
+        retry_after: Option<Duration>,
     },
     #[error("telegram {0}: malformed response")]
     Decode(&'static str),
 }
 
 impl TelegramError {
+    #[must_use]
+    pub const fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Api { retry_after, .. } => *retry_after,
+            Self::Transport(_) | Self::Decode(_) => None,
+        }
+    }
+
     #[must_use]
     pub fn is_not_modified(&self) -> bool {
         matches!(self, Self::Api { description, .. } if description.contains("message is not modified"))
@@ -78,6 +90,24 @@ impl TelegramClient {
     }
 
     async fn call(&self, method: &'static str, body: &Value) -> Result<Value, TelegramError> {
+        let mut attempt = 1;
+        loop {
+            let result = self.call_once(method, body).await;
+            let pause = result
+                .as_ref()
+                .err()
+                .and_then(TelegramError::retry_after)
+                .filter(|pause| *pause <= RATE_LIMIT_WAIT)
+                .filter(|_| attempt < RATE_LIMIT_ATTEMPTS && method != TYPING_METHOD);
+            let Some(pause) = pause else {
+                return result;
+            };
+            tokio::time::sleep(pause).await;
+            attempt += 1;
+        }
+    }
+
+    async fn call_once(&self, method: &'static str, body: &Value) -> Result<Value, TelegramError> {
         let response = self
             .http
             .post(format!("{}/{method}", self.base))
@@ -99,6 +129,9 @@ impl TelegramClient {
             method,
             code: value["error_code"].as_i64().unwrap_or_default(),
             description: value["description"].as_str().unwrap_or_default().to_owned(),
+            retry_after: value["parameters"]["retry_after"]
+                .as_u64()
+                .map(Duration::from_secs),
         })
     }
 
@@ -268,7 +301,7 @@ impl TelegramClient {
 
     pub async fn send_typing(&self, chat: i64) -> Result<(), TelegramError> {
         self.call(
-            "sendChatAction",
+            TYPING_METHOD,
             &json!({ "chat_id": chat, "action": "typing" }),
         )
         .await

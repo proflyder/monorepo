@@ -3,8 +3,11 @@ package dev.proflyder.home.feature.chat.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.model.Outcome
@@ -24,6 +27,8 @@ internal sealed interface Prepared {
 
 internal const val REJECT_TOO_LARGE = "chat_attachment_too_large"
 internal const val REJECT_UNSUPPORTED = "chat_attachment_unsupported"
+internal const val REJECT_UNREADABLE = "chat_attachment_unreadable"
+internal const val REJECT_TOO_MANY = "chat_too_many_attachments"
 
 @JvmInline
 internal value class AttachmentSource(val uri: String)
@@ -42,6 +47,8 @@ internal interface ChatMedia {
     suspend fun waveLevels(media: MediaRef, bars: Int): FloatArray?
 
     suspend fun localPath(media: MediaRef): String?
+
+    suspend fun discard(attachment: LocalAttachment)
 }
 
 internal class AndroidChatMedia(
@@ -49,6 +56,7 @@ internal class AndroidChatMedia(
     private val client: ChatClient,
 ) : ChatMedia {
     private val directory: File by lazy { File(context.filesDir, MEDIA_DIR).apply { mkdirs() } }
+    private val downloads: DownloadCache by lazy { DownloadCache(File(context.cacheDir, MEDIA_DIR)) }
 
     override fun newVoiceFile(): File = newFile(VOICE_EXTENSION)
 
@@ -63,21 +71,24 @@ internal class AndroidChatMedia(
     private suspend fun fileOf(media: MediaRef): File? =
         media.path?.let(::File)?.takeIf { it.isFile } ?: media.id?.let { fileFor(it) }
 
-    private fun newFile(extension: String): File = File(directory, "local-${UUID.randomUUID()}.$extension")
-
-    private suspend fun fileFor(id: String): File? = withContext(Dispatchers.IO) {
-        val cached = File(directory, id)
-        when {
-            cached.isFile -> cached
-            else -> downloadTo(id, cached)
-        }
+    override suspend fun discard(attachment: LocalAttachment) {
+        withContext(Dispatchers.IO) { File(attachment.path).delete() }
     }
 
-    private suspend fun downloadTo(id: String, target: File): File? =
-        when (val result = client.download(id)) {
-            is Outcome.Success -> target.also { it.writeBytes(result.value) }
-            is Outcome.Failure -> null
-        }
+    suspend fun sweep(used: Set<String>, before: Long) = withContext(Dispatchers.IO) {
+        directory.listFiles().orEmpty()
+            .filter { it.path !in used && it.lastModified() < before }
+            .forEach { it.delete() }
+    }
+
+    private fun newFile(extension: String): File = File(directory, "local-${UUID.randomUUID()}.$extension")
+
+    private suspend fun fileFor(id: String): File? = withContext(Dispatchers.IO) { downloads.find(id) ?: download(id) }
+
+    private suspend fun download(id: String): File? = when (val result = client.download(id)) {
+        is Outcome.Success -> runCatching { downloads.save(id, result.value) }.getOrNull()
+        is Outcome.Failure -> null
+    }
 
     override suspend fun prepareImage(source: AttachmentSource): Prepared =
         withContext(Dispatchers.IO) { imageFrom(source.uri.toUri()) }
@@ -86,7 +97,7 @@ internal class AndroidChatMedia(
         withContext(Dispatchers.IO) { fileFrom(source.uri.toUri()) }
 
     private fun imageFrom(uri: Uri): Prepared {
-        val bitmap = decodeScaled(uri) ?: return Prepared.Rejected(REJECT_UNSUPPORTED)
+        val bitmap = runCatching { decodeScaled(uri) }.getOrNull() ?: return Prepared.Rejected(REJECT_UNSUPPORTED)
         val file = newFile(JPEG_EXTENSION)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
         bitmap.recycle()
@@ -95,10 +106,15 @@ internal class AndroidChatMedia(
 
     private fun fileFrom(uri: Uri): Prepared {
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-        val bytes = readLimited(uri)
+        if (mime !in TEXT_MIMES) return Prepared.Rejected(REJECT_UNSUPPORTED)
+        return runCatching { textFrom(uri, mime) }.getOrElse { Prepared.Rejected(REJECT_UNREADABLE) }
+    }
+
+    private fun textFrom(uri: Uri, mime: String): Prepared {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { readUpTo(it, MAX_FILE_BYTES + 1) }
         return when {
-            mime !in TEXT_MIMES -> Prepared.Rejected(REJECT_UNSUPPORTED)
-            bytes == null -> Prepared.Rejected(REJECT_TOO_LARGE)
+            bytes == null -> Prepared.Rejected(REJECT_UNREADABLE)
+            bytes.size > MAX_FILE_BYTES -> Prepared.Rejected(REJECT_TOO_LARGE)
             else -> Prepared.Ready(saveFile(bytes, mime, displayName(uri)))
         }
     }
@@ -107,11 +123,6 @@ internal class AndroidChatMedia(
         val file = newFile(TEXT_EXTENSION)
         file.writeBytes(bytes)
         return LocalAttachment(file.path, ChatAttachmentKind.FILE, mime, name, bytes.size.toLong())
-    }
-
-    private fun readLimited(uri: Uri): ByteArray? {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { readUpTo(it, MAX_FILE_BYTES + 1) }
-        return bytes?.takeIf { it.size <= MAX_FILE_BYTES }
     }
 
     private fun readUpTo(stream: InputStream, limit: Int): ByteArray {
@@ -130,7 +141,17 @@ internal class AndroidChatMedia(
             if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else ""
         }.orEmpty()
 
-    private fun decodeScaled(uri: Uri): Bitmap? {
+    private fun decodeScaled(uri: Uri): Bitmap? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeUpright(uri) else decodeStored(uri)
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeUpright(uri: Uri): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSampleSize(sampleSize(maxOf(info.size.width, info.size.height)))
+        }
+
+    private fun decodeStored(uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         val largest = maxOf(bounds.outWidth, bounds.outHeight)
@@ -157,8 +178,9 @@ internal class AndroidChatMedia(
 }
 
 internal fun decodeThumbnail(file: File, targetWidth: Int): Bitmap? {
+    if (targetWidth <= 0) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
-    val sample = generateSequence(1) { it * 2 }.first { bounds.outWidth / it <= maxOf(targetWidth, 1) * 2 }
+    val sample = generateSequence(1) { it * 2 }.first { bounds.outWidth / it <= targetWidth * 2 }
     return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
 }

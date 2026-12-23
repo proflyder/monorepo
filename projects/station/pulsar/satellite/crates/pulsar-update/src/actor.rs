@@ -14,14 +14,7 @@ use crate::source::{OciConfig, ReleaseSource, Source};
 pub const UPDATE_REPO: &str = "ghcr.io/proflyder/pulsar-firmware";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RequestId(u64);
-
-impl RequestId {
-    #[must_use]
-    pub fn get(self) -> u64 {
-        self.0
-    }
-}
+pub struct RequestId(pub u64);
 
 #[derive(Debug)]
 pub enum UpdateEvent {

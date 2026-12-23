@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  chooseMachine,
   describePolicy,
   dispatchDecision,
   effectiveProviderEnv,
@@ -8,16 +9,16 @@ import {
   folderPickerAvailable,
   folderPickerError,
   parseHostHomes,
-  parseMachineList,
+  parseIdList,
   planHostEnvSet,
   planHostEnvUnset,
-  planMachinesUpdate,
+  planAllowlistUpdate,
   planProfileRemoval,
   profileEnv,
   profilePolicy,
   resolveProviderEnv,
-  validateMachineIds,
-} from "../lib/policy.js";
+  validateIds,
+} from "../lib/policy.ts";
 
 const HOME = "/home/bb";
 
@@ -99,81 +100,64 @@ test("profilePolicy returns null for an unrestricted profile", () => {
   });
 });
 
-test("parseMachineList: all, dedupe, empty and mixed forms", () => {
-  assert.deepEqual(parseMachineList("all"), { ok: true, value: null });
-  assert.deepEqual(parseMachineList("host_a, host_b,host_a"), {
+test("parseIdList: all, dedupe, empty and mixed forms", () => {
+  assert.deepEqual(parseIdList("all", "machine"), { ok: true, value: null });
+  assert.deepEqual(parseIdList("host_a, host_b,host_a,", "machine"), {
     ok: true,
     value: ["host_a", "host_b"],
   });
-  assert.equal(parseMachineList("").ok, false);
-  assert.equal(parseMachineList(" , ").ok, false);
-  assert.equal(parseMachineList("all,host_a").ok, false);
-  assert.equal(parseMachineList("host a").ok, false);
+  for (const input of ["", " , ", "all,host_a", "host a"]) {
+    assert.equal(parseIdList(input, "machine").ok, false, input);
+  }
 });
 
-test("validateMachineIds checks against the SDK host list", () => {
-  assert.equal(validateMachineIds(["host_a"], ["host_a", "host_b"]), null);
-  assert.match(validateMachineIds(["host_c"], ["host_a"]), /Unknown machine: host_c/);
-  assert.match(validateMachineIds(["host_c", "host_d"], []), /bb knows no machines/);
-  assert.equal(validateMachineIds(["host_c"], null), null);
+test("validateIds names the unknown and the known ids", () => {
+  assert.equal(validateIds(["host_a"], ["host_a", "host_b"], "machine"), null);
+  assert.match(validateIds(["host_c"], ["host_a"], "machine"), /Unknown machine: host_c/);
+  assert.match(validateIds(["host_c", "host_d"], [], "machine"), /bb knows no machines/);
+  assert.match(validateIds(["codx"], ["codex"], "provider"), /known providers: codex/);
 });
 
-test("planMachinesUpdate validates usage, profile and host ids", async () => {
-  const machines = { work: null };
-  const listHostIds = async () => ["host_a", "host_b"];
-
-  assert.deepEqual(
-    await planMachinesUpdate({ args: ["work"], profileNames: ["work"], machines, listHostIds }),
-    { ok: false, error: "Usage: bb profiles machines <profile> <hostId,...|all>" },
-  );
-  assert.deepEqual(
-    await planMachinesUpdate({
-      args: ["missing", "host_a"],
+test("planAllowlistUpdate checks the profile and the ids", async () => {
+  const plan = (change) =>
+    planAllowlistUpdate({
+      profile: "work",
+      list: "host_a,host_b",
+      noun: "machine",
       profileNames: ["work"],
-      machines,
-      listHostIds,
-    }),
-    { ok: false, error: 'No profile "missing"' },
-  );
-  const planned = await planMachinesUpdate({
-    args: ["work", "host_a,host_b"],
-    profileNames: ["work"],
-    machines,
-    listHostIds,
+      current: { work: null, personal: ["host_b"] },
+      listKnown: async () => ["host_a", "host_b"],
+      ...change,
+    });
+  assert.deepEqual(await plan({ profile: "missing" }), {
+    ok: false,
+    error: 'No profile "missing"',
   });
-  assert.equal(planned.ok, true);
-  assert.deepEqual(planned.machines, { work: ["host_a", "host_b"] });
-  assert.deepEqual(planned.value, ["host_a", "host_b"]);
-  assert.equal(planned.warning, null);
-
-  const unknown = await planMachinesUpdate({
-    args: ["work", "host_c"],
-    profileNames: ["work"],
-    machines,
-    listHostIds,
+  assert.deepEqual(await plan({}), {
+    ok: true,
+    lists: { work: ["host_a", "host_b"], personal: ["host_b"] },
+    value: ["host_a", "host_b"],
+    warning: null,
   });
-  assert.equal(unknown.ok, false);
-  assert.match(unknown.error, /Unknown machine: host_c/);
-
-  const cleared = await planMachinesUpdate({
-    args: ["work", "all"],
-    profileNames: ["work"],
-    machines: { work: ["host_a"] },
-    listHostIds,
-  });
-  assert.equal(cleared.ok, true);
-  assert.deepEqual(cleared.machines, { work: null });
-
-  const unverified = await planMachinesUpdate({
-    args: ["work", "host_z"],
-    profileNames: ["work"],
-    machines,
-    listHostIds: async () => {
+  assert.match((await plan({ list: "host_c" })).error, /Unknown machine: host_c/);
+  assert.equal((await plan({ list: "all" })).lists.work, null);
+  const unverified = await plan({
+    listKnown: async () => {
       throw new Error("hosts unavailable");
     },
   });
   assert.equal(unverified.ok, true);
   assert.match(unverified.warning, /not verified/);
+});
+
+test("chooseMachine takes the only machine and never guesses between several", () => {
+  const mac = { id: "host_a", name: "Mac" };
+  const server = { id: "host_b", name: "Server" };
+  assert.deepEqual(chooseMachine("work", [mac], undefined), { ok: true, hostId: "host_a" });
+  assert.match(chooseMachine("work", [mac, server], undefined).error, /Mac, Server/);
+  assert.deepEqual(chooseMachine("work", [mac, server], "host_b"), { ok: true, hostId: "host_b" });
+  assert.match(chooseMachine("work", [mac], "host_b").error, /not available/);
+  assert.match(chooseMachine("work", [], undefined).error, /No machine/);
 });
 
 test("dispatchDecision rejects a provider outside the profile allowlist", () => {

@@ -47,6 +47,9 @@ fun Schedule.nextTrigger(now: Instant, zone: ZoneId): Instant? {
     return server ?: toAlarmDraft().nextTrigger(now, zone)
 }
 
+fun Schedule.isPastOneShot(now: Instant, zone: ZoneId): Boolean =
+    repeat == RepeatKind.ONCE && toAlarmDraft().copy(enabled = true).nextTrigger(now, zone) == null
+
 fun Instant.withinCountdownWindow(now: Instant): Boolean =
     isAfter(now) && Duration.between(now, this) <= ALARM_COUNTDOWN_CARD_WINDOW
 

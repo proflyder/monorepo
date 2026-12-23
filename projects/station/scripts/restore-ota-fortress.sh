@@ -17,17 +17,24 @@ fi
   exit 1
 }
 
-"$ADB" -s "$S" shell "mount -o remount,rw /"
-"$ADB" -s "$S" shell "
-  cd $Q
-  for f in activate_adb.sh device_ota_update.sh ota_script.pub launch.json onboot.sh; do
-    if [ -f \"\$f.orig\" ]; then cp -f \"\$f.orig\" \"\$f\"; echo \"restored \$f\"; else echo \"no \$f.orig\"; fi
-  done
+report=$("$ADB" -s "$S" shell "
+  cd $Q || exit 1
+  files='activate_adb.sh device_ota_update.sh ota_script.pub launch.json onboot.sh'
+  missing=
+  for f in \$files; do [ -s \$f.orig ] || missing=\"\$missing \$f.orig\"; done
+  if [ -n \"\$missing\" ]; then echo \"MISSING\$missing\"; exit 1; fi
+  mount -o remount,rw / || exit 1
+  for f in \$files; do cp -f \$f.orig \$f && cmp -s \$f.orig \$f || exit 1; done
   chmod 755 activate_adb.sh device_ota_update.sh onboot.sh
-  pkill -f rootkeeper.sh 2>/dev/null || true
+  for pid in \$(ps | grep '[r]ootkeeper.sh' | awk '{print \$1}'); do kill \$pid; done
   rm -f /data/quasar/rootkeeper.sh
   sync
   mount -o remount,ro /
-"
+  echo RESTORED
+" | tr -d '\r') || true
+if [[ "$report" != *RESTORED ]]; then
+  echo "not restored, no reboot: ${report:-no answer from the speaker} ($Q)" >&2
+  exit 1
+fi
 "$ADB" -s "$S" shell reboot
 echo "restored + reboot sent. After boot ADB may be off; use SSH or the fake-sync to re-enable."

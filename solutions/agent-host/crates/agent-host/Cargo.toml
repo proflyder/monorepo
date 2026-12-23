@@ -22,6 +22,7 @@ clap = { workspace = true }
 forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 futures = { workspace = true }
 home-chat = { path = "../../../../packages/rust/home-chat" }
+home-secret = { path = "../../../../packages/rust/home-secret" }
 home-tls = { path = "../../../../packages/rust/home-tls" }
 jiff = { workspace = true }
 libc = { workspace = true }

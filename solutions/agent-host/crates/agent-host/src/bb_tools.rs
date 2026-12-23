@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project};
+use home_secret::Token;
 use serde_json::{Value, json};
 
 use crate::config::{
@@ -70,7 +71,7 @@ pub struct BbTools {
     bridge: Arc<dyn Bridge>,
     defaults: BbDefaults,
     locked: bool,
-    token: String,
+    token: Token,
     names: BbTargets,
 }
 
@@ -131,7 +132,7 @@ impl BbTools {
             bridge,
             defaults,
             locked,
-            token,
+            token: Token::new(token),
             names: BbTargets::default(),
         })
     }
@@ -400,6 +401,19 @@ impl BbTools {
         let title = text("title").unwrap_or_else(|| task.lines().next().unwrap_or("task"));
         self.spawn_target(&target, title, &prompt, idempotency_key)
             .await
+    }
+
+    pub async fn spawned_thread(&self, idempotency_key: &str) -> Result<Option<String>, String> {
+        let result = self
+            .plugin("status", json!({ "limit": STATUS_LIMIT }))
+            .await?;
+        Ok(result["threads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["idempotencyKey"] == idempotency_key)
+            .and_then(|row| row["threadId"].as_str())
+            .map(str::to_owned))
     }
 
     pub async fn send(
@@ -704,19 +718,12 @@ fn start_tool(locked: bool) -> Value {
     })
 }
 
-pub fn authorized(headers: &HeaderMap, token: &str) -> bool {
+pub fn authorized(headers: &HeaderMap, token: &Token) -> bool {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|given| {
-            given.len() == token.len()
-                && given
-                    .bytes()
-                    .zip(token.bytes())
-                    .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                    == 0
-        })
+        .is_some_and(|given| token.ct_eq(given))
 }
 
 async fn handle(

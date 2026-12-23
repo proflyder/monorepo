@@ -21,7 +21,7 @@ Every run goes through `Watches::run_reserved`:
    `now + max_sleep`), dedup by `key`, cards into the delivery session,
    `notes` into state and log;
 7. errors: one owner message per error signature;
-8. write state: `runs`, `last_run`, `last_success`, `last_error`.
+8. change the current state, which may hold presses made during the turn: `runs`, `last_run`, `last_success`, `last_error`.
 
 A manual run differs in two ways only: it always polls (even during
 `sleep_until`) and it does not move the schedule anchor `last_scheduled`.
@@ -88,10 +88,14 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
 
 ### Config reload
 
-- `ConfigReload` compares the config file hash every 10 s.
-- The new file is parsed and validated as at start (plus overlay). On error
+- Every 10 s `ConfigReload` compares the config file and the prompt files that
+  live next to it: persona, context files, channel prompts, the bb targets file
+  and the enabled skills. Files from the workspace are covered by the overlay
+  fingerprint.
+- The new config is built with the code used at start (`base::Base::load`):
+  instance secrets and built-in servers first, then the overlay. On error
   the old config stays, with `/health.config.error` and one
-  `config_reload_rejected` log line per file version; restoring the loaded
+  `config_reload_rejected` log line per version; restoring the loaded
   version clears the error.
 - A changed `session` on any watch: restart (session cleanup happens at
   start).
@@ -99,7 +103,8 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
   `prompt`, `session_title`, `followup.after/prompt`, `stale_after`,
   `timeout`, `max_sleep`, action labels and prompts) with the same set of
   ids: hot swap; schedulers recompute `next_run` at once.
-- Anything else (added or removed watch, model, tools, other sections):
+- Anything else (added or removed watch, model, tools, other sections, a
+  changed prompt or skill file):
   restart when idle (waiting at most 10 minutes), like the overlay;
   `/health.config.restart_pending`.
 - A run in flight finishes with its own copy of the watch config.
@@ -119,7 +124,9 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
   or `chat_interrupted` if the stream broke). Recording does not depend on the
   SSE client, so a disconnected client loses nothing.
 - Card button turns show the action label in history, while the item JSON
-  goes to the runner as hidden context (`Host::stash_context`).
+  goes to the runner as hidden context (`queued_turns` in the host store, keyed
+  by the message's client id and kept until the turn completes, so a retry or a
+  restart uses the same prompt and channel).
 
 ## App interactivity
 
@@ -192,6 +199,8 @@ Tests are in `tests/watch_runs.rs` unless named otherwise.
 | DST | missing minute skipped, repeated hour once (a double run was found and fixed) | `cron_skips_the_missing_dst_hour`, `cron_runs_once_in_the_repeated_dst_hour` (schedule.rs) |
 | schedule, prompt or zone changed | hot swap, new `next_run`, schedulers woken | `a_config_reload_swaps_schedule_prompt_and_timezone`, `a_config_reload_recomputes_next_run_with_schedulers_running` |
 | watch added or removed, model, other sections | restart when idle | `a_config_reload_restarts_for_added_removed_or_retuned_watches` |
+| prompt or skill file changed | restart when idle, never on a broken config | `a_changed_prompt_file_restarts_only_with_a_valid_config` |
+| overlay needs an instance secret | reload builds the config with the same secrets | `reload_accepts_an_overlay_that_uses_an_instance_secret` (workspace.rs) |
 | broken config | old one stays, `/health.config.error`, cleared on revert | `a_broken_config_keeps_the_old_one_and_reports_it` |
 | reload during a run | the run finishes with its own copy | `a_run_in_flight_finishes_with_its_own_config` |
 | non-JSON, empty `items`, huge answer | `unparsable` to the owner (detail up to 600 chars), no cards, no JSON in chat | `bad_or_empty_output_never_reaches_the_chat_as_json` |

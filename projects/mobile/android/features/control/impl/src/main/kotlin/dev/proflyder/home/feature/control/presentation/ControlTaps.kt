@@ -2,7 +2,6 @@ package dev.proflyder.home.feature.control.presentation
 
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.model.ControlEntry
-import dev.proflyder.home.core.model.ControlKind
 import dev.proflyder.home.core.model.FavoriteKind
 import dev.proflyder.home.core.model.FavoriteRef
 import dev.proflyder.home.core.model.PowerState
@@ -22,30 +21,24 @@ internal sealed interface ControlReaction {
 internal object ControlTaps {
     fun tap(target: TapTarget, state: ControlUiState): ControlReaction = when (target) {
         is TapTarget.Item -> tapItem(target.item, state)
-        is TapTarget.Tile -> tapTile(target.tile, state)
         is TapTarget.Dial -> tapDial(target.item)
         is TapTarget.Hub -> ControlReaction.Emit(ControlEvent.OpenRoute(Route.Tab(target.card.featureId)))
     }
 
     fun hold(target: TapTarget, state: ControlUiState): ControlReaction = when (target) {
         is TapTarget.Item -> holdItem(target.item, state)
-        is TapTarget.Tile -> holdTile(target.tile, state)
         is TapTarget.Dial -> holdDial(target.item)
         is TapTarget.Hub -> ControlReaction.None
     }
 
     private fun tapItem(item: ControlItem, state: ControlUiState): ControlReaction = when (item) {
-        is ControlItem.Scenario -> when (item.entry.kind) {
-            ControlKind.ACTION -> ControlReaction.Emit(ControlEvent.OpenSpeak(item.entry))
-            else -> command(DeviceCommand.Run(item.entry))
-        }
         is ControlItem.Device -> tapDevice(item.entry, state)
         is ControlItem.Header, is ControlItem.DeviceGroup, is ControlItem.Hub, is ControlItem.Filters ->
             ControlReaction.None
     }
 
-    private fun tapTile(tile: QuickTile, state: ControlUiState): ControlReaction = when (tile) {
-        is QuickTile.Device -> tapDevice(tile.entry, state)
+    private fun tapTile(tile: QuickTile): ControlReaction = when (tile) {
+        is QuickTile.Device -> command(DeviceCommand.Power(tile.entry, !tile.entry.isOn))
         is QuickTile.Speak -> ControlReaction.Emit(ControlEvent.OpenSpeak(tile.entry))
         is QuickTile.ScenarioTile -> command(DeviceCommand.RunScenario(tile.scenario))
         is QuickTile.Provided -> ControlReaction.Dispatch(ControlIntent.ActivateTile(tile.tile.key))
@@ -53,10 +46,7 @@ internal object ControlTaps {
 
     private fun tapDial(item: SpeedDialItem): ControlReaction = when (item) {
         is SpeedDialItem.Wake -> command(DeviceCommand.Wake(item.action))
-        is SpeedDialItem.Tile -> when (val tile = item.tile) {
-            is QuickTile.Device -> command(DeviceCommand.Power(tile.entry, !tile.entry.isOn))
-            else -> tapTile(tile, ControlUiState())
-        }
+        is SpeedDialItem.Tile -> tapTile(item.tile)
     }
 
     private fun tapDevice(entry: ControlEntry, state: ControlUiState): ControlReaction =
@@ -69,12 +59,6 @@ internal object ControlTaps {
             entry.light != null && entry.available -> ControlReaction.Emit(ControlEvent.OpenLight(entry))
             else -> ControlReaction.Emit(ControlEvent.ConfirmPin(entry, entry.devicePin in state.favorites))
         }
-    }
-
-    private fun holdTile(tile: QuickTile, state: ControlUiState): ControlReaction = when (tile) {
-        is QuickTile.Device -> sheetFor(tile.entry.copy(available = true), state)?.let(ControlReaction::Emit)
-            ?: pin(tile)
-        else -> pin(tile)
     }
 
     private fun holdDial(item: SpeedDialItem): ControlReaction = when (item) {

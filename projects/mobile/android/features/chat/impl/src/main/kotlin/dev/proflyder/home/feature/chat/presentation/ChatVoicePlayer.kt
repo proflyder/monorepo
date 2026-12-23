@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 internal interface VoicePlayer {
     val playback: StateFlow<VoicePlayback?>
 
-    fun toggle(scope: CoroutineScope, mediaKey: String, path: String)
+    fun toggle(scope: CoroutineScope, mediaKey: String, path: String): Boolean
 
     fun release()
 }
@@ -29,7 +29,10 @@ internal class ChatVoicePlayer : VoicePlayer {
     private var key: String? = null
     private var ticker: Job? = null
 
-    override fun toggle(scope: CoroutineScope, mediaKey: String, path: String) {
+    override fun toggle(scope: CoroutineScope, mediaKey: String, path: String): Boolean =
+        runCatching { play(scope, mediaKey, path) }.onFailure { release() }.isSuccess
+
+    private fun play(scope: CoroutineScope, mediaKey: String, path: String) {
         val current = player
         when {
             current != null && key == mediaKey && current.isPlaying -> pause(current)
@@ -40,12 +43,12 @@ internal class ChatVoicePlayer : VoicePlayer {
 
     private fun start(scope: CoroutineScope, mediaKey: String, path: String) {
         release()
-        val created = MediaPlayer()
+        val created = MediaPlayer().also { player = it }
         created.setAudioAttributes(SPEECH)
         created.setDataSource(path)
-        created.setOnCompletionListener { finish() }
+        created.setOnCompletionListener { release() }
+        created.setOnErrorListener { _, _, _ -> true.also { release() } }
         created.prepare()
-        player = created
         key = mediaKey
         resume(scope, created)
     }
@@ -72,10 +75,6 @@ internal class ChatVoicePlayer : VoicePlayer {
     private fun publish(current: MediaPlayer) {
         val mediaKey = key ?: return
         state.value = (VoicePlayback(mediaKey, current.currentPosition.toLong(), current.duration.toLong(), current.isPlaying))
-    }
-
-    private fun finish() {
-        release()
     }
 
     override fun release() {

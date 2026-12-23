@@ -1,8 +1,7 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use home_config::parse_duration_seconds;
+use home_config::{ConfigError as SecretError, parse_duration_seconds, secret_from};
 use home_secret::Secret;
 use thiserror::Error;
 
@@ -234,92 +233,39 @@ impl Config {
         }
         Ok(())
     }
-
-    pub fn healthcheck_address(&self) -> Result<SocketAddr, String> {
-        healthcheck_address(&self.listen)
-    }
-}
-
-pub fn healthcheck_address(listen: &str) -> Result<SocketAddr, String> {
-    let Some((host, port)) = listen.rsplit_once(':') else {
-        return Err(format!("invalid listen address: {listen}"));
-    };
-    if port.parse::<u16>().is_err() {
-        return Err(format!("invalid listen address: {listen}"));
-    }
-    let host = match host.trim() {
-        "" | "0.0.0.0" | "[::]" | "::" => "127.0.0.1".to_owned(),
-        other => other.to_owned(),
-    };
-    format!("{host}:{port}")
-        .parse()
-        .map_err(|_| format!("invalid listen address: {listen}"))
 }
 
 fn load_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
 ) -> Result<Secret, ConfigError> {
-    let direct = first(getenv, &["SCHEDULER_TOKEN"]);
-    if let Some(token) = direct {
-        return Ok(Secret::new(token));
-    }
-    let path = first(getenv, &["SCHEDULER_TOKEN_FILE"]);
-    let Some(path) = path else {
-        return Err(ConfigError::TokenRequired);
-    };
-    let data = read_file(&path).map_err(|_| ConfigError::TokenFile)?;
-    let token = String::from_utf8_lossy(&data);
-    let token = token.trim();
-    if token.is_empty() {
-        return Err(ConfigError::TokenRequired);
-    }
-    Ok(Secret::new(token))
+    secret_from("SCHEDULER_TOKEN", getenv, read_file).map_err(|error| match error {
+        SecretError::SecretFile { .. } => ConfigError::TokenFile,
+        _ => ConfigError::TokenRequired,
+    })
 }
 
 fn load_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
 ) -> Result<Secret, ConfigError> {
-    if let Some(token) = first(getenv, &["SCHEDULER_SERVICE_TOKEN"]) {
-        return Ok(Secret::new(token));
-    }
-    let Some(path) = first(getenv, &["SCHEDULER_SERVICE_TOKEN_FILE"]) else {
-        return Err(ConfigError::ServiceToken);
-    };
-    match read_file(&path) {
-        Ok(data) => {
-            let token = String::from_utf8_lossy(&data);
-            let token = token.trim();
-            if token.is_empty() {
-                return Err(ConfigError::ServiceToken);
-            }
-            Ok(Secret::new(token))
-        }
-        Err(_) => Err(ConfigError::ServiceToken),
-    }
+    secret_from("SCHEDULER_SERVICE_TOKEN", getenv, read_file).map_err(|_| ConfigError::ServiceToken)
 }
 
 fn load_previous_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
 ) -> Result<Option<Secret>, ConfigError> {
-    if let Some(token) = first(getenv, &["SCHEDULER_SERVICE_TOKEN_PREVIOUS"]) {
-        return Ok(Some(Secret::new(token)));
-    }
-    let Some(path) = first(getenv, &["SCHEDULER_SERVICE_TOKEN_PREVIOUS_FILE"]) else {
-        return Ok(None);
-    };
-    match read_file(&path) {
-        Ok(data) => {
-            let token = String::from_utf8_lossy(&data);
-            let token = token.trim();
-            if token.is_empty() {
-                return Ok(None);
-            }
-            Ok(Some(Secret::new(token)))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+    match secret_from("SCHEDULER_SERVICE_TOKEN_PREVIOUS", getenv, read_file) {
+        Ok(token) => Ok(Some(token)),
+        Err(
+            SecretError::Missing { .. }
+            | SecretError::EmptySecret { .. }
+            | SecretError::SecretFile {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            },
+        ) => Ok(None),
         Err(_) => Err(ConfigError::ServiceToken),
     }
 }
@@ -491,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_token_wins_over_file() {
+    fn token_file_wins_over_the_environment() {
         let config = Config::load_from(
             &env(&[
                 ("SCHEDULER_TOKEN", "direct"),
@@ -500,7 +446,7 @@ mod tests {
             &|_path| Ok(b"from-file\n".to_vec()),
         )
         .expect("load");
-        assert_eq!(config.token.expose(), "direct");
+        assert_eq!(config.token.expose(), "from-file");
     }
 
     #[test]
@@ -581,22 +527,5 @@ mod tests {
                 "accepted {values:?}"
             );
         }
-    }
-
-    #[test]
-    fn healthcheck_address_uses_loopback() {
-        for (input, want) in [
-            ("127.0.0.1:8098", "127.0.0.1:8098"),
-            ("0.0.0.0:8098", "127.0.0.1:8098"),
-            (":8098", "127.0.0.1:8098"),
-            ("[::]:8098", "127.0.0.1:8098"),
-        ] {
-            assert_eq!(
-                healthcheck_address(input).expect(input).to_string(),
-                want,
-                "{input}"
-            );
-        }
-        assert!(healthcheck_address("not-an-address").is_err());
     }
 }

@@ -3,13 +3,19 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use agent_host::InstanceConfig;
+use agent_host::base::{Base, BuiltinTokens};
 use agent_host::bb_tools::{BbTools, Bridge};
 use agent_host::config::{BbDefaults, McpServer, WorkspaceConfig};
+use agent_host::fake::FakeRunner;
+use agent_host::host::Host;
 use agent_host::overlay::{self, OverlayState};
+use agent_host::reload::{ConfigReload, Decision};
 use agent_host::runner::BoxFuture;
 use agent_host::runtime::{self, Runtime};
+use agent_host::store::Store;
 use agent_host::workspace::Workspace;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 const TOKEN: &str = "ws-token-0123456789";
 const MCP_SECRET: &str = "mcp-secret-value-42";
@@ -78,9 +84,9 @@ fn workspace_config(git_program: &str) -> WorkspaceConfig {
     .unwrap()
 }
 
-fn base_config(state: &Path) -> InstanceConfig {
+fn base_text(state: &Path) -> String {
     let state = state.display();
-    let text = format!(
+    format!(
         "
 instance: work
 state_dir: {state}
@@ -130,9 +136,12 @@ egress:
   listen: 127.0.0.1:3128
   allow_hosts: [api.example.com]
 "
-    );
-    std::fs::write(format!("{state}/persona.md"), "Base persona.").unwrap();
-    InstanceConfig::parse(&text, Path::new("/")).unwrap()
+    )
+}
+
+fn base_config(state: &Path) -> InstanceConfig {
+    std::fs::write(state.join("persona.md"), "Base persona.").unwrap();
+    InstanceConfig::parse(&base_text(state), Path::new("/")).unwrap()
 }
 
 fn prepared_base(state: &Path, secrets: &[(&str, &str)]) -> InstanceConfig {
@@ -148,6 +157,14 @@ fn prepared_base(state: &Path, secrets: &[(&str, &str)]) -> InstanceConfig {
     agent_host::bb_tools::register(&mut config, "bb-test-token");
     config.validate().unwrap();
     config
+}
+
+fn started(config: InstanceConfig) -> Base {
+    Base {
+        config,
+        tokens: BuiltinTokens::default(),
+        skipped_secrets: Vec::new(),
+    }
 }
 
 const VALID_OVERLAY: &str = "
@@ -272,7 +289,7 @@ async fn valid_overlay_extends_the_instance() {
     let state = tempfile::tempdir().unwrap();
     let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
     let workspace = local_workspace(state.path(), &remote);
-    let (runtime, config) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let (runtime, config) = Runtime::start(started(base), Some(workspace)).await;
 
     assert_eq!(runtime.overlay_state(), &OverlayState::Applied);
     let root = state.path().join("workspace");
@@ -570,7 +587,7 @@ async fn invalid_update_notifies_once_and_valid_update_requests_a_restart() {
     let state = tempfile::tempdir().unwrap();
     let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
     let workspace = local_workspace(state.path(), &remote);
-    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let (runtime, _) = Runtime::start(started(base), Some(workspace)).await;
     let messages = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&messages);
     runtime
@@ -624,7 +641,7 @@ async fn unreachable_workspace_runs_on_the_base_and_reports_it() {
         PathBuf::from("/bin/false"),
     )
     .unwrap();
-    let (runtime, config) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let (runtime, config) = Runtime::start(started(base), Some(workspace)).await;
     assert!(
         matches!(runtime.overlay_state(), OverlayState::Invalid(error) if error.contains("workspace is not available"))
     );
@@ -949,7 +966,7 @@ async fn overlay_restart_does_not_wait_forever_for_busy_turns() {
     let state = tempfile::tempdir().unwrap();
     let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
     let workspace = local_workspace(state.path(), &remote);
-    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let (runtime, _) = Runtime::start(started(base), Some(workspace)).await;
     remote.commit(
         &[(
             ".agent-host/instance.yaml",
@@ -959,7 +976,7 @@ async fn overlay_restart_does_not_wait_forever_for_busy_turns() {
     );
     runtime.workspace().unwrap().sync().await.unwrap();
     let restart = runtime.restart_token();
-    let stop = tokio_util::sync::CancellationToken::new();
+    let stop = CancellationToken::new();
     let policy = runtime::RestartPolicy {
         poll: std::time::Duration::from_millis(10),
         wait_limit: std::time::Duration::from_millis(300),
@@ -983,7 +1000,7 @@ async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
     let state = tempfile::tempdir().unwrap();
     let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
     let workspace = local_workspace(state.path(), &remote);
-    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let (runtime, _) = Runtime::start(started(base), Some(workspace)).await;
     remote.commit(
         &[(
             ".agent-host/instance.yaml",
@@ -997,11 +1014,7 @@ async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
         poll: std::time::Duration::from_millis(10),
         wait_limit: std::time::Duration::from_secs(600),
     };
-    tokio::spawn(Arc::clone(&runtime).run(
-        || 0,
-        policy,
-        tokio_util::sync::CancellationToken::new(),
-    ));
+    tokio::spawn(Arc::clone(&runtime).run(|| 0, policy, CancellationToken::new()));
     tokio::time::timeout(std::time::Duration::from_secs(5), restart.cancelled())
         .await
         .expect("idle restart");
@@ -1025,4 +1038,39 @@ async fn locked_thread_start_without_a_project_is_refused() {
         "{error}"
     );
     assert!(spawns(&bridge).is_empty());
+}
+
+#[tokio::test]
+async fn reload_accepts_an_overlay_that_uses_an_instance_secret() {
+    let remote = Remote::new();
+    remote.commit(&valid_workspace_files(), "workspace");
+    let state = tempfile::tempdir().unwrap();
+    prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let path = state.path().join("agent.yaml");
+    std::fs::write(&path, base_text(state.path())).unwrap();
+    let base = Base::load(
+        InstanceConfig::load(&path).unwrap(),
+        BuiltinTokens::default(),
+    )
+    .unwrap();
+    let workspace = local_workspace(state.path(), &remote);
+    let (runtime, config) = Runtime::start(base, Some(workspace)).await;
+    assert_eq!(runtime.overlay_state(), &OverlayState::Applied);
+    let mut host = Host::new(
+        Arc::new(config),
+        FakeRunner::new(),
+        Arc::new(Store::in_memory().unwrap()),
+    );
+    host.runtime = Some(runtime);
+    let reload = ConfigReload::new(
+        Arc::new(host),
+        path.clone(),
+        Arc::new(|| 0),
+        CancellationToken::new(),
+    );
+    assert!(matches!(reload.check(), Decision::Unchanged));
+    let changed = base_text(state.path()).replace("provider-a", "provider-b");
+    std::fs::write(&path, changed).unwrap();
+    let decision = reload.check();
+    assert!(matches!(decision, Decision::Restart(_)), "{decision:?}");
 }

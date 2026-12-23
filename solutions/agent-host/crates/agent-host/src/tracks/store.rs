@@ -748,12 +748,20 @@ impl TrackStore {
         Self::active_in(&self.lock(), track).ok().flatten()
     }
 
+    pub fn starting_workers(&self) -> Result<Vec<Worker>, TrackError> {
+        self.workers_where("state = 'starting'")
+    }
+
     pub fn watched_workers(&self) -> Result<Vec<Worker>, TrackError> {
+        self.workers_where("state IN ('running', 'asking', 'blocked') AND thread IS NOT NULL")
+    }
+
+    fn workers_where(&self, condition: &str) -> Result<Vec<Worker>, TrackError> {
         self.locked(|connection| {
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare(&format!(
                 "SELECT press, track, state, thread, cursor, handled FROM track_workers
-                 WHERE state IN ('running', 'asking', 'blocked') AND thread IS NOT NULL",
-            )?;
+                 WHERE {condition}"
+            ))?;
             let rows = statement.query_map([], Self::worker_of)?;
             let mut workers = Vec::new();
             for row in rows {

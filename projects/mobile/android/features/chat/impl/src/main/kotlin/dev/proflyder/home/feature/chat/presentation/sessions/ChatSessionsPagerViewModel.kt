@@ -58,7 +58,7 @@ internal class ChatSessionsPagerViewModel(
     private fun create() {
         if (currentState.creating) return
         updateState { copy(creating = true) }
-        launch { opened(repository.create()) }
+        launch { opened(repository.create(currentState.choice.selectedId)) }
     }
 
     private fun opened(result: Outcome<ChatSession>) {

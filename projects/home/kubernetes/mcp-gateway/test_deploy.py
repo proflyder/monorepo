@@ -20,7 +20,10 @@ EXTERNAL_SECRETS = MANIFESTS / "external-secrets.yaml"
 ALLOWED_CATALOG_PLACEHOLDERS = {"HAOS_IP", "STATION_IP", "PVE_IP", "VPN_CT_IP", "BB_CT_IP"}
 ALLOWED_BB_TARGET_PLACEHOLDERS = {"BB_PROJECT_STATION_LAB", "BB_PROJECT_ENGLISH_NOTES"}
 
-READ_ONLY_NAMESPACES = {"kube-system", "flux-system"}
+READ_ONLY_NAMESPACES = {"kube-system", "flux-system", "agent-host-personal", "agent-host-work"}
+
+RELEASES_WITHOUT_OWN_WORKLOAD_NAME = {"runtime": "voice-proxy"}
+RELEASES_WITHOUT_WORKLOADS = {"ha-observability", "station-observability"}
 
 RESTART_NOT_EXPOSED = {("monitoring", "pve-exporter")}
 
@@ -186,9 +189,45 @@ class CatalogTests(unittest.TestCase):
                     INGESTED_NAMESPACES,
                     f"{service['id']}: Alloy does not ingest {service['namespace']}",
                 )
-                self.assertTrue(service["logs"].get("selector"))
+                selector = service["logs"].get("selector", "")
+                match = re.search(r'container=~?"([^"]+)"', selector)
+                if match:
+                    self.assertTrue(
+                        set(match.group(1).split("|")) <= set(service["containers"]),
+                        f"{service['id']}: {selector} names a container the workload does not have")
+                self.assertTrue(selector)
             if service["kind"] == "external":
                 self.assertEqual(service["logs"]["source"], "none")
+
+    def helm_releases(self) -> set[tuple[str, str]]:
+        kubernetes = HERE.parent
+        releases = set()
+        for path in [*kubernetes.rglob("helmrelease*.yaml"),
+                     *HERE.parents[2].joinpath("home-assistant").rglob("helmrelease*.yaml")]:
+            text = path.read_text()
+            instances = [""]
+            if "${AGENT_HOST_INSTANCE}" in text:
+                instances = [overlay.parent.name
+                             for overlay in kubernetes.glob("agent-host/*/kustomization.yaml")
+                             if "../flux/base" in overlay.read_text()]
+            for instance in instances:
+                for doc in yaml.safe_load_all(text.replace("${AGENT_HOST_INSTANCE}", instance)):
+                    if doc and doc.get("kind") == "HelmRelease":
+                        releases.add((doc["spec"]["targetNamespace"], doc["spec"]["releaseName"]))
+        return releases
+
+    def test_every_helm_release_has_a_workload_in_the_catalog(self):
+        releases = self.helm_releases()
+        self.assertIn(("agent-host-work", "agent-host-work"), releases)
+        missing = []
+        for namespace, release in sorted(releases):
+            if release in RELEASES_WITHOUT_WORKLOADS:
+                continue
+            name = RELEASES_WITHOUT_OWN_WORKLOAD_NAME.get(release, release)
+            if not any(service.get("namespace") == namespace
+                       and name in service["workload"]["name"] for service in self.services):
+                missing.append(f"{namespace}/{release}")
+        self.assertEqual(missing, [])
 
     def test_status_signal_labels_match_workload_names(self):
         label_of = {"Deployment": "deployment", "StatefulSet": "statefulset", "DaemonSet": "daemonset"}

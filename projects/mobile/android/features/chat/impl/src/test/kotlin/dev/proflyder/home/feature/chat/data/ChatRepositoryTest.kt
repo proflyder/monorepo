@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import dev.proflyder.home.core.model.ChatEvent
+import dev.proflyder.home.core.model.ChatPage
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.feature.chat.ChatFixtures
 import kotlinx.coroutines.CompletableDeferred
@@ -138,6 +139,86 @@ class ChatRepositoryTest {
         assertEquals(listOf("Готово"), repository.snapshot.messages.map { it.text })
         assertTrue(client.streams >= 2)
         watcher.cancel()
+    }
+
+    @Test
+    fun aSendWhileTheStreamIsDownDoesNotSkipMissedUpdates() = runTest {
+        client.page = Outcome.Success(ChatPage(listOf(ChatFixtures.message("a1", 1, ChatRole.ASSISTANT, "Привет")), hasMore = false, cursor = 9))
+        client.events = flow { throw IOException("stream is down") }
+        val repository = LiveChatRepository(SESSION, client, store, backgroundScope, OpenRouteGate).apply {
+            clock = ChatClock(
+                newClientId = { "c${++ids}" },
+                backoff = Backoff(initial = 10.milliseconds, max = 10.milliseconds),
+                io = StandardTestDispatcher(testScheduler),
+            )
+        }
+        val watcher = backgroundScope.launch { repository.timeline.collect { } }
+        runCurrent()
+        repository.send("Ещё", replyTo = null)
+        runCurrent()
+        advanceTimeBy(50)
+        runCurrent()
+        assertEquals(1, client.sentIds.size)
+        assertEquals(listOf(9L), client.streamedAfter.distinct())
+        assertTrue(client.streamedAfter.size >= 2)
+        watcher.cancel()
+    }
+
+    @Test
+    fun aRejectionWithAnUnknownReasonFailsTheMessageAndLetsTheNextOneThrough() = runTest {
+        val repository = repository()
+        client.sendResults += Outcome.Failure(RemoteFailure.Server(404, ConnectCode.NOT_FOUND, "", reason = "chat_session_not_found"))
+        client.sendResults += Outcome.Failure(RemoteFailure.Server(429, ConnectCode.UNKNOWN, "slow down"))
+        repository.send("Первое", replyTo = null)
+        repository.send("Второе", replyTo = null)
+        advanceUntilIdle()
+        assertEquals(listOf("c1", "c2", "c2"), client.sentIds)
+        assertEquals("chat_session_not_found", repository.snapshot.outbox.single().failureKey)
+    }
+
+    @Test
+    fun localFilesAreDeletedAfterDeliveryAndDiscard() = runTest {
+        val repository = repository()
+        val sent = File.createTempFile("voice", ".wav").apply { writeBytes(ByteArray(64)) }
+        val discarded = File.createTempFile("voice", ".wav").apply { writeBytes(ByteArray(64)) }
+        repository.send("", replyTo = null, attachments = listOf(voiceAttachment(sent)))
+        advanceUntilIdle()
+        client.uploadResults += Outcome.Failure(RemoteFailure.Server(413, ConnectCode.UNKNOWN, "", reason = "chat_attachment_too_large"))
+        repository.send("", replyTo = null, attachments = listOf(voiceAttachment(discarded)))
+        advanceUntilIdle()
+        assertTrue(discarded.isFile)
+        repository.discardOutgoing(repository.snapshot.outbox.single().clientId)
+        advanceUntilIdle()
+        assertEquals(listOf(false, false), listOf(sent.isFile, discarded.isFile))
+    }
+
+    @Test
+    fun deletingAConversationStopsItsQueueAndClearsIt() = runTest {
+        client.sendResults += List(100) { Outcome.Failure(RemoteFailure.Timeout) }
+        val conversation = OpenConversation(backgroundScope) {
+            LiveChatRepository(SESSION, client, store, it, OpenRouteGate).apply { clock = ChatClock(io = StandardTestDispatcher(testScheduler)) }
+        }
+        conversation.repository.send("Привет", replyTo = null)
+        runCurrent()
+        val attempts = client.sentIds.size
+        conversation.delete()
+        advanceTimeBy(600_000)
+        assertEquals(attempts, client.sentIds.size)
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test
+    fun olderPagesLoadUntilTheLinkedMessageIsFound() = runTest {
+        fun older(seq: Long, more: Boolean) =
+            Outcome.Success(ChatPage(listOf(ChatFixtures.message("a$seq", seq, ChatRole.ASSISTANT, "Готово")), hasMore = more, cursor = 9))
+        client.page = older(9, more = true)
+        client.olderPages += listOf(older(8, more = true), older(7, more = true), older(6, more = false))
+        val repository = repository()
+        repository.refresh()
+        assertTrue(repository.loadBackTo("a7"))
+        assertEquals(listOf("a7", "a8", "a9"), repository.snapshot.messages.map { it.id })
+        assertEquals(false, repository.loadBackTo("a1"))
+        assertEquals(false, repository.snapshot.hasMore)
     }
 
     @Test

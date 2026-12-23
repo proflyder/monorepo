@@ -1,8 +1,11 @@
+import json
 import os
 import sys
 import re
+import threading
 import unittest
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -37,6 +40,36 @@ class Recorder:
 
     def paths(self):
         return [path for _, path, _ in self.calls]
+
+
+class BaoTransport(unittest.TestCase):
+    def test_the_request_arrives_and_the_command_line_has_no_values(self):
+        received = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                received.update(token=self.headers["X-Vault-Token"],
+                                body=json.loads(self.rfile.read(length)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok": true}')
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        body = {"password": 'quote " slash \\ line\nend \u0434'}
+        run = configure.subprocess.run
+        with mock.patch.object(configure.subprocess, "run", side_effect=run) as spawned:
+            bao = configure.Bao(f"http://127.0.0.1:{server.server_port}", "test-token", None)
+            self.assertEqual(bao.call("POST", "/v1/x", body), (200, {"ok": True}))
+        self.assertEqual(received, {"token": "test-token", "body": body})
+        argv = " ".join(spawned.call_args.args[0])
+        self.assertNotIn("test-token", argv)
+        self.assertNotIn("password", argv)
 
 
 class StationRole(unittest.TestCase):
@@ -315,6 +348,15 @@ class AgentHostInstanceIsolationTests(unittest.TestCase):
             self.assertIsNotNone(block, kind)
             self.assertIn('capabilities = ["deny"]', block.group(1))
 
+    def test_shared_k8s_policy_names_only_k8s_paths(self):
+        paths = re.findall(r'path "([^"]+)"', configure.K8S_POLICY)
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertRegex(path, r"^secret/(data|metadata)/k8s(/|$)")
+        granted = set(re.findall(r'"(\w+)"', "".join(
+            re.findall(r"capabilities = (\[.*?\])", configure.K8S_POLICY))))
+        self.assertEqual(granted, {"read", "list", "deny"})
+
     def test_instance_role_is_bound_to_its_namespace(self):
         roles = configure.agent_host_instance_roles()
         self.assertEqual(roles, {
@@ -416,6 +458,34 @@ class OperatorPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LivePolicies(unittest.TestCase):
+    def check(self, answer):
+        expected = configure.policies(None)
+
+        class Live(Recorder):
+            def call(self, method, path, data=None):
+                return answer(path.rsplit("/", 1)[1], expected)
+
+        out = StringIO()
+        with redirect_stdout(out):
+            return configure.check_policies(Live(), expected), out.getvalue()
+
+    def test_equal_policies_pass(self):
+        ok, _ = self.check(lambda name, want: (200, {"data": {"policy": want[name]}}))
+        self.assertTrue(ok)
+
+    def test_a_different_policy_fails(self):
+        ok, out = self.check(lambda name, want: (200, {"data": {
+            "policy": want[name] + ('path "x" {}' if name == "k8s-read" else "")}}))
+        self.assertFalse(ok)
+        self.assertIn("FAIL policy k8s-read: differs", out)
+
+    def test_an_unreadable_policy_fails(self):
+        ok, out = self.check(lambda name, want: (403, {"errors": ["permission denied"]}))
+        self.assertFalse(ok)
+        self.assertIn("HTTP 403", out)
 
 
 class TotpState(unittest.TestCase):

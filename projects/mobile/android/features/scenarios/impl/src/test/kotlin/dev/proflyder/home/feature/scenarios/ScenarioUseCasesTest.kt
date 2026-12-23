@@ -9,10 +9,7 @@ import dev.proflyder.home.core.model.ScenarioStep
 import dev.proflyder.home.core.model.ScenarioTrigger
 import dev.proflyder.home.core.model.TimeTrigger
 import dev.proflyder.home.core.model.WallTime
-import dev.proflyder.home.feature.scenarios.domain.DeleteScenario
-import dev.proflyder.home.feature.scenarios.domain.RunScenario
 import dev.proflyder.home.feature.scenarios.domain.SaveScenario
-import dev.proflyder.home.feature.scenarios.domain.SetScenarioEnabled
 import dev.proflyder.home.feature.scenarios.data.ScenarioRemote
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -99,18 +96,6 @@ class ScenarioUseCasesTest {
         )
         assertTrue(result is Outcome.Failure)
         assertNull(repository.updated)
-    }
-
-    @Test
-    fun simpleDelegationsPreserveTheirArguments() = runBlocking {
-        val repository = FakeRepository()
-        SetScenarioEnabled(repository.store())("sc-1", false)
-        assertEquals("sc-1" to false, repository.enabled)
-        DeleteScenario(repository.store())("sc-1")
-        assertEquals("sc-1", repository.deleted)
-        val run = RunScenario(repository.store())("sc-1", "run-key")
-        assertEquals("evt-1", (run as Outcome.Success).value)
-        assertEquals("run-key", repository.runKey)
     }
 
     private companion object {

@@ -10,15 +10,18 @@ internal sealed interface SessionAction {
     data class Delete(val id: String) : SessionAction
 }
 
-internal class SessionActions(private val sessions: ChatSessionsRepository, private val forget: (String) -> Unit) {
-    suspend fun perform(action: SessionAction): Outcome<Unit> = when (action) {
-        is SessionAction.Rename -> patch(action.id, ChatSessionPatch(title = action.title.trim()))
-        is SessionAction.Pin -> patch(action.id, ChatSessionPatch(pinned = action.pinned))
-        is SessionAction.Archive -> patch(action.id, ChatSessionPatch(archived = action.archived))
-        is SessionAction.Delete -> sessions.delete(action.id).also { if (it is Outcome.Success) forget(action.id) }
+internal class SessionActions(private val sessions: ChatSessionsRepository, private val forget: suspend (ConversationKey) -> Unit) {
+    suspend fun perform(instance: String?, action: SessionAction): Outcome<Unit> = when (action) {
+        is SessionAction.Rename -> patch(ConversationKey(instance, action.id), ChatSessionPatch(title = action.title.trim()))
+        is SessionAction.Pin -> patch(ConversationKey(instance, action.id), ChatSessionPatch(pinned = action.pinned))
+        is SessionAction.Archive -> patch(ConversationKey(instance, action.id), ChatSessionPatch(archived = action.archived))
+        is SessionAction.Delete -> delete(ConversationKey(instance, action.id))
     }
 
-    private suspend fun patch(id: String, patch: ChatSessionPatch): Outcome<Unit> = when (val result = sessions.update(id, patch)) {
+    private suspend fun delete(key: ConversationKey): Outcome<Unit> =
+        sessions.delete(key).also { if (it is Outcome.Success) forget(key) }
+
+    private suspend fun patch(key: ConversationKey, patch: ChatSessionPatch): Outcome<Unit> = when (val result = sessions.update(key, patch)) {
         is Outcome.Success -> Outcome.Success(Unit)
         is Outcome.Failure -> result
     }

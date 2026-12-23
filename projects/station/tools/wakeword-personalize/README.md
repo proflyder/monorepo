@@ -318,10 +318,9 @@ The HA token is in the fnox `station` profile (`HA_TOKEN_FILE`); station access
 is `local-data/voice-recorder/connection.json`. Deploy refuses while an alarm or
 voice pipeline is active. It saves the current model/manifest pair in
 `/data/pulsar/backups/model-*`, changes only it, runs `ctl.sh reload`, checks HA
-Assist, MA and the hashes, and rolls back on failure. The restart runs without
-`PULSAR_LOCAL_ENDPOINTING=1`; restore it after deploy:
-`PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`. On a network failure,
-read the log in `local-data/wakeword/deployments/` rather than starting a second
+Assist, MA and the hashes, and rolls back on failure. It also refuses while the voice
+recorder holds its lock. On a network failure, read the log in
+`local-data/model-deployments/` rather than starting a second
 deploy. `active.json` records the last choice; installing does not replace live
 acceptance by voice.
 

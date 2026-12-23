@@ -1,7 +1,6 @@
 instance: work
 state_dir: /data/agent-host/work
 persona_file: persona/SOUL.md
-bb_profile: work
 skills:
   dir: skills
   enabled: [digest]

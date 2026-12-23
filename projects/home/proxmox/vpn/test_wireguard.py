@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SYNC = HERE / "wg-peer-sync.sh"
@@ -29,9 +30,32 @@ class PeerSync(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def sync(self, *args):
-        env = dict(os.environ, WG_DIR=str(self.dir), PATH="/usr/bin:/bin:" + os.environ["PATH"])
+        env = dict(os.environ, WG_DIR=str(self.dir), PATH=os.environ["PATH"] + ":/usr/bin:/bin")
         return subprocess.run(["bash", str(SYNC), *args], env=env,
                               capture_output=True, text=True)
+
+    def test_a_failed_apply_is_repeated_on_the_next_run(self):
+        tools = self.dir / "bin"
+        tools.mkdir()
+        for name, body in (
+            ("ip", "exit 0"),
+            ("wg-quick", 'cat "$WG_DIR/$2.conf"'),
+            ("wg", '[ ! -e "$WG_DIR/broken" ] || exit 1; cp "$3" "$WG_DIR/live"'),
+        ):
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        path = mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+        peer = {"peers": [{"publicKey": PHONE_KEY, "allowedIp": "10.77.2.2/32"}]}
+        self.assertEqual(self.sync("--from-file", self.peers_file(peer)).returncode, 0)
+        self.assertIn(PHONE_KEY, (self.dir / "live").read_text())
+        (self.dir / "broken").touch()
+        empty = self.peers_file({"peers": []})
+        self.assertNotEqual(self.sync("--from-file", empty).returncode, 0)
+        (self.dir / "broken").unlink()
+        self.assertEqual(self.sync("--from-file", empty).returncode, 0)
+        self.assertNotIn(PHONE_KEY, (self.dir / "live").read_text())
 
     def peers_file(self, payload):
         path = self.dir / "incoming.json"

@@ -41,8 +41,8 @@ carried over by hand:
 
 | Area | Change |
 |---|---|
-| Wake word | New on-device «Рикардо» detector, same microWakeWord model as the deployed fork build; `wake_word=ricardo` is the default. The station runs the private v28 (`projects/station/configs/wakeword-personal.json`, model-only); versions, data and the from-scratch recipe — [docs/WAKE-WORD.md](../../../docs/WAKE-WORD.md). |
-| Pre-roll | The wake event carries 256 ms (8 chunks) of VQE-cleaned audio taken from the shared 1.024 s ring (upstream `wake_preroll` rule `Fixed(8)` for the `ricardo` id), so «Рикардо, включи свет» does not lose its first syllables. The upstream `WakePreroll` switch and `wake_preroll=` key control it. |
+| Wake word | New on-device «Рикардо» detector, same microWakeWord model as the deployed fork build; `wake_word=ricardo` is the default. The station runs a private model installed model-only; versions, data and the from-scratch recipe — [docs/WAKE-WORD.md](../../../docs/WAKE-WORD.md). |
+| Pre-roll | The wake event carries 256 ms (8 chunks) of VQE-cleaned audio taken from the shared 1.024 s ring (`wake_preroll` in the model profile, 8 chunks for the `ricardo` id), so «Рикардо, включи свет» does not lose its first syllables. The upstream `WakePreroll` switch and `wake_preroll=` key control it. |
 | Silent cancel | `stt-no-text-recognized` is treated as a cancel, not as an error ring. |
 | Repeated wake | A wake word heard during LISTENING / PROCESSING ends that dialog (`voice_request_stop`) and starts a new one with the wake earcon; during SPEAKING the answer is cut and the new dialog starts. A station that loses wake arbitration does not cut its answer. Late events of a replaced started run are dropped (its RUN_END is treated as stale). |
 | `стоп` | The local command spotter is off during LISTENING/PROCESSING/arbitration. «Рикардо, стоп» reaches HA, which stops the alarm and restores the music. |
@@ -204,38 +204,10 @@ Pulsar's code and release live in the monorepo `proflyder/monorepo`
 (`projects/station/pulsar/`). GitHub Releases and tags in the monorepo are forbidden; the station's
 update source is the OCI package `ghcr.io/proflyder/pulsar-firmware`.
 
-CI computes the version, no manual edit needed: `projects/station/pulsar/VERSION` holds only the base
-`v0.6`, and the patch = the number of commits touching `projects/station/pulsar/**` in the history of
-`HEAD^1` (`platform/ci/version.mjs`). The computed `v0.6.NNN` are newer than the manual `v0.5.10NN`.
-A major.minor change is enough to write into `VERSION` as one line.
-
-1. An ordinary PR to `develop`. A separate "bump the version" PR is not needed: a merged Pulsar change
-   is itself the release.
-2. Every PR touching Pulsar builds a release-shaped artifact: both architectures with the computed
-   version (`--define`), the radio `.ybl`, `SHA256SUMS`, a `--version` check under qemu. From this
-   repository the PR publishes it as `tree-<git tree hash>` with build provenance and the
-   `org.opencontainers.image.version` annotation.
-3. A merge PR (squash) runs the `pulsar` unit through `deploy-home` (reusable `_deploy-home.yml` →
-   `_native.yml`). `native-release` computes the tree of the deployed commit, checks `tree-<hash>` and
-   provenance, takes the version from the artifact annotation and sets it on the same digest
-   `ghcr.io/proflyder/pulsar-firmware:<version>` and `:latest` — the bytes that passed PR are not
-   rebuilt. If the tree tag is missing or provenance does not match, the job fails: `deploy-home`
-   builds and publishes nothing; PR CI must be re-run and the PR re-merged. History is not used for
-   native. The version tag is immutable by content: a different digest is refused, the same one is a
-   no-op; only `latest` moves.
-4. A broken or incomplete release is rebuilt by hand: Actions → «Rebuild and deploy services»
-   (`deploy-services.yml`) with the `pulsar` checkbox. This is the only path that builds Pulsar from
-   scratch and can replace the published bytes (`replace_artifacts`).
-5. The `deploy-station` job waits for approval in the `Station` Environment (required reviewer).
-6. After approval the job raises the VPN (the `ci` group), then `hashicorp/vault-action` over GitHub
-   OIDC (role `deploy-station`) reads `secret/data/ci/deploy-station` and calls
-   `tools/ha_firmware_deploy.py --tag <version>`: HA `homeassistant.update_entity` → the «Firmware»
-   entity sees the version → `update.install` → the speaker downloads the layers, checks `SHA256SUMS`
-   and `--version`, swaps the binary (the old one stays `.prev`) and restarts. The script waits for
-   `installed_version == version` and watches stability for another 90 s; a `supervise.sh` rollback to
-   `.prev` or the entity being unavailable for over 30 s fails the job.
-7. Check in HA: «Firmware» shows the installed version, the speaker is online; if in doubt, `ctl.sh
-   log` on the station.
+Procedure, install and rollback: [`docs/OPERATIONS.md`](../../../docs/OPERATIONS.md#pulsar-release-and-deploy).
+A merged Pulsar change is itself the release, so there is no "bump the version" PR: the version is
+the major.minor of `VERSION` plus the number of commits touching `projects/station/pulsar/**`
+(`platform/ci/version.mjs`). `VERSION` is edited only to change major.minor.
 
 ### The update source — GHCR
 

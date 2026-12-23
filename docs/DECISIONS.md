@@ -56,8 +56,8 @@ decision changes, update this file and `STATE.md`.
     15 minutes) and Android; pods use Kubernetes auth (`secret/k8s/*`). The
     root token is revoked; recovery keys are offline.
 19. **Git: PRs only, squash, `ci-ok`.** A merge runs `deploy-home` (build and
-    publish versions) and Flux applies. Rollback is a revert of pins or the PR,
-    never `kubectl rollout undo`.
+    publish versions) and Flux applies. Rollback is a revert of the PR, never
+    `kubectl rollout undo`.
 20. **Pulsar releases from the monorepo and ships through the HA updater.** Any
     merged change under `projects/station/pulsar/**` is a release: `deploy-home`
     builds it and publishes `ghcr.io/proflyder/pulsar-firmware:<version>` and
@@ -80,11 +80,15 @@ decision changes, update this file and `STATE.md`.
     5 minutes) and `infra.report` (fixed recipient). Self-disrupting targets
     (`mcp-gateway`) are patched with a delay so the answer can be spoken first.
     HAOS, MA and the station are read-only. RBAC `patch` with `resourceNames`
-    must match the catalogue (contract test). Reports use a separate infra bot.
+    must match the catalogue (contract test). Reports go through the personal
+    assistant's bot.
 23. **External dead-man switch on a Cloudflare Worker (`solutions/heartbeat`).**
     Alertmanager sends `Watchdog` to the Worker; silence beyond the grace period
-    goes to Telegram through the same infra bot, with no third-party monitoring.
-    Trade-off: the bot token is also in the Worker secrets, so rotate both.
+    goes to Telegram through the personal assistant's bot, with no third-party
+    monitoring. One bot serves the assistant, the reports and the switch.
+    Trade-off: a rotated or blocked bot stops all three, and its token is also in
+    the Worker secrets, so rotate every copy (`OPERATIONS.md`, External
+    heartbeat).
 24. **Offsite backup on Google Drive with restic; keys elsewhere.** Drive has no
     card attached, so overspending is impossible; scope `drive.file`. R2 was
     rejected for lacking a hard spending cap. Encryption on the node, limits
@@ -238,7 +242,8 @@ decision changes, update this file and `STATE.md`.
     digest to `deploy/home-apps`, which Flux reads as
     `ConfigMap/home-app-images`. CI has no VPN, OpenBao or kubeconfig on this
     path. Executor modes are a Git patch, not a deploy side effect. Rollback is
-    `flux suspend` plus a pins revert; PVCs carry
+    a revert in `develop`; reverting a pin is an emergency path and needs the
+    image automation suspended first. PVCs carry
     `kustomize.toolkit.fluxcd.io/prune: disabled`.
 55. **CI has no inbound access to K3s.** `deploy-home` applies nothing (jobs
     `plan`, `images`, `native`, `notify-flux`, `warm-*`; `station-updater` runs

@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class SystemState(
     val loading: Boolean = true,
-    val snapshot: SystemSnapshot? = null,
+    val refreshing: Boolean = false,
+    val snapshot: SystemSnapshot = SystemSnapshot(),
     val error: RemoteFailure? = null,
 )
 

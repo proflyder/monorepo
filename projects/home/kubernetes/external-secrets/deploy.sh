@@ -8,10 +8,10 @@ usage() {
   cat <<'EOF'
 usage: deploy.sh [--skip-secrets]
 
-Waits for the External Secrets Operator, then applies the application
-ExternalSecrets and waits until they are Ready.
+Waits for the External Secrets Operator and ClusterSecretStore/openbao, then
+applies the application ExternalSecrets and waits until they are Ready.
 
-  --skip-secrets  only check the operator
+  --skip-secrets  only check the operator and the store
 
 KUBECONFIG must point at a private admin kubeconfig.
 EOF

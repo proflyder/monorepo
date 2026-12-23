@@ -65,7 +65,8 @@ tab).
   - the track update watch (no need for `tools: ["mcp__tracks__*"]`, every
     channel has it; `connectors` are the sources) with a prompt that reconciles
     open tracks and, optionally, `reply` in watch items.
-- The API (`:8642`) accepts traffic only from this release's smoke pods.
+- The API (`:8642`) accepts traffic from this release's smoke pods, mcp-gateway
+  and the node address (voice-proxy is `hostNetwork`): `networkPolicy.apiClients`.
 - Smoke: a Helm `post-install,post-upgrade` Job from the same image runs
   `agent-host smoke`: `GET /health`, then a short chat completion with the
   bearer key. With `login: required` the turn is skipped and the smoke passes
@@ -237,12 +238,12 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
   and a path in `configItems` (`chart/test_chart.py` checks skills). It is
   Russian on purpose: the assistant speaks and
   writes Russian.
-- Digest: watch `digest` daily at 09:00 local time, session «Дайджест»
+- Digest: watch `digest` daily at 20:00 local time, session «Дайджест»
   ("Digest"), channel `news` without MCP servers (only the CLI web search,
-  `web_search="live"` in the executor args). One item per day
-  (`key: digest-<date>`): 5 to 10 points in Russian with the source name;
-  links only in the card's `links`. Topics are the `topics` list in the watch
-  prompt; empty means all IT topics. Source notes:
+  `web_search="live"` in the executor args). One item per run
+  (`key: digest-<date and time>`): points in Russian grouped by topic, each with a
+  link to its source; the card's `links` stays empty. Topics and their order are
+  in the watch prompt. Source notes:
   [`personal/instance/digest-sources.md`](personal/instance/digest-sources.md).
 
 ### Personal instance setup
@@ -291,8 +292,8 @@ Personal tab, a Telegram bot reply and a quote reply to an alert.
 
 ## Rollback
 
-Revert the `deploy/home-apps` commit that changed `AGENT_HOST_IMAGE`; Flux
-restores the previous digest. A failed smoke rolls the release back by itself.
+A revert commit in `develop`; emergency path with a pin (`AGENT_HOST_IMAGE`):
+[`../flux/README.md`](../flux/README.md#rollback). A failed smoke rolls the release back by itself.
 The PVC with `resource-policy: keep` survives both a rollback and deleting the
 release.
 
@@ -301,6 +302,11 @@ release.
 - `test_chart.py` renders the chart with `helm template` and checks the Flux
   base and overlays file by file; `//solutions/agent-host/crates/agent-host:runner_tests`
   validates `work/instance/agent.yaml`.
+- Flux upgrades a release when the chart version, the image or the values
+  change, not on every commit (`reconcileStrategy: ChartVersion`). A chart edit
+  needs a new `version` and content hash in `chart/Chart.yaml`;
+  `test_chart.py` fails without them and prints the hash. The
+  `reconcile.fluxcd.io/watch` label makes Flux apply a values change at once.
 - A new instance needs an overlay directory next to `work/`, a Flux
   Kustomization with `AGENT_HOST_INSTANCE=<name>`, the name in
   `ISOLATED_AGENT_HOST_INSTANCES` (`openbao/configure.py`), an exclusion in

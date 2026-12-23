@@ -7,30 +7,25 @@ import kotlinx.coroutines.launch
 
 class ExclusiveActions(
     private val scope: CoroutineScope,
-    private val onBusy: (String?) -> Unit,
+    private val onBusy: (Boolean) -> Unit = {},
     private val onFailure: (RemoteFailure) -> Unit,
 ) {
-    private var runningKey: String? = null
-
-    val busy: Boolean get() = runningKey != null
+    private val running = mutableSetOf<String>()
 
     fun <T> run(key: String, action: suspend () -> Outcome<T>, onSuccess: (T) -> Unit) {
         runAll(key, listOf(Unit)) { _ -> action().settle(onSuccess) }
     }
 
     fun <T> runAll(key: String, targets: List<T>, step: suspend (T) -> RemoteFailure?) {
-        if (busy || targets.isEmpty()) return
-        mark(key)
-        scope.launch {
-            val failure = targets.firstNotNullOfOrNull { step(it) }
-            mark(null)
-            failure?.let(onFailure)
-        }
+        if (targets.isEmpty() || !running.add(key)) return
+        onBusy(true)
+        scope.launch { finish(key, targets.firstNotNullOfOrNull { step(it) }) }
     }
 
-    private fun mark(key: String?) {
-        runningKey = key
-        onBusy(key)
+    private fun finish(key: String, failure: RemoteFailure?) {
+        running.remove(key)
+        onBusy(running.isNotEmpty())
+        failure?.let(onFailure)
     }
 }
 

@@ -36,7 +36,7 @@ Everything private is in `local-data/wakeword/`, outside Git. Entry point:
 | station wake event snapshots | `local-data/datasets/station-events/` |
 | candidates, epoch weights, provenance | `local-data/wakeword/model-registry/ricardo/` |
 | manifest staging, features, experiment reports (v30 to v33) | `local-data/wakeword/experiments/` |
-| install and rollback logs | `local-data/wakeword/deployments/` |
+| install and rollback logs | `local-data/model-deployments/` |
 | training (GPU) | private WSL directory; path in `HANDOFF.md` |
 
 Augmentations are stored as features and are reproducible from recipes and
@@ -208,7 +208,7 @@ The main metric is confirmed FP per listening hour, separate from suspected
 
 ```bash
 bazel build -c opt --platforms=//platform/bazel/zig:armhf_linux \
-  --define=pulsar_version="$(tr -d '[:space:]' < projects/station/pulsar/VERSION)" \
+  --define=pulsar_version="$(node platform/ci/version.mjs --unit pulsar)" \
   //projects/station/pulsar/satellite:station_binary
 ```
 

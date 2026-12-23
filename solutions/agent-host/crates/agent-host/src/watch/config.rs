@@ -299,7 +299,6 @@ pub fn derive_channel(
         .ok_or_else(|| format!("unknown channel {base}"))?;
     let mut channel: Channel = template.clone();
     channel.process = ProcessMode::Cold;
-    channel.reply_budget_ms = None;
     channel.write_scopes.clear();
     channel.allow_tools.extend(tools.iter().cloned());
     channel.allow_tools.extend(connectors.iter().cloned());

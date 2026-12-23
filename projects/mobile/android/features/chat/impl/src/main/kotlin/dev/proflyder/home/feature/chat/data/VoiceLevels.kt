@@ -10,7 +10,7 @@ internal object VoiceLevels {
     private const val FLOOR = 0.12f
 
     fun of(file: File, bars: Int): FloatArray? {
-        val pcm = RandomAccessFile(file, "r").use { read(it) } ?: return null
+        val pcm = runCatching { RandomAccessFile(file, "r").use { read(it) } }.getOrNull() ?: return null
         val samples = pcm.size / 2
         if (samples < bars) return null
         val peaks = FloatArray(bars) { bucket -> peak(pcm, samples * bucket / bars, samples * (bucket + 1) / bars) }

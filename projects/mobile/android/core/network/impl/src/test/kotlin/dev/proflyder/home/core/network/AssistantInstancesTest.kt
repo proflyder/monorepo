@@ -98,7 +98,7 @@ class AssistantInstancesTest {
         )
         switch.refresh()
         val choice = withTimeout(TIMEOUT) { switch.choice.first { it.instances.isNotEmpty() } }
-        assertEquals(AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal"), choice)
+        assertEquals(AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal", "personal"), choice)
         assertEquals(false, choice.switchable)
         assertEquals("personal", selected.id.value)
     }

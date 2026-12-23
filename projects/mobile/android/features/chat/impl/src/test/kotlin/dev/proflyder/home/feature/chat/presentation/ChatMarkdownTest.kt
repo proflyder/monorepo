@@ -42,6 +42,13 @@ class ChatMarkdownTest {
     }
 
     @Test
+    fun aBareLinkEndsBeforeThePunctuation() {
+        val text = render("см. https://example.org/a. И «https://example.org/b?x=1.5», потом https://example.org/c!")
+        assertEquals("см. https://example.org/a. И «https://example.org/b?x=1.5», потом https://example.org/c!", text.toString())
+        assertEquals(listOf("https://example.org/a", "https://example.org/b?x=1.5", "https://example.org/c"), text.spanned<URLSpan>())
+    }
+
+    @Test
     fun underscoresAndStarsInsideWordsStayLiteral() {
         val text = render("snake_case_name и 2*3*4, но _курсив_ и *тоже*")
         assertEquals("snake_case_name и 2*3*4, но курсив и тоже", text.toString())

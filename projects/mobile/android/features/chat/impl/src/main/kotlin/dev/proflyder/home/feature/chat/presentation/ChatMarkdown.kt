@@ -115,10 +115,14 @@ internal class ChatMarkdown(private val style: MarkdownStyle) {
         var cursor = 0
         URL.findAll(text).forEach { match ->
             out.append(text.substring(cursor, match.range.first))
-            appendLink(out, match.value, match.value)
-            cursor = match.range.last + 1
+            cursor = match.range.first + appendUrl(out, match.value.trimEnd(*SENTENCE_MARKS))
         }
         out.append(text.substring(cursor))
+    }
+
+    private fun appendUrl(out: SpannableStringBuilder, url: String): Int {
+        appendLink(out, url, url)
+        return url.length
     }
 
     private fun linkSpans(out: SpannableStringBuilder, url: String, start: Int, end: Int) {
@@ -152,6 +156,7 @@ internal class ChatMarkdown(private val style: MarkdownStyle) {
         val INLINE = Regex(
             "`[^`]+`|\\*\\*[^*]+\\*\\*|__[^_]+__|(\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\))|(?<![\\p{L}\\p{N}*])\\*[^*\\s][^*]*\\*(?![\\p{L}\\p{N}*])|(?<![\\p{L}\\p{N}_])_[^_\\s][^_]*_(?![\\p{L}\\p{N}_])",
         )
+        val SENTENCE_MARKS = ".,;:!?…\"'»”’".toCharArray()
         val URL = Regex("https?://[^\\s)]+")
     }
 }

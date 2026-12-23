@@ -1,6 +1,8 @@
 table inet home_voice {
   chain input {
     type filter hook input priority -10; policy accept;
-    tcp dport 8643 ip saddr != { 127.0.0.1, 192.0.2.27, 192.0.2.28 } drop
+    iifname "lo" accept
+    tcp dport 8643 ip saddr { 192.0.2.27, 192.0.2.28 } accept
+    tcp dport 8643 drop
   }
 }

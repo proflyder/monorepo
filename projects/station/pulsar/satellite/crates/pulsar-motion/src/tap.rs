@@ -3,6 +3,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::pcm::SampleFormat;
 use crate::wire::Datagram;
 
 pub const QUEUE: usize = 16;
@@ -15,6 +16,14 @@ pub struct Format {
     pub rate: u32,
     pub channels: u8,
     pub bits: u8,
+}
+
+impl Format {
+    fn bytes_per_second(self) -> u64 {
+        SampleFormat::from_bits(self.bits).map_or(0, |sample| {
+            u64::from(self.rate) * u64::from(self.channels) * sample.bytes() as u64
+        })
+    }
 }
 
 pub struct Chunk {
@@ -174,9 +183,12 @@ impl MotionTap {
         if pcm.is_empty() || !self.listening() {
             return;
         }
-        let due = Instant::now() + plays_in;
+        let rate = self.shared.format().map_or(0, Format::bytes_per_second);
+        let mut due = Instant::now() + plays_in;
         for piece in pcm.chunks(CHUNK_BYTES) {
             self.shared.copy(piece, due);
+            let nanos = (piece.len() as u64 * 1_000_000_000).checked_div(rate);
+            due += Duration::from_nanos(nanos.unwrap_or(0));
         }
     }
 }
@@ -200,6 +212,19 @@ mod tests {
         shared.recycle(first.pcm);
         tap.feed(&[2u8; 8], Duration::ZERO);
         assert_eq!(rx.recv().unwrap().pcm.as_ptr(), pointer);
+    }
+
+    #[test]
+    fn each_piece_of_a_long_write_is_due_when_it_plays() {
+        let (shared, rx) = Shared::new();
+        let tap = MotionTap::new(Arc::clone(&shared));
+        let _listener = shared.subscribe().unwrap();
+        tap.configure(48_000, 2, 16);
+        assert!(rx.recv().unwrap().pcm.is_empty());
+        tap.feed(&[0u8; 2 * CHUNK_BYTES], Duration::from_millis(100));
+        let first = rx.recv().unwrap();
+        let second = rx.recv().unwrap();
+        assert_eq!(second.due - first.due, Duration::from_millis(64));
     }
 
     #[test]

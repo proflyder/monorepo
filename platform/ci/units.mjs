@@ -212,7 +212,8 @@ export const config = {
         kind: "flux-pins",
         note:
           "For a windowed drill suspend the Flux Kustomization `app-ha-executors`, " +
-          "then run deploy.sh.",
+          "then run deploy.sh. After a schema migration the older binary needs the " +
+          "database copy from before it.",
         source: "DECISIONS 54/55 and projects/home/kubernetes/flux/README.md",
       },
       bazel: {
@@ -454,7 +455,6 @@ export const config = {
         "platform/deploy/**",
         "platform/deploy-rs/**",
         "packages/rust/bb-targets/**",
-        "packages/rust/home-clients/**",
         "packages/rust/home-telegram/**",
         "packages/rust/home-tls/**",
         "packages/rust/home-contracttest/**",
@@ -476,7 +476,7 @@ export const config = {
         roots: ["//packages/rust", "//solutions/mcp-gateway"],
         test_targets: [
           "//packages/rust/bb-targets:unit_tests",
-          "//packages/rust/home-clients:unit_tests",
+          "//solutions/mcp-gateway/crates/home-clients:unit_tests",
           "//packages/rust/home-telegram:unit_tests",
           "//packages/rust:clippy",
           "//packages/rust:rustfmt",
@@ -557,6 +557,7 @@ export const config = {
           "//packages/rust/home-config:unit_tests",
           "//packages/rust/home-contracttest:unit_tests",
           "//packages/rust/home-http:unit_tests",
+          "//packages/rust/home-probe:unit_tests",
           "//packages/rust/home-runtime:unit_tests",
           "//packages/rust/home-secret:unit_tests",
           "//packages/rust/home-sqlite:unit_tests",
@@ -1052,6 +1053,27 @@ export const config = {
       ],
       python: {
         suites: ["projects/home/kubernetes/mcp-gateway"],
+      },
+    },
+
+    {
+      id: "home-admin-scripts",
+      platform: "python",
+      title: "projects/home/kubernetes (admin scripts, host firewalls)",
+      paths: [
+        "projects/home/kubernetes/test_*.py",
+        "projects/home/kubernetes/apply-runtime.sh",
+        "projects/home/kubernetes/cloudflare_dns.py",
+        "projects/home/kubernetes/currency-bot/nft/**",
+        "projects/home/kubernetes/external-secrets/deploy.sh",
+        "projects/home/kubernetes/ha-config-sync/bootstrap.sh",
+        "projects/home/kubernetes/openbao/deploy.sh",
+        "projects/home/kubernetes/openbao/verify.sh",
+        "projects/home/kubernetes/voice-firewall/**",
+        "projects/home/cloudflare/heartbeat/deploy.sh",
+      ],
+      python: {
+        suites: ["projects/home/kubernetes"],
       },
     },
 

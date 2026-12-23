@@ -24,13 +24,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.runningFold
 
 internal data class SystemUiState(
-    val snapshot: SystemState = SystemState(),
+    val system: SystemState = SystemState(),
     val links: SystemLinks = SystemLinks(),
-) {
-    val loading: Boolean get() = snapshot.loading
-
-    val error: RemoteFailure? get() = snapshot.error
-}
+)
 
 internal sealed interface SystemIntent {
     data object Refresh : SystemIntent
@@ -51,7 +47,7 @@ internal class SystemViewModel(
     init {
         combine(repository.state, access.state) { state, accessState ->
             SystemUiState(
-                snapshot = state,
+                system = state,
                 links = SystemLinks(accessState.administrator, accessState.secretsAllowed, accessState.assistantAllowed),
             )
         }
@@ -71,9 +67,8 @@ internal class SystemViewModel(
 
     private fun publish(previous: SystemUiState, next: SystemUiState) {
         updateState { next }
-        val finished = previous.loading && !next.loading
-        val failure = next.error?.takeIf { next.snapshot.snapshot != null }
-        if (finished && failure != null) emit(SystemEvent.RefreshFailed(failure))
+        val finished = previous.system.refreshing && !next.system.refreshing
+        next.system.error?.takeIf { finished }?.let { emit(SystemEvent.RefreshFailed(it)) }
     }
 }
 

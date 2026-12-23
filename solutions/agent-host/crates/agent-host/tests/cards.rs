@@ -6,6 +6,7 @@ use std::time::Duration;
 use agent_host::api::{self, ApiState};
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
+use agent_host::runner::{Event, FailureKind};
 use agent_host::store::Store;
 use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
 use agent_host::tracks::{self, TrackStore, Tracks};
@@ -139,6 +140,28 @@ async fn eventually(check: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("condition not reached");
+}
+
+fn tool_started() -> Event {
+    Event::ToolStarted {
+        id: "send".to_owned(),
+        name: "mcp__account_chat__send_message".to_owned(),
+    }
+}
+
+fn tool_completed(ok: bool) -> Event {
+    Event::ToolCompleted {
+        id: "send".to_owned(),
+        name: "mcp__account_chat__send_message".to_owned(),
+        ok,
+    }
+}
+
+fn completed(text: &str) -> Event {
+    Event::Completed {
+        text: text.to_owned(),
+        usage: None,
+    }
 }
 
 fn press(id: &str, card: i64, data: &str) -> Value {
@@ -284,7 +307,11 @@ impl Harness {
     }
 
     fn script_sent(&self) {
-        self.runner.script(FakeReply::Text("sent".to_owned()));
+        self.runner.script(FakeReply::Events(vec![
+            tool_started(),
+            tool_completed(true),
+            completed("sent"),
+        ]));
     }
 
     fn current(&self, id: &str) -> Message {
@@ -526,6 +553,111 @@ async fn reply_send_from_the_app_runs_once_in_the_write_channel_and_updates_tele
         "Telegram press is a no-op too"
     );
     assert_eq!(harness.current(&card.id).version, version);
+}
+
+fn drafted_item(key: &str, draft: &str) -> Value {
+    let mut item = reply_item(key);
+    item["reply"]["draft"] = json!(draft);
+    item
+}
+
+fn session_message(session: &str, client_id: &str, text: &str) -> home_chat::model::SendRequest {
+    home_chat::model::SendRequest {
+        client_id: client_id.to_owned(),
+        session_id: Some(session.to_owned()),
+        text: text.to_owned(),
+        reply_to: None,
+        attachments: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn queued_sends_keep_their_own_draft_and_channel() {
+    let harness = Harness::start().await;
+    harness
+        .deliver(json!([
+            drafted_item("a", "First draft."),
+            drafted_item("b", "Second draft."),
+        ]))
+        .await;
+    let first = harness.card_message("watch-inbox", "Item a");
+    let second = harness.card_message("watch-inbox", "Item b");
+    let before = harness.runner.prompts().len();
+    let running = harness
+        .chat
+        .send(&session_message("watch-inbox", "c-hold", "hold"))
+        .unwrap();
+    harness.wait_prompts(before + 1).await;
+    harness
+        .chat
+        .send(&session_message(
+            "watch-inbox",
+            "c-ask",
+            "ordinary question",
+        ))
+        .unwrap();
+    harness.act(&first.id, "reply-send", None).await;
+    harness.api.push(press(
+        "tg-send",
+        harness.telegram_of(&second),
+        "watch:reply-send",
+    ));
+    eventually(|| harness.chat.running_in("watch-inbox").len() == 4).await;
+    harness.runner.script(FakeReply::Text("answer".to_owned()));
+    harness.script_sent();
+    harness.script_sent();
+    harness.chat.stop(&running.reply.id).unwrap();
+    harness.wait_prompts(before + 4).await;
+
+    assert_eq!(
+        harness.runner.channels()[before + 1..],
+        [
+            "watch-inbox",
+            "watch-inbox.action.reply",
+            "watch-inbox.action.reply"
+        ]
+    );
+    let prompts = harness.runner.prompts()[before + 1..].to_vec();
+    assert!(prompts[0].ends_with("ordinary question"));
+    assert!(prompts[1].contains("\"text\":\"First draft.\""));
+    assert!(prompts[2].contains("\"text\":\"Second draft.\""));
+    for card in [&first, &second] {
+        eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SENT_NOTE))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn retrying_a_failed_send_message_keeps_its_draft_and_channel() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    let before = harness.runner.prompts().len();
+    harness
+        .runner
+        .script(FakeReply::FailBeforeInit("overloaded".to_owned()));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| ids(&harness.current(&card.id)).contains(&"reply-send".to_owned())).await;
+    let failed = harness
+        .chat
+        .recent("watch-inbox", 50)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|message| message.status == home_chat::model::Status::Failed)
+        .unwrap();
+    harness.script_sent();
+    harness.chat.retry(&failed.id).unwrap();
+    harness.wait_prompts(before + 2).await;
+    harness.wait_channel("watch-inbox.action.reply").await;
+    assert!(
+        harness
+            .runner
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("\"text\":\"Tomorrow.\"")
+    );
 }
 
 #[tokio::test]
@@ -1100,44 +1232,68 @@ async fn a_failed_track_send_reopens_the_track_reply() {
     assert!(ids(&harness.current(&card.id)).contains(&"reply-edit".to_owned()));
 }
 
-#[test]
-fn send_outcomes_are_read_from_the_reply() {
-    use agent_host::cards::send_failure;
-    let message = |text: &str, status: home_chat::model::Status| Message {
-        id: "r".to_owned(),
-        session_id: String::new(),
-        seq: 1,
-        version: 1,
-        client_id: None,
-        role: home_chat::model::Role::Assistant,
-        kind: home_chat::model::Kind::Text,
-        text: text.to_owned(),
-        reply_to: None,
-        status,
-        error: None,
-        attachments: Vec::new(),
-        transcript: None,
-        alert: None,
-        card: None,
-        suggestions: Vec::new(),
-        created_at: 0,
-        updated_at: 0,
-    };
-    let done = home_chat::model::Status::Done;
-    assert_eq!(send_failure(&Ok(message("Sent.", done))), None);
-    assert_eq!(send_failure(&Ok(message("Отправлено", done))), None);
-    assert_eq!(
-        send_failure(&Ok(message("timeout", done))).as_deref(),
-        Some("timeout")
-    );
-    assert_eq!(
-        send_failure(&Ok(message("", home_chat::model::Status::Failed))).as_deref(),
-        Some(text::NO_ANSWER_REASON)
-    );
-    assert_eq!(
-        send_failure(&Err(home_chat::model::ErrorKey::ChatInterrupted)).as_deref(),
-        Some("chat_interrupted")
-    );
+#[tokio::test]
+async fn a_completed_send_tool_counts_as_sent_whatever_the_answer_says() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        tool_completed(true),
+        completed("**Сообщение отправлено**"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SENT_NOTE)).await;
+    assert!(!ids(&harness.current(&card.id)).contains(&"reply-send".to_owned()));
+}
+
+#[tokio::test]
+async fn a_send_cut_after_the_tool_started_is_unknown_and_stays_closed() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        Event::failed(FailureKind::Timeout, "turn timed out"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SEND_UNKNOWN_NOTE))
+        .await;
+    assert!(!ids(&harness.current(&card.id)).contains(&"reply-send".to_owned()));
+}
+
+#[tokio::test]
+async fn a_send_that_the_tool_refused_can_be_repeated() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    harness.runner.script(FakeReply::Events(vec![
+        tool_started(),
+        tool_completed(false),
+        completed("sent"),
+    ]));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| ids(&harness.current(&card.id)).contains(&"reply-send".to_owned())).await;
+}
+
+#[tokio::test]
+async fn a_send_cut_by_a_restart_is_settled_at_start() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    let reply = harness.card_message("watch-inbox", "Item a").id;
+    let key = harness.telegram_of(&card);
+    let setting = format!("card.sending.{reply}");
+    harness
+        .host
+        .store
+        .set_setting(&setting, &key.to_string())
+        .unwrap();
+    agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat))
+        .resume_sends();
+    eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SEND_UNKNOWN_NOTE))
+        .await;
+    eventually(|| harness.host.store.setting(&setting).unwrap().is_none()).await;
 }
 
 #[tokio::test]
@@ -1188,4 +1344,119 @@ async fn card_actions_are_served_under_v1_chat_and_hide_alerts() {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["code"], "chat_not_found");
+}
+
+#[tokio::test]
+async fn owner_changes_made_during_a_run_survive_it() {
+    let harness = Harness::start().await;
+    harness
+        .deliver(json!([
+            reply_item("skipped"),
+            reply_item("edited"),
+            reply_item("asked")
+        ]))
+        .await;
+    let skipped = harness.card_message("watch-inbox", "Item skipped");
+    let edited = harness.card_message("watch-inbox", "Item edited");
+    let asked = harness.telegram_of(&harness.card_message("watch-inbox", "Item asked"));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    harness.runner.script(FakeReply::After(
+        Arc::clone(&gate),
+        json!({ "items": [reply_item("fresh")] }).to_string(),
+    ));
+    let prompts = harness.runner.prompts().len();
+    let watches = Arc::clone(&harness.watches);
+    let run = tokio::spawn(async move { watches.run_now("inbox").await });
+    harness.wait_prompts(prompts + 1).await;
+
+    harness.act(&skipped.id, "reply-skip", None).await;
+    let (status, _) = harness
+        .act(
+            &edited.id,
+            "reply-edit",
+            Some(json!({ "text": "Next week." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    harness.api.push(press("ask", asked, "watch:reply-edit"));
+    eventually(|| !harness.watches.state("inbox").edits.is_empty()).await;
+    gate.notify_one();
+    run.await.unwrap().unwrap();
+
+    let after = harness.watches.state("inbox");
+    assert!(after.closed_replies.contains("skipped"));
+    assert_eq!(
+        after.items["edited"].reply.clone().unwrap().draft,
+        "Next week."
+    );
+    assert!(!after.edits.is_empty());
+    assert!(after.items.contains_key("fresh"));
+}
+
+#[tokio::test]
+async fn buttons_on_a_follow_up_card_run_its_item() {
+    let harness = Harness::start().await;
+    let mut item = reply_item("p");
+    item["status"] = json!("pending");
+    harness.deliver(json!([item.clone()])).await;
+    let first = harness.telegram_of(&harness.card_message("watch-inbox", "Item p"));
+    item["status"] = json!("done");
+    harness.deliver(json!([item])).await;
+    let done = harness.telegram_of(&harness.card_message("watch-inbox", "Item p"));
+    assert_ne!(first, done);
+    assert!(harness.watches.card(done).is_some());
+    let prompts = harness.runner.prompts().len();
+    harness.api.push(press("p1", done, "watch:explain"));
+    harness.wait_prompts(prompts + 1).await;
+    assert!(
+        harness.runner.prompts()[prompts].contains("Explain this item in two sentences."),
+        "{:?}",
+        harness.runner.prompts()
+    );
+}
+
+#[tokio::test]
+async fn a_summary_button_answers_in_the_session_of_the_watch() {
+    let harness = Harness::start().await;
+    harness.runner.script(FakeReply::Text(
+        json!({ "items": [reply_item("a")] }).to_string(),
+    ));
+    harness.api.push(json!({
+        "update_id": 1001,
+        "message": {
+            "message_id": 900,
+            "chat": { "id": OWNER, "type": "private" },
+            "from": { "id": OWNER },
+            "text": "/run inbox",
+        },
+    }));
+    let summary = || {
+        harness.api.calls("sendMessage").iter().position(|body| {
+            body["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                .as_str()
+                .is_some_and(|data| !data.starts_with("watch:"))
+        })
+    };
+    eventually(|| summary().is_some()).await;
+    let index = summary().unwrap();
+    let data =
+        harness.api.calls("sendMessage")[index]["reply_markup"]["inline_keyboard"][0][0]
+            ["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let message = i64::try_from(index).unwrap() + 1;
+    eventually(|| {
+        harness
+            .host
+            .store
+            .message_session(message)
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let prompts = harness.runner.prompts().len();
+    harness.api.push(press("s1", message, &data));
+    harness.wait_prompts(prompts + 1).await;
+    assert_eq!(harness.runner.channels().last().unwrap(), "watch-inbox");
 }

@@ -70,10 +70,13 @@ and takes the output directory from `bazel info -c opt
 former Go code, which called `bazel` from `projects/station/pulsar` and read the local `bazel-bin`;
 in the monorepo the symlink is at the root.
 
-The binary version is the contents of `VERSION` passed in `--define=pulsar_version`; the updater
-parses it as `vX.Y.Z[-N-g<hash>]` and checks the new binary's `--version` against the OCI tag
-version. The build time is the HEAD commit's date in the C++ `__DATE__ ", " __TIME__` format, so
-rebuilding the same commit does not change `option_env!` or cause a relink.
+The binary version is the output of `node platform/ci/version.mjs --unit pulsar` passed in
+`--define=pulsar_version`; the installer runs the same script and stops when it fails, for example
+without Node or in a shallow clone. `VERSION` alone holds only `v<major.minor>`: the updater cannot
+compare a binary built with it and replaces it with the latest release. The updater parses the
+version as `vX.Y.Z[-N-g<hash>]` and checks the new binary's `--version` against the OCI tag version.
+The build time is the HEAD commit's date in the C++ `__DATE__ ", " __TIME__` format, so rebuilding
+the same commit does not change `option_env!` or cause a relink.
 
 ## CI and releases
 
@@ -85,15 +88,14 @@ Pulsar CI is split into two units. `pulsar-bazel` (`.github/workflows/_unit.yml`
 `make check` is no longer duplicated.
 
 A release is a merged Pulsar change: CI computes the version (`VERSION` holds only `v<major.minor>`,
-the patch = the unit's commit count, `platform/ci/version.mjs`). PR CI (`_native.yml`,
-`promote: false`) builds both architectures at this version and radio, checks `--version` under qemu,
-puts `pulsar-<arch>.bin`, `SHA256SUMS` and `zigbee-*.ybl` into an OCI artifact and publishes it as
-`tree-<git hash>` with build provenance (`publish-oci.sh`). A merge to `develop` runs
-`native-release`: it verifies `tree-<hash>` and the provenance, takes the version from the artifact
-annotation and puts the `ghcr.io/proflyder/pulsar-firmware:<version>` and `:latest` tags on the same
-digest, building nothing. Then `deploy-station`, after approval in the `Station` Environment, rolls
-that digest out to the station. GitHub Releases and tags are unused in the monorepo. The layer names
-are a stable contract; depending on them:
+the patch = the unit's commit count, `platform/ci/version.mjs`). PR CI (`_native.yml`) builds both
+architectures at this version and radio and checks `--version` under qemu. A merge to `develop`
+builds them again, and `_native-publish.yml` puts `pulsar-<arch>.bin`, `SHA256SUMS` and
+`zigbee-*.ybl` into `ghcr.io/proflyder/pulsar-firmware:<version>`, moves `:latest` to the same
+digest and attests it. `publish-oci.sh` never overwrites a version with different content unless it
+gets `--replace`; a rerun with the same content only finishes the unfinished steps.
+`station-updater` installs `:latest` on the station. GitHub Releases and tags are unused in the
+monorepo. The layer names are a stable contract; depending on them:
 
 | OCI layer | Who depends |
 |---|---|
@@ -102,7 +104,7 @@ are a stable contract; depending on them:
 | `SHA256SUMS` | the updater checks the `.bin` against it |
 | `pulsar-<arch>.debug` | not in the OCI: a workflow artifact for decoding a crash report |
 
-The version from `VERSION` is passed to the build (`--define=pulsar_version=...`) and must match
+The computed version is passed to the build (`--define=pulsar_version=...`) and must match
 `pulsar --version`; the updater offers only strictly greater `MAJOR.MINOR.PATCH`.
 `pulsar-windows-amd64.zip`, `pulsar-macos-*.tar.gz`, `pulsar-linux-*.tar.gz` and `pulsar-install` are
 no longer published from the monorepo; the installer is built in CI as a check (`installer/dist/`);
@@ -156,7 +158,7 @@ for a userspace actually seen on this model.
   `pulsar-install`.
 - Outside `/data`, only `/etc/init.d/S99zpulsar` (autostart; written by the installer, rules in
   AGENTS.md, "Station safety").
-- Log: `/tmp/pulsar.log` (`ctl.sh log N`; rotation in the `supervise.sh` header). The path is a
+- Log: `/tmp/pulsar.log` (`ctl.sh log N`; rotation: ["Supervisor"](#supervisor)). The path is a
   shared contract of `supervise.sh`, `ctl.sh`, the installer (health check) and `tools/station.sh`.
   `/tmp` is tmpfs: [hardware.md, "RAM and tmpfs"](hardware.md#ram-and-tmpfs).
 
@@ -166,8 +168,9 @@ each) → the firmware script: `S97quasar` (Midi), `S99quasar` (Lite 2; Mini 2 p
 in the background; returns) → `S99zpulsar` → `boot.sh` in the background → wait for quasar,
 `/system/vendor/quasar/q stop` (`q` is on the Lite 2; Mini 2 per contributor data) → `supervise.sh`.
 The Mini 3 (`bergamot`) is supported by `boot.sh` and the installer, but the Mini 3 firmware script
-is not recorded. The conditions under which `boot.sh` leaves the Yandex stack alone are in its header
-and comments.
+is not recorded. `boot.sh` leaves the Yandex stack alone without `enabled`, without an executable
+`pulsar` and `supervise.sh`, on an unsupported model, and when it already ran in this boot or a
+daemon or supervisor is running.
 
 **Manual binary swap** (ssh after `pulsar-install --ssh`; via adb, `adb push`):
 
@@ -179,10 +182,31 @@ ssh root@<ip> 'cd /data/pulsar && cp pulsar pulsar.prev &&
 
 ## Supervisor
 
-The contract is the header of [`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh)
-(exit codes, short failures, rollback to `.prev`, restoring the Yandex stack, log rotation, clearing
-a stuck dmix lock); it is not restated here. The stuck dmix lock mechanism is in
-[hardware.md, "Stuck dmix lock"](hardware.md#stuck-dmix-lock).
+[`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh) keeps the daemon running while
+`/data/pulsar/enabled` exists. It judges a run of the daemon by its exit code and its length:
+
+| The daemon ran | Exit code | What the supervisor does |
+|---|---|---|
+| 300 s or longer | 0 | restarts after 1 s, forgets earlier failures and an earlier rollback |
+| 300 s or longer | not 0 | the same after 3 s |
+| 5 to 300 s | 0 | restarts after 1 s; the run counts neither as a failure nor as a success |
+| less than 5 s | any | a short failure |
+| 5 to 300 s | not 0 | a short failure |
+
+- After a short failure the restart waits 3 s, then twice as long each time, at most 30 s.
+- Five short failures in a row roll back to `.prev`, if it exists and differs: the failed binary is
+  kept as `.bad`, the count starts again. A missing or non-executable `pulsar` is replaced by `.prev`
+  at once. The supervisor does this only once until a run of 300 s or a new binary.
+- When `.prev` fails the same way, or there is nothing to fall back to, the supervisor removes
+  `enabled`, starts the Yandex stack and exits with 1. `ctl.sh enable` turns pulsar on again.
+- The supervisor itself exits with 0 when `enabled` is gone, 1 when it gave the speaker back or could
+  not start safely (a daemon already runs, the binary cannot be identified, a test instance still
+  holds Bluetooth), 143 on a signal.
+- Before each start it restores a Bluetooth takeover that the last daemon left behind, and does not
+  start any other binary or the Yandex stack until that succeeds. It also clears a
+  [stuck dmix lock](hardware.md#stuck-dmix-lock).
+- The log is rotated to `/tmp/pulsar.log.1` when it passes 1 MB, checked every 60 s and before each
+  start.
 
 The log-line contract (`supervise.sh`, the daemon crash report, the installer marker) with the
 installer's health check (`health_check()` in
@@ -238,7 +262,7 @@ soon as the awaited state appears. Compressing them to 10 ms turned the scripts'
 - `installer/` is the crate `pulsar-installer` in the root Cargo workspace, binary `pulsar-install`.
   It is the only host-side installer.
 - Dependencies are only `[workspace.dependencies]` (plus `zip`/`ureq` for the platform-tools
-  archive); of host tools, only adb (plus `bazel` and `ssh/build.sh` in a checkout).
+  archive); of host tools, only adb (plus `node`, `bazel` and `ssh/build.sh` in a checkout).
 - Commands on the station are busybox sh strings via `Adb::sh` in
   [`../installer/src/adb.rs`](../installer/src/adb.rs) (adb shell + the `__rc=` marker); one command
   is at most 4 KB on these firmwares, a limit `ProcessAdb` checks.

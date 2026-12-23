@@ -47,12 +47,12 @@ internal class ControlListRenderer(
         val failure = catalog.failure
         when {
             !catalog.configured -> showError(context.getString(R.string.control_not_configured), configured = false)
-            catalog.loading && !hasItems -> states.showLoading()
+            !hasItems && catalog.loading && (failure == null || catalog.refreshing) -> states.showLoading()
             failure != null && !hasItems -> showError(failure.userMessage(context), configured = true)
             !hasItems -> states.showEmpty()
             else -> showContent(state)
         }
-        binding.controlRefresh.isRefreshing = catalog.loading && hasItems
+        binding.controlRefresh.isRefreshing = catalog.refreshing && hasItems
         statesBanner.render(hasItems && !catalog.statesOk)
     }
 
@@ -101,7 +101,6 @@ private class ControlSpans(
     private val deviceSpan: Int,
 ) : GridLayoutManager.SpanSizeLookup() {
     override fun getSpanSize(position: Int): Int = when (adapter.currentList.getOrNull(position - LEADING_ITEMS)) {
-        is ControlItem.Scenario -> 1
         is ControlItem.Device, is ControlItem.DeviceGroup -> deviceSpan
         else -> spanCount
     }

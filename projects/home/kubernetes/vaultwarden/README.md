@@ -79,8 +79,9 @@ The DNS record `passwords.<home-domain>` is manual (`cloudflare_dns.py`,
 `OpenBao` folder: a Secure Note `openbao:<path>` (short values as hidden
 fields, long ones as attachments), separate SSH key items `ssh:infra/ssh/...`
 for the Bitwarden SSH agent, and `openbao:bootstrap` (operator token; recovery
-keys and the seal key are updated only if they are on disk, otherwise the item
-is left alone). It is idempotent (field `_digest`); paths deleted in OpenBao
+keys and the seal key are updated only if they are on disk; a value whose file is
+missing keeps its last copy). It is idempotent: field `_digest` is written after
+the attachments, so an interrupted item is repeated on the next run; paths deleted in OpenBao
 are only marked. Edit in OpenBao, then rerun:
 
 ```bash

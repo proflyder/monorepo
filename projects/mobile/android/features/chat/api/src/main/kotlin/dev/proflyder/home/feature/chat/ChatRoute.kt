@@ -3,7 +3,7 @@ package dev.proflyder.home.feature.chat
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-data class ChatLink(val sessionId: String?, val messageId: String?)
+data class ChatLink(val sessionId: String?, val messageId: String?, val instance: String? = null)
 
 object ChatRoute {
     const val FEATURE_ID: String = "chat"
@@ -13,12 +13,20 @@ object ChatRoute {
     const val MESSAGE: String = "message"
     const val LEGACY_SESSION_ID: String = "home-app"
 
-    fun isChat(route: String): Boolean = route == ROOT || route.startsWith("$ROOT/")
+    private const val INSTANCE_QUERY: String = "instance="
 
-    fun session(sessionId: String): String = "$ROOT/$SESSION/$sessionId"
+    fun session(sessionId: String, instance: String? = null): String =
+        "$ROOT/$SESSION/$sessionId" + instance?.let { "?$INSTANCE_QUERY$it" }.orEmpty()
 
-    fun parse(route: String): ChatLink? {
-        val parts = route.trim('/').split('/')
+    fun parse(route: String): ChatLink? = parsePath(route.substringBefore('?'))?.copy(instance = instanceOf(route.substringAfter('?', "")))
+
+    private fun instanceOf(query: String): String? = query.split('&')
+        .firstOrNull { it.startsWith(INSTANCE_QUERY) }
+        ?.removePrefix(INSTANCE_QUERY)
+        ?.ifBlank { null }
+
+    private fun parsePath(path: String): ChatLink? {
+        val parts = path.trim('/').split('/')
         if (parts.firstOrNull() != ROOT) return null
         return when {
             parts.size == 3 && parts[1] == MESSAGE -> ChatLink(LEGACY_SESSION_ID, parts[2].ifBlank { null })
@@ -30,21 +38,19 @@ object ChatRoute {
 }
 
 object ChatFocus {
-    private val pending = AtomicReference<String?>(null)
+    private val pending = AtomicReference<ChatLink?>(null)
     private val visibleSession = AtomicReference<String?>(null)
     private val listVisible = AtomicBoolean(false)
 
-    val isVisible: Boolean get() = listVisible.get() || visibleSession.get() != null
-
     fun isShowing(sessionId: String?): Boolean = listVisible.get() || sessionId != null && visibleSession.get() == sessionId
 
-    fun request(messageId: String) {
-        pending.set(messageId)
+    fun request(link: ChatLink) {
+        pending.set(link.takeIf { it.messageId != null })
     }
 
-    fun take(): String? = pending.getAndSet(null)
+    fun clear() = pending.set(null)
 
-    fun peek(): String? = pending.get()
+    fun peek(sessionId: String): String? = pending.get()?.takeIf { it.sessionId == sessionId }?.messageId
 
     fun setListVisible(value: Boolean) {
         listVisible.set(value)

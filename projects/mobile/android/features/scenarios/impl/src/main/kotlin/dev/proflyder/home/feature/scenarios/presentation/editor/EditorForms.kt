@@ -15,6 +15,7 @@ import dev.proflyder.home.core.text.SpeakText
 import dev.proflyder.home.feature.scenarios.data.CatalogStepParams
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal sealed interface EditorForm {
     val target: EditTarget
@@ -23,7 +24,13 @@ internal sealed interface EditorForm {
     fun applyTo(draft: ScenarioEditorDraft): ScenarioEditorDraft
 }
 
-internal data class CatalogAction(val entryId: String, val action: String)
+internal data class CatalogAction(
+    val entryId: String,
+    val action: String,
+    val baseParams: String = CatalogStepParams.EMPTY,
+) {
+    fun step(paramsJson: String): ScenarioStep.Catalog = ScenarioStep.Catalog(entryId, action, paramsJson)
+}
 
 internal data class SpeakForm(
     override val target: EditTarget,
@@ -36,8 +43,7 @@ internal data class SpeakForm(
 
     override fun applyTo(draft: ScenarioEditorDraft): ScenarioEditorDraft {
         val spoken = SpeakText.normalize(text) ?: return draft
-        val step = catalog?.let { ScenarioStep.Catalog(it.entryId, it.action, CatalogStepParams.speak(spoken)) }
-            ?: ScenarioStep.Speak(spoken)
+        val step = catalog?.let { it.step(CatalogStepParams.speak(spoken, it.baseParams)) } ?: ScenarioStep.Speak(spoken)
         return draft.withStep(target, step)
     }
 }
@@ -143,28 +149,51 @@ internal data class LightForm(
 
     override fun applyTo(draft: ScenarioEditorDraft): ScenarioEditorDraft = draft.withStep(
         target,
-        ScenarioStep.Catalog(catalog.entryId, catalog.action, CatalogStepParams.light(editor.params)),
+        catalog.step(CatalogStepParams.light(editor.params, catalog.baseParams)),
     )
 
     companion object {
         const val ACTION_TURN_OFF = "turn_off"
         val LIGHT_ACTIONS = setOf("set", "turn_on", ACTION_TURN_OFF)
 
-        fun of(target: EditTarget, entry: ControlEntry, action: String, paramsJson: String): LightForm? {
+        fun of(target: EditTarget, entry: ControlEntry, catalog: CatalogAction, paramsJson: String): LightForm? {
             val controls = entry.light ?: return null
             val saved = CatalogStepParams.lightParams(paramsJson)
-            val ranges = LightRanges.of(controls).takeIf { action != ACTION_TURN_OFF }
+            val ranges = LightRanges.of(controls).takeIf { catalog.action != ACTION_TURN_OFF }
             val effects = if (ranges == null) emptyList() else controls.effects
+            val colored = saved.kelvin == null && CatalogStepParams.hasColor(catalog.baseParams)
             val params = saved.copy(
                 brightnessPct = ranges?.brightnessOf(saved.brightnessPct, controls.brightnessPct),
-                kelvin = ranges?.kelvinOf(saved.kelvin, controls.kelvin),
+                kelvin = if (colored) null else ranges?.kelvinOf(saved.kelvin, controls.kelvin),
                 effect = saved.effect?.takeIf { it in effects },
             )
             val transition = saved.transitionSeconds?.let { formatTransition(it) }.orEmpty()
-            return LightForm(target, CatalogAction(entry.id, action), LightParamsEditorState(ranges, effects, params, transition))
+            return LightForm(target, catalog, LightParamsEditorState(ranges, effects, params, transition))
         }
 
         private fun formatTransition(seconds: Double): String =
             if (seconds % 1.0 == 0.0) seconds.toLong().toString() else seconds.toString()
+    }
+}
+
+internal data class VolumeForm(
+    override val target: EditTarget,
+    val catalog: CatalogAction,
+    val level: Int,
+) : EditorForm {
+    override val isValid: Boolean get() = level in 0..MAX_LEVEL && level % LEVEL_STEP == 0
+
+    override fun applyTo(draft: ScenarioEditorDraft): ScenarioEditorDraft =
+        draft.withStep(target, catalog.step(CatalogStepParams.volume(level, catalog.baseParams)))
+
+    companion object {
+        const val LEVEL_STEP = 5
+        const val MAX_LEVEL = 100
+
+        fun of(target: EditTarget, entry: ControlEntry, catalog: CatalogAction, paramsJson: String): VolumeForm? {
+            val controls = entry.volume ?: return null
+            val wanted = CatalogStepParams.volumeLevel(paramsJson) ?: controls.level
+            return VolumeForm(target, catalog, (wanted / LEVEL_STEP.toDouble()).roundToInt().times(LEVEL_STEP).coerceIn(0, MAX_LEVEL))
+        }
     }
 }

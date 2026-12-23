@@ -20,15 +20,19 @@ internal object ReminderListDestination : Destination {
 
 internal data class ReminderEditorDestination(
     val reminderId: String? = null,
+    val rearm: Boolean = false,
 ) : Destination {
     override val featureId: String = "reminders"
-    override val route: String = "reminders/editor/${reminderId ?: NEW}"
+    override val route: String = "reminders/${if (rearm) REARM else EDITOR}/${reminderId ?: NEW}"
 
     companion object : RouteCodec<ReminderEditorDestination> {
         private const val NEW = "new"
+        private const val EDITOR = "editor"
+        private const val REARM = "rearm"
 
         override fun decode(path: RoutePath): ReminderEditorDestination? =
-            path.tail("reminders", "editor")?.let { ReminderEditorDestination(it.takeUnless { id -> id == NEW }) }
+            path.tail("reminders", EDITOR)?.let { ReminderEditorDestination(it.takeUnless { id -> id == NEW }) }
+                ?: path.tail("reminders", REARM)?.let { ReminderEditorDestination(it, rearm = true) }
     }
 }
 

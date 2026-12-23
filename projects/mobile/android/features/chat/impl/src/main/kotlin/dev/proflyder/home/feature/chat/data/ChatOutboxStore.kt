@@ -1,6 +1,7 @@
 package dev.proflyder.home.feature.chat.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -89,29 +90,50 @@ internal object OutboxCodec {
         .filter { it.clientId.isNotEmpty() }
 }
 
+internal suspend fun DataStore<Preferences>.queuedChatFiles(): Set<String> = data.first().asMap()
+    .filterKeys { it.name.startsWith(OUTBOX_KEY) }
+    .values
+    .flatMap { OutboxCodec.decode(it as? String) }
+    .flatMap { it.attachments }
+    .mapTo(HashSet()) { it.path }
+
+private const val OUTBOX_KEY = "chat_outbox"
+
+internal data class OutboxOwner(val instance: String?, val default: Boolean)
+
 internal class DataStoreChatOutboxStore(
     private val dataStore: DataStore<Preferences>,
-    sessionId: String,
+    private val sessionId: String,
+    private val owner: () -> OutboxOwner,
 ) : ChatOutboxStore {
-    private val key = outboxKey(sessionId)
+    private val sharedKey = stringPreferencesKey(
+        if (sessionId == ChatSessions.LEGACY_ID) OUTBOX_KEY else "${OUTBOX_KEY}_$sessionId",
+    )
+    private var adopted = false
 
-    override suspend fun load(): List<OutgoingRecord> = suspendRunCatching {
-        OutboxCodec.decode(dataStore.data.first()[key])
-    }.getOrElse { emptyList() }
+    private fun key(): Preferences.Key<String> =
+        owner().instance?.let { stringPreferencesKey("$OUTBOX_KEY/$it/$sessionId") } ?: sharedKey
+
+    override suspend fun load(): List<OutgoingRecord> = suspendRunCatching { decode(dataStore.data.first()) }
+        .getOrElse { emptyList() }
+
+    private fun decode(saved: Preferences): List<OutgoingRecord> {
+        adopted = owner().default
+        val shared = if (adopted) OutboxCodec.decode(saved[sharedKey]) else emptyList()
+        return (shared + OutboxCodec.decode(saved[key()])).distinctBy { it.clientId }
+    }
 
     override suspend fun save(records: List<OutgoingRecord>) {
         suspendRunCatching {
-            dataStore.edit { it[key] = OutboxCodec.encode(records) }
+            dataStore.edit { it.write(records) }
         }.onFailure { failure ->
             if (failure !is IOException) throw failure
         }
     }
 
-    private companion object {
-        const val LEGACY_KEY = "chat_outbox"
-
-        fun outboxKey(sessionId: String) = stringPreferencesKey(
-            if (sessionId == ChatSessions.LEGACY_ID) LEGACY_KEY else "${LEGACY_KEY}_$sessionId",
-        )
+    private fun MutablePreferences.write(records: List<OutgoingRecord>) {
+        if (adopted) remove(sharedKey)
+        val key = key()
+        if (records.isEmpty()) remove(key) else set(key, OutboxCodec.encode(records))
     }
 }

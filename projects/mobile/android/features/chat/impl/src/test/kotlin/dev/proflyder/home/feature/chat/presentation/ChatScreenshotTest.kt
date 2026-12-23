@@ -111,6 +111,20 @@ class ChatScreenshotTest {
         )
     }
 
+    @Test
+    fun severalAttachmentsAreAllShown() {
+        val photos = List(3) { photo() }
+            .map { LocalAttachment(it.path, ChatAttachmentKind.IMAGE, "image/jpeg", it.name, it.length()) }
+        val logs = listOf("kubelet.txt", "etcd.txt").map { LocalAttachment("/none/$it", ChatAttachmentKind.FILE, "text/plain", it, 2048) }
+        val outgoing = Outgoing("c14", ChatFixtures.conversation[0].text, null, ChatFixtures.NOON, attachments = photos + logs)
+        val timeline = ChatTimeline(messages = ChatFixtures.conversation.take(2), outbox = listOf(outgoing), loaded = true)
+        val binding = render("chat-attachments-emerald", AppTheme.EMERALD, timeline, prepare = {})
+        val bubble = binding.chatList.getChildAt(binding.chatList.childCount - 1)
+        val images = bubble.findViewById<android.view.ViewGroup>(R.id.chat_images)
+        assertEquals(listOf(2, 1), (0 until images.childCount).map { (images.getChildAt(it) as android.view.ViewGroup).childCount })
+        assertEquals(2, bubble.findViewById<android.view.ViewGroup>(R.id.chat_files).childCount)
+    }
+
     private fun recording(binding: FragmentChatBinding) {
         binding.chatRecording.visibility = View.VISIBLE
         binding.chatCompose.visibility = View.GONE

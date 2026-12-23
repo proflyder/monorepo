@@ -8,8 +8,7 @@ pub struct Stats {
     frames_total: u64,
     pub xruns: u32,
     last_delay_frames: i64,
-    delay_min: i64,
-    delay_max: i64,
+    delay_range: Option<(i64, i64)>,
     first_write_us: i64,
     prev_report_us: i64,
     prev_played: i64,
@@ -23,8 +22,7 @@ impl Stats {
             frames_total: 0,
             xruns: 0,
             last_delay_frames: 0,
-            delay_min: i64::from(i32::MAX),
-            delay_max: 0,
+            delay_range: None,
             first_write_us: 0,
             prev_report_us: 0,
             prev_played: 0,
@@ -53,8 +51,9 @@ impl Stats {
             return;
         }
         self.last_delay_frames = delay;
-        self.delay_min = self.delay_min.min(delay);
-        self.delay_max = self.delay_max.max(delay);
+        self.delay_range = Some(self.delay_range.map_or((delay, delay), |(min, max)| {
+            (min.min(delay), max.max(delay))
+        }));
         if self.first_write_us == 0 {
             self.first_write_us = now_us;
         }
@@ -87,20 +86,23 @@ impl Stats {
         let mut s = String::new();
         let _ = write!(
             s,
-            "{} Hz/{} ch: {:.1} s total, last {wall:.1} s: {dplayed:.3} s played ({ppm:+.0} ppm), output delay {:.1} ms (min {:.1}, max {:.1}), xruns {}, duck gain {:.2}",
+            "{} Hz/{} ch: {:.1} s total, last {wall:.1} s: {dplayed:.3} s played ({ppm:+.0} ppm), output delay {:.1} ms",
             self.rate,
             channels,
             played as f64 / rate,
             self.last_delay_frames as f64 * 1000.0 / rate,
-            self.delay_min as f64 * 1000.0 / rate,
-            self.delay_max as f64 * 1000.0 / rate,
-            self.xruns,
-            gain
         );
+        if let Some((min, max)) = self.delay_range.take() {
+            let _ = write!(
+                s,
+                " (min {:.1}, max {:.1})",
+                min as f64 * 1000.0 / rate,
+                max as f64 * 1000.0 / rate,
+            );
+        }
+        let _ = write!(s, ", xruns {}, duck gain {gain:.2}", self.xruns);
         self.prev_report_us = now_us;
         self.prev_played = played;
-        self.delay_min = i64::from(i32::MAX);
-        self.delay_max = 0;
         Some(s)
     }
 }
@@ -128,7 +130,7 @@ mod tests {
             "48000 Hz/2 ch: 0.0 s total, last 10.0 s: 0.000 s played (-1000000 ppm), output delay 10.0 ms (min 10.0, max 10.0), xruns 0, duck gain 1.00"
         );
         let text = s.maybe_report(20_000_000, 2, 1.0).unwrap();
-        assert!(text.contains("min 44739242.6"), "{text}");
+        assert!(text.contains("output delay 10.0 ms, xruns 0"), "{text}");
     }
 
     #[test]

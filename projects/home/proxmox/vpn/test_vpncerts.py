@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import io
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import vpncerts
 
@@ -161,7 +164,7 @@ class LocalCaTest(unittest.TestCase):
         ).stdout
         self.assertNotIn(f"Serial Number: {issued['serial']}", before)
 
-        result = vpncerts.revoke(self.ca, self.clients, issued["serial"], self.ssl)
+        result = vpncerts.revoke(self.ca, issued["serial"], self.ssl)
         self.assertEqual(result["serial"], issued["serial"])
         after = subprocess.run(
             ["openssl", "crl", "-in", str(self.ca / "crl.pem"), "-noout", "-text"],
@@ -174,13 +177,52 @@ class LocalCaTest(unittest.TestCase):
     def test_revoke_by_p12(self):
         self._init()
         issued = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl)
-        result = vpncerts.revoke(self.ca, self.clients, issued["p12"], self.ssl)
+        result = vpncerts.revoke(self.ca, issued["p12"], self.ssl)
         self.assertEqual(result["serial"], issued["serial"])
+
+    def test_revoke_by_legacy_p12_leaves_no_temporary_files(self):
+        self._init()
+        issued = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl)
+        result = vpncerts.revoke(self.ca, issued["legacy_p12"], self.ssl)
+        self.assertEqual(result["serial"], issued["serial"])
+        self.assertEqual(list(self.ca.glob(".revoke-*")), [])
+
+    def test_a_revocation_that_was_not_pushed_can_be_pushed_again(self):
+        self._init()
+        issued = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl)
+        args = ["revoke", issued["p12"], "--ca-dir", str(self.ca),
+                "--clients-dir", str(self.clients)]
+        pushed = []
+        with mock.patch.object(vpncerts, "push_crl",
+                               side_effect=lambda pve, ca: pushed.append(
+                                   (ca / "crl.pem").read_text())), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(vpncerts.main(args), 0)
+            self.assertEqual(vpncerts.main([*args, "--pve", "192.0.2.26"]), 0)
+        self.assertEqual(len(pushed), 1)
+        text = subprocess.run(
+            ["openssl", "crl", "-noout", "-text"], input=pushed[0],
+            text=True, capture_output=True, check=True).stdout
+        self.assertEqual(text.count(f"Serial Number: {issued['serial']}"), 1)
+
+    def test_a_replaced_certificate_is_named_until_it_is_revoked(self):
+        self._init()
+        first = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl)
+        self.assertEqual(first["replaced_serial"], "")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(vpncerts.main(
+                ["issue", "bob", "--device", "laptop", "--force", "--ca-dir", str(self.ca),
+                 "--clients-dir", str(self.clients)]), 0)
+        self.assertIn(f"revoke {first['serial']}", output.getvalue())
+        vpncerts.revoke(self.ca, str(self.clients / "bob-laptop.p12"), self.ssl)
+        third = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl, force=True)
+        self.assertEqual(third["replaced_serial"], "")
 
     def test_revoke_unknown_serial_fails(self):
         self._init()
         with self.assertRaises(vpncerts.CertError):
-            vpncerts.revoke(self.ca, self.clients, "DEADBEEF", self.ssl)
+            vpncerts.revoke(self.ca, "DEADBEEF", self.ssl)
 
 
 if __name__ == "__main__":

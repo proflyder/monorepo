@@ -1,54 +1,23 @@
 use std::process::ExitCode;
-use std::time::Duration;
 
 use crate::control_config::ControlConfig;
 
-const TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_BODY: usize = 1 << 20;
 
 pub async fn run_healthcheck() -> ExitCode {
-    let config = match ControlConfig::load() {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("healthcheck: configuration: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let address = match healthcheck_address(&config.listen) {
-        Ok(address) => address,
-        Err(error) => {
-            eprintln!("healthcheck: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match check_catalog(&address, &config).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("healthcheck: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    home_probe::exit_code(check().await)
 }
 
-pub fn healthcheck_address(listen: &str) -> Result<String, String> {
-    let Some((host, port)) = crate::control_config::split_host_port(listen.trim()) else {
-        return Err(format!("invalid CONTROL_LISTEN: {listen}"));
-    };
-    let host = match host {
-        "" | "0.0.0.0" | "::" => "127.0.0.1",
-        other => other,
-    };
-    if host.contains(':') {
-        Ok(format!("http://[{host}]:{port}"))
-    } else {
-        Ok(format!("http://{host}:{port}"))
-    }
+async fn check() -> Result<(), String> {
+    let config = ControlConfig::load().map_err(|error| format!("configuration: {error}"))?;
+    let address = home_probe::loopback_url(&config.listen)?;
+    check_catalog(&address, &config).await
 }
 
 async fn check_catalog(address: &str, config: &ControlConfig) -> Result<(), String> {
     let _already_installed = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(home_probe::TIMEOUT)
         .build()
         .map_err(|_| "catalog request failed: build client".to_owned())?;
     let response = client
@@ -83,23 +52,6 @@ async fn check_catalog(address: &str, config: &ControlConfig) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn maps_wildcard_listeners_to_loopback() {
-        assert_eq!(
-            healthcheck_address("127.0.0.1:8099").expect("address"),
-            "http://127.0.0.1:8099"
-        );
-        assert_eq!(
-            healthcheck_address("0.0.0.0:8099").expect("address"),
-            "http://127.0.0.1:8099"
-        );
-        assert_eq!(
-            healthcheck_address("[::]:8099").expect("address"),
-            "http://127.0.0.1:8099"
-        );
-        assert!(healthcheck_address("8099").is_err());
-    }
 
     #[tokio::test]
     async fn probe_requires_a_json_entries_array() {

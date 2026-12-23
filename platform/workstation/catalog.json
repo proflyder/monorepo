@@ -250,7 +250,7 @@
    "consumer": "ESO → home-assistant"
   },
   "k8s/home-assistant/intercom": {
-   "purpose": "intercom signaling: phone bearer and station device token (created)",
+   "purpose": "intercom signaling: station device token; phones use their app token",
    "consumer": "ESO → home-assistant"
   },
   "k8s/home-assistant/mcp-gateway-auth": {

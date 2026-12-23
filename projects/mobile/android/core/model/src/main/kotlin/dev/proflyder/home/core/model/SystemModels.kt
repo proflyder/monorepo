@@ -123,8 +123,17 @@ data class SystemDevices(
 )
 
 data class SystemSnapshot(
-    val summary: SystemSummary,
-    val hosts: SystemHosts,
-    val cluster: KubeCluster,
-    val devices: SystemDevices,
-)
+    val summary: SystemSummary? = null,
+    val hosts: SystemHosts? = null,
+    val cluster: KubeCluster? = null,
+    val devices: SystemDevices? = null,
+) {
+    val isEmpty: Boolean get() = summary == null && hosts == null && cluster == null && devices == null
+
+    fun updatedWith(fresh: SystemSnapshot): SystemSnapshot = SystemSnapshot(
+        summary = fresh.summary ?: summary,
+        hosts = fresh.hosts ?: hosts,
+        cluster = fresh.cluster ?: cluster,
+        devices = fresh.devices ?: devices,
+    )
+}

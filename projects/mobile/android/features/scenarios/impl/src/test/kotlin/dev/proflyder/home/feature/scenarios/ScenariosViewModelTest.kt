@@ -6,8 +6,6 @@ import dev.proflyder.home.core.model.FavoriteRef
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.Scenario
 import dev.proflyder.home.core.model.ScenarioDraft
-import dev.proflyder.home.feature.scenarios.domain.RunScenario
-import dev.proflyder.home.feature.scenarios.domain.SetScenarioEnabled
 import dev.proflyder.home.feature.scenarios.presentation.ScenariosIntent
 import dev.proflyder.home.feature.scenarios.presentation.ScenariosViewModel
 import kotlinx.coroutines.Dispatchers
@@ -59,8 +57,6 @@ class ScenariosViewModelTest {
 
     private fun viewModel(repository: ScenarioRepository) = ScenariosViewModel(
         repository,
-        SetScenarioEnabled(repository),
-        RunScenario(repository),
         NoFavorites,
     )
 

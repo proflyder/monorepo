@@ -45,7 +45,6 @@ internal data class TimersUiState(
     val rows: List<TimerRow> = emptyList(),
     val form: TimerForm = TimerForm(),
     val starting: Boolean = false,
-    val busyId: String? = null,
 )
 
 internal sealed interface TimersIntent {
@@ -71,11 +70,7 @@ internal class TimersViewModel(
     private val settings: ConnectionSettingsStore,
     private val defaultLabel: String,
 ) : StateViewModel<TimersUiState, TimersIntent, TimersEvent>(TimersUiState()) {
-    private val actions = ExclusiveActions(
-        scope = viewModelScope,
-        onBusy = { id -> updateState { copy(busyId = id) } },
-        onFailure = { emit(TimersEvent.Failure(it)) },
-    )
+    private val actions = ExclusiveActions(viewModelScope) { emit(TimersEvent.Failure(it)) }
     private val startIdentity = IdempotentRequestKey<StartPayload>()
 
     private data class StartPayload(val label: String, val seconds: Long, val endpoint: String)

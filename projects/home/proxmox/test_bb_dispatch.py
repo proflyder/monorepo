@@ -375,14 +375,14 @@ class AuthorizedKeyTest(unittest.TestCase):
         )
         self.target = self.tmp / "home" / ".ssh" / "authorized_keys"
 
-    def install(self, *extra):
+    def install(self, source="192.0.2.27", command="/usr/local/bin/bb-dispatch"):
         script = (
             f'set -euo pipefail; source "{HELPER}"; '
-            f'install_authorized_key "$1" "" "$2" "$3" /usr/local/bin/bb-dispatch'
+            f'install_authorized_key "$1" "" "$2" "$3" "$4"'
         )
         return subprocess.run(
             ["bash", "-c", script, "bash", str(self.target), str(self.key),
-             "192.0.2.27", *extra],
+             source, command],
             check=False,
             capture_output=True,
             text=True,
@@ -405,6 +405,22 @@ class AuthorizedKeyTest(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("already present", second.stdout)
         self.assertEqual(len(self.target.read_text().splitlines()), 1)
+
+    def test_new_limits_replace_the_line_of_the_same_key(self):
+        self.target.parent.mkdir(parents=True)
+        other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEother+key+body admin"
+        note = f"# ssh-ed25519 {PUBKEY_BODY} old note"
+        self.target.write_text(f"{note}\nssh-ed25519 {PUBKEY_BODY} open\n{other}\n")
+        self.assertEqual(self.install().returncode, 0)
+        narrow = "/usr/local/bin/bb-dispatch --client agent-host-work"
+        result = self.install("192.0.2.28", narrow)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.target.read_text().splitlines(), [
+            note, other,
+            f'from="192.0.2.28",command="{narrow}",restrict '
+            f"ssh-ed25519 {PUBKEY_BODY} dispatch@k3s"])
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in self.target.parent.iterdir()], ["authorized_keys"])
 
     def test_second_key_is_appended_next_to_the_first(self):
         self.install()

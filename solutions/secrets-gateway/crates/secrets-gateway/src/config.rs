@@ -131,21 +131,6 @@ impl Config {
             max_list_entries,
         })
     }
-
-    pub fn healthcheck_url(&self) -> Result<String, String> {
-        let (host, port) = self
-            .listen
-            .rsplit_once(':')
-            .ok_or_else(|| format!("invalid SECRETS_GATEWAY_LISTEN: {:?}", self.listen))?;
-        let host = match host {
-            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
-            other => other,
-        };
-        if port.is_empty() {
-            return Err(format!("invalid SECRETS_GATEWAY_LISTEN: {:?}", self.listen));
-        }
-        Ok(format!("http://{host}:{port}"))
-    }
 }
 
 fn value(getenv: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
