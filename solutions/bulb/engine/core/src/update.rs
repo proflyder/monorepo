@@ -158,11 +158,18 @@ pub fn read_rejected(target: &Path) -> Option<String> {
 }
 
 #[must_use]
-pub fn auto_update_allowed(target: &Path) -> bool {
-    let Some(installed) = read_installed(target) else {
-        return false;
-    };
-    std::fs::read(target).is_ok_and(|bytes| sha256_hex(&bytes) == installed.sha256)
+pub fn release_of(target: &Path) -> Option<Installed> {
+    let installed = read_installed(target)?;
+    let bytes = std::fs::read(target).ok()?;
+    (sha256_hex(&bytes) == installed.sha256).then_some(installed)
+}
+
+#[must_use]
+pub fn running_version() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| release_of(&exe))
+        .map_or_else(|| "dev".to_owned(), |release| release.version)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -320,6 +327,7 @@ pub fn check_provenance(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
 
 pub struct Registry {
     agent: ureq::Agent,
+    base: String,
     repository: String,
     token: String,
 }
@@ -358,13 +366,14 @@ impl Registry {
         let token: Token = serde_json::from_slice(&body)?;
         Ok(Self {
             agent,
+            base: REGISTRY.to_owned(),
             repository: repository.to_owned(),
             token: token.token,
         })
     }
 
     fn get(&self, path: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
-        let url = format!("{REGISTRY}/v2/{}/{path}", self.repository);
+        let url = format!("{}/v2/{}/{path}", self.base, self.repository);
         let response = self
             .agent
             .get(&url)
@@ -398,33 +407,43 @@ impl Registry {
     }
 }
 
-pub struct Release {
-    pub tag: String,
-    pub files: Vec<(String, Vec<u8>)>,
-    pub sums: String,
+pub struct Release<'a> {
+    registry: &'a Registry,
+    tag: &'a str,
+    manifest: Manifest,
+    sums: String,
 }
 
-pub fn fetch_release(registry: &Registry, tag: &str, files: &[&str]) -> anyhow::Result<Release> {
-    let manifest = registry.manifest(tag)?;
-    let sums_layer = manifest
-        .layer(SUMS_FILE)
-        .with_context(|| format!("{tag} has no {SUMS_FILE}"))?;
-    let sums = String::from_utf8(registry.blob(sums_layer)?).context("SHA256SUMS is not UTF-8")?;
-    let mut out = Vec::new();
-    for name in files {
-        let layer = manifest
-            .layer(name)
-            .with_context(|| format!("{tag} has no {name}"))?;
-        let bytes = registry.blob(layer)?;
-        verify_artifact(&bytes, &sums, name)?;
-        check_provenance(name, &bytes)?;
-        out.push(((*name).to_owned(), bytes));
+impl<'a> Release<'a> {
+    pub fn open(registry: &'a Registry, tag: &'a str) -> anyhow::Result<Self> {
+        let manifest = registry.manifest(tag)?;
+        let sums = manifest
+            .layer(SUMS_FILE)
+            .with_context(|| format!("{tag} has no {SUMS_FILE}"))?;
+        let sums = String::from_utf8(registry.blob(sums)?).context("SHA256SUMS is not UTF-8")?;
+        Ok(Self {
+            registry,
+            tag,
+            manifest,
+            sums,
+        })
     }
-    Ok(Release {
-        tag: tag.to_owned(),
-        files: out,
-        sums,
-    })
+
+    pub fn checksum(&self, name: &str) -> anyhow::Result<String> {
+        checksum_for(&self.sums, name)
+            .with_context(|| format!("{SUMS_FILE} of {} has no entry for {name}", self.tag))
+    }
+
+    pub fn download(&self, name: &str) -> anyhow::Result<Vec<u8>> {
+        let layer = self
+            .manifest
+            .layer(name)
+            .with_context(|| format!("{} has no {name}", self.tag))?;
+        let bytes = self.registry.blob(layer)?;
+        verify_artifact(&bytes, &self.sums, name)?;
+        check_provenance(name, &bytes)?;
+        Ok(bytes)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -450,17 +469,16 @@ pub fn update_engine(target: &Path) -> anyhow::Result<Outcome> {
         Decision::Ahead => return Ok(Outcome::Ahead(tag)),
         Decision::Update => {}
     }
-    let release = fetch_release(&registry, &tag, &[ENGINE_FILE])?;
-    let (_, bytes) = &release.files[0];
+    let bytes = Release::open(&registry, &tag)?.download(ENGINE_FILE)?;
     let installed = Installed {
-        version: release.tag.clone(),
-        sha256: sha256_hex(bytes),
+        version: tag.clone(),
+        sha256: sha256_hex(&bytes),
     };
     if installed.sha256 == on_disk {
         std::fs::write(state_path(target), serde_json::to_vec_pretty(&installed)?)?;
         return Ok(Outcome::Current(tag));
     }
-    swap(target, bytes, &installed)?;
+    swap(target, &bytes, &installed)?;
     Ok(Outcome::Updated(tag))
 }
 
@@ -511,13 +529,15 @@ pub fn write_staged(
 }
 
 pub fn stage_logon_provider(installed: &Path, staging: &Path) -> anyhow::Result<Outcome> {
-    let registry = Registry::connect(LOGON_IMAGE)?;
+    stage_from(&Registry::connect(LOGON_IMAGE)?, installed, staging)
+}
+
+fn stage_from(registry: &Registry, installed: &Path, staging: &Path) -> anyhow::Result<Outcome> {
     let Some((tag, _)) = newest(&registry.tags()?) else {
         return Ok(Outcome::NoRelease);
     };
-    let release = fetch_release(&registry, &tag, &[LOGON_FILE])?;
-    let (_, bytes) = &release.files[0];
-    let sha = sha256_hex(bytes);
+    let release = Release::open(registry, &tag)?;
+    let sha = release.checksum(LOGON_FILE)?;
     let installed_sha = std::fs::read(installed).ok().map(|b| sha256_hex(&b));
     let staged: Option<Installed> = std::fs::read(staging.join(STAGED_STATE))
         .ok()
@@ -529,7 +549,7 @@ pub fn stage_logon_provider(installed: &Path, staging: &Path) -> anyhow::Result<
             write_staged(
                 staging,
                 LOGON_FILE,
-                bytes,
+                &release.download(LOGON_FILE)?,
                 &Installed {
                     version: tag.clone(),
                     sha256: sha,
@@ -630,7 +650,7 @@ pub fn spawn_auto(hours: u32, logon_provider: bool, how: Restart) {
         Ok(RunStart::Stable) => {}
         Err(e) => crate::logfile::error(&format!("probation: {e:#}")),
     }
-    let updates = auto_update_allowed(&target);
+    let updates = release_of(&target).is_some();
     if !updates {
         crate::logfile::info("running binary does not match its release record; auto-update off");
     }
@@ -815,6 +835,71 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    fn serve(dll: &[u8]) -> (Registry, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let sums = format!("{}  {LOGON_FILE}\n", sha256_hex(dll));
+        let layer = |name: &str, bytes: &[u8]| {
+            format!(
+                r#"{{"digest":"sha256:{}","annotations":{{"{TITLE_ANNOTATION}":"{name}"}}}}"#,
+                sha256_hex(bytes)
+            )
+        };
+        let manifest = format!(
+            r#"{{"layers":[{},{}]}}"#,
+            layer(SUMS_FILE, sums.as_bytes()),
+            layer(LOGON_FILE, dll)
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for sock in listener.incoming() {
+                let mut sock = sock.unwrap();
+                let mut head = [0u8; 4096];
+                let n = sock.read(&mut head).unwrap();
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                let body = match path.rsplit('/').nth(1) {
+                    Some("tags") => r#"{"tags":["0.2.4"]}"#,
+                    Some("manifests") => &manifest,
+                    _ => &sums,
+                };
+                seen.lock().unwrap().push(path);
+                write!(
+                    sock,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let registry = Registry {
+            agent: ureq::Agent::new_with_defaults(),
+            base,
+            repository: "test/logon".to_owned(),
+            token: String::new(),
+        };
+        (registry, asked)
+    }
+
+    #[test]
+    fn an_installed_logon_provider_is_not_downloaded_again() {
+        let (dir, _) = scratch("logon-current");
+        let installed = dir.join(LOGON_FILE);
+        std::fs::write(&installed, b"dll").unwrap();
+        let (registry, asked) = serve(b"dll");
+        let blob = format!("/blobs/sha256:{}", sha256_hex(b"dll"));
+        let outcome = stage_from(&registry, &installed, &dir.join("staged")).unwrap();
+        assert_eq!(outcome, Outcome::Current("0.2.4".to_owned()));
+        assert!(!asked.lock().unwrap().iter().any(|p| p.ends_with(&blob)));
+
+        std::fs::write(&installed, b"older").unwrap();
+        assert!(stage_from(&registry, &installed, &dir.join("staged")).is_err());
+        assert!(asked.lock().unwrap().iter().any(|p| p.ends_with(&blob)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn scratch(name: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("bulb-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
@@ -847,7 +932,10 @@ mod tests {
             Some(previous.clone())
         );
         for start in 1..=MAX_PROBATION_STARTS {
-            assert_eq!(begin_run(&target, SESSION).unwrap(), RunStart::Probation(start));
+            assert_eq!(
+                begin_run(&target, SESSION).unwrap(),
+                RunStart::Probation(start)
+            );
         }
         assert_eq!(
             begin_run(&target, SESSION).unwrap(),
@@ -901,14 +989,14 @@ mod tests {
     }
 
     #[test]
-    fn auto_update_needs_a_matching_release_record() {
+    fn a_release_is_known_only_while_the_file_matches_its_record() {
         let (dir, target) = scratch("devbuild");
         std::fs::write(&target, b"local build").unwrap();
-        assert!(!auto_update_allowed(&target));
-        record(&target, "0.1.6", b"released");
-        assert!(auto_update_allowed(&target));
+        assert_eq!(release_of(&target), None);
+        let release = record(&target, "0.1.6", b"released");
+        assert_eq!(release_of(&target), Some(release));
         std::fs::write(&target, b"local build").unwrap();
-        assert!(!auto_update_allowed(&target));
+        assert_eq!(release_of(&target), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

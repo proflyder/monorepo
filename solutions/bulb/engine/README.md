@@ -98,7 +98,7 @@ Before replacing the exe and before staging a DLL, each file goes through `attes
 
 The crypto provider is our own `ring`-based `RingProvider`, not aws-lc, so the zig cross-build for Windows needs no C/asm dependencies. It does not verify prehashed signatures; DSSE, Rekor and the X.509 chain sign raw data. Fulcio/Rekor key rotation means updating `sigstore-verify`. `testdata/attestation-bulb-engine-0.1.63.json` is a real API response; tests tamper with payload, signature, digest, name, SAN and Build Config URI.
 
-`update.logon_provider = true` (only on the machine with the logon provider): the same loop downloads and checks `HomeKompLogon.dll` from `ghcr.io/proflyder/windows-logon-provider` and, if it differs from the installed one, puts it in `C:\ProgramData\Home\KompLogon\staged` with `staged.json`. There is no hot swap because LogonUI holds the DLL; the `HomeKompLogonApplyStaged` task (SYSTEM, at boot) installs it. The macOS build is not published and does not update itself.
+`update.logon_provider = true` (only on the machine with the logon provider): the same loop reads `SHA256SUMS` of the newest `ghcr.io/proflyder/windows-logon-provider` release and, if its `HomeKompLogon.dll` is neither installed nor staged, downloads and checks the DLL and puts it in `C:\ProgramData\Home\KompLogon\staged` with `staged.json`. There is no hot swap because LogonUI holds the DLL; the `HomeKompLogonApplyStaged` task (SYSTEM, at boot) installs it. The macOS build is not published and does not update itself.
 
 ## Configuration
 

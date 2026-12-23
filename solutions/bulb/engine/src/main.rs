@@ -239,7 +239,7 @@ fn main() -> std::process::ExitCode {
     });
     logfile::info(&format!(
         "start {} {}",
-        env!("CARGO_PKG_VERSION"),
+        update::running_version(),
         std::env::args().skip(1).collect::<Vec<_>>().join(" ")
     ));
     match dispatch(cli.config, command) {
