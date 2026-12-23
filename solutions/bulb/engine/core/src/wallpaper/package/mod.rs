@@ -9,6 +9,7 @@ use crate::render::{pipeline_with, uniform};
 use crate::stage::Viewport;
 use manifest::{FIRST_INPUT_BINDING, Format, Image, Input, Package};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 use wgpu as w;
 use wgpu::util::DeviceExt;
@@ -81,7 +82,7 @@ struct Sized {
 struct View {
     device: w::Device,
     format: w::TextureFormat,
-    generation: u64,
+    package: Arc<Package>,
     wallpaper: Uniform,
     params: w::Buffer,
     params_data: Vec<u8>,
@@ -170,8 +171,7 @@ fn create_texture(device: &w::Device, image: &Image) -> (w::Texture, w::TextureV
 fn build_view(
     device: &w::Device,
     format: w::TextureFormat,
-    package: &Package,
-    generation: u64,
+    package: &Arc<Package>,
 ) -> anyhow::Result<View> {
     let scope = device.push_error_scope(w::ErrorFilter::Validation);
     let mut passes = Vec::new();
@@ -213,7 +213,7 @@ fn build_view(
     let view = View {
         device: device.clone(),
         format,
-        generation,
+        package: package.clone(),
         wallpaper: Uniform::new(device, size_of::<ShaderUniform>() as u64, "package"),
         params: uniform(device, params_data.len() as u64, "package params"),
         params_data,
@@ -236,8 +236,8 @@ fn scaled(size: (u32, u32), scale: f32) -> (u32, u32) {
     (s(size.0), s(size.1))
 }
 
-fn build_sized(view: &View, package: &Package, size: (u32, u32)) -> anyhow::Result<Sized> {
-    let device = &view.device;
+fn build_sized(view: &View, size: (u32, u32)) -> anyhow::Result<Sized> {
+    let (device, package) = (&view.device, &*view.package);
     let scope = device.push_error_scope(w::ErrorFilter::Validation);
     let targets: Vec<Target> = package
         .targets
@@ -351,7 +351,7 @@ fn read_view(target: &Target, parity: usize) -> &w::TextureView {
 
 pub struct PackageWallpaper {
     selector: String,
-    package: Package,
+    package: Arc<Package>,
     generation: u64,
     stamp: Fingerprint,
     steps: u32,
@@ -375,7 +375,7 @@ impl PackageWallpaper {
         ));
         Ok(Self {
             selector: selector.to_owned(),
-            package,
+            package: Arc::new(package),
             generation: 0,
             stamp,
             steps: 0,
@@ -402,7 +402,7 @@ impl PackageWallpaper {
         match manifest::load(&self.package.dir) {
             Ok(package) => {
                 crate::logfile::say(&format!("wallpaper package {:?} reloaded", package.title));
-                self.package = package;
+                self.package = Arc::new(package);
                 self.generation += 1;
                 true
             }
@@ -416,22 +416,25 @@ impl PackageWallpaper {
         }
     }
 
-    fn refresh(&mut self, slot: usize) {
-        let generation = self.generation;
+    fn refresh(&mut self, slot: usize, size: (u32, u32)) {
         let Some(view) = self.views.get_mut(slot) else {
             return;
         };
-        if view.generation == generation {
+        if Arc::ptr_eq(&view.package, &self.package) {
             return;
         }
-        match build_view(&view.device, view.format, &self.package, generation) {
+        let fresh = build_view(&view.device, view.format, &self.package).and_then(|mut fresh| {
+            fresh.sized = Some(build_sized(&fresh, size)?);
+            Ok(fresh)
+        });
+        match fresh {
             Ok(fresh) => *view = fresh,
             Err(e) => {
                 crate::logfile::error(&format!(
                     "wallpaper package {}: {e:#}, keeping the previous version",
                     self.package.dir.display()
                 ));
-                view.generation = generation;
+                self.package = view.package.clone();
             }
         }
     }
@@ -454,7 +457,7 @@ impl Wallpaper for PackageWallpaper {
     }
 
     fn attach(&mut self, device: &w::Device, format: w::TextureFormat) -> anyhow::Result<usize> {
-        let view = build_view(device, format, &self.package, self.generation)?;
+        let view = build_view(device, format, &self.package)?;
         Ok(self.views.insert(view))
     }
 
@@ -480,15 +483,15 @@ impl Wallpaper for PackageWallpaper {
         encoder: &mut w::CommandEncoder,
         frame: &FrameContext,
     ) {
-        self.refresh(slot);
+        let size = (frame.viewport.width.max(1), frame.viewport.height.max(1));
+        self.refresh(slot, size);
         let accent = self.accent();
-        let package = &self.package;
         let Some(view) = self.views.get_mut(slot) else {
             return;
         };
-        let size = (frame.viewport.width.max(1), frame.viewport.height.max(1));
+        let package = view.package.clone();
         if view.sized.as_ref().is_none_or(|s| s.size != size) {
-            match build_sized(view, package, size) {
+            match build_sized(view, size) {
                 Ok(sized) => view.sized = Some(sized),
                 Err(e) => {
                     crate::logfile::error(&format!(

@@ -39,7 +39,7 @@ CARGO_TARGET_DIR=target node build.cjs
 
 PowerShell: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. The variable is required: Cargo in the monorepo writes to the root `target/`, while `build.cjs` reads `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Output goes to `dist/` (ignored by Git): `Bulb-Player.html` (offline player), `Bulb-View.html` (transparent widget for a WebView), `bulb.mjs` (ES module with embedded Wasm and GLSL), compiled GLSL.
 
-After changing `shaders/*.wgsl`, rebuild and copy the GLSL from `dist/` into `android/src/main/assets/bulb/`. That directory is the only generated GLSL in Git, and the wallpaper build reads it too. `naga-cli` 31.0.1 and the `naga` 31.0.1 crate (`back::glsl`, ES 300, default options) produce identical bytes.
+After changing `shaders/*.wgsl`, run `BULB_WRITE_GLSL=1 cargo test -p bulb-wallpaper glsl` from the repository root: it writes the GLSL into `android/src/main/assets/bulb/`. Without the variable the same test fails when the files differ. That directory is the only generated GLSL in Git, and the wallpaper build reads it too. `naga-cli` 31.0.1 and the `naga` 31.0.1 crate (`back::glsl`, ES 300, default options) produce identical bytes.
 
 Browser checks (need `playwright-core@1.66.0` and Chrome; they test software WebGL2 output, not display frames):
 
@@ -73,14 +73,14 @@ Sixteen `vec4<f32>`. `bulb_sample` and `Scene::sample` return it; it is binding 
 
 | vec4 | Floats | Content |
 |---|---|---|
-| 0 | 0–3 | aspect, flow phase, smoothed response 0.01–1.00 (Web multiplies by intensity), alpha (1 in the core; Web multiplies by opacity) |
+| 0 | 0–3 | aspect, flow phase (wrapped at 200π), smoothed response 0.01–1.00 (Web multiplies by intensity), alpha (1 in the core; Web multiplies by opacity) |
 | 1 | 4–7 | low, body, air, energy |
 | 2 | 8–11 | tone, brightness, section × drive, high accent |
 | 3 | 12–15 | left and right entry envelopes, trail weight, palette angle (rad) |
 | 4–10 | 16–43 | up to seven trails: position along the path, strength, direction, width |
 | 11 | 44–47 | size pulse, 0 (so the trail loop skips it), reflections strength, unused |
 | 12–14 | 48–59 | cold, warm and middle colours in display-encoded 0..1; the `w` slots carry low, mid and high deltas |
-| 15 | 60–63 | rays code 0.5 + 0.5 × rays, glow, clarity (all from `Look`), far-layer phase |
+| 15 | 60–63 | rays code 0.5 + 0.5 × rays, glow, clarity (all from `Look`), far-layer phase (wrapped at 200π) |
 
 `bulb_spill` copies the block, writes `cx, cy, radius, aspect` (target NDC, radius in half-heights) into vec4 4 and zeroes vec4 5–10.
 
@@ -104,7 +104,7 @@ At 100% the scene draws straight into the surface. At other scales an extra text
 
 ### Core (`src/`)
 
-- `lib.rs`: call `Scene::push` exactly once per 10 ms, never per display frame. Smoothing runs at the audio step rate with fixed 12/32-step constants, not in `render()`. `slope` is the ratio of the initial slope to the linear one: one rational curve without a knee, k = 1 is exactly linear. Local reference levels keep contrast on compressed masters. Drum phrasing shifts the flow through a decaying integrated impulse, so a new attack does not jerk the orientation. The back layer moves on its own clock driven by spectral flux. `sample` only reads: for interpolation pass the frame `ceil(t*100)`. All live trails are kept; the eight strongest go to the pixel shader. Palette hue rotates around the neutral axis once per view; restore the base RGB triples before every call so grey stays grey.
+- `lib.rs`: call `Scene::push` exactly once per 10 ms, never per display frame. Phases accumulate and `sample` takes time in `f64`; the `f32` snapshot gets them modulo 200π, so every shader rate of `t` and `slow` must be a multiple of 0.01 (a unit test reads the shaders). Smoothing runs at the audio step rate with fixed 12/32-step constants, not in `render()`. `slope` is the ratio of the initial slope to the linear one: one rational curve without a knee, k = 1 is exactly linear. Local reference levels keep contrast on compressed masters. Drum phrasing shifts the flow through a decaying integrated impulse, so a new attack does not jerk the orientation. The back layer moves on its own clock driven by spectral flux. `sample` only reads: for interpolation pass the frame `ceil(t*100)`. All live trails are kept; the eight strongest go to the pixel shader. Palette hue rotates around the neutral axis once per view; restore the base RGB triples before every call so grey stays grey.
 - `audio.rs`: causal stereo analysis, 10 ms step, no allocation in `push`/`hop`. The host recreates the analyzer on stream breaks. One complex FFT of L+iR: opposite bins cancel the cross terms, so anti-phase stereo bass survives; the periodic Hann window has a square sum of 3N/8. Band powers integrate fractional edge bins, including bands narrower than one bin. The tempo grid (phase in cycles, period in steps) is advisory: the beat detector never waits for it and it never creates beats. Lag peaks use overlap-normalised correlation, phase is fitted within ±30 ms, and the current period wins between competing harmonics. Ignore phase below confidence 0.65. `level()` is the absolute level of the last step, independent of the adaptive reference. A 500 ms kick with a 45 ms decay spends exactly 180 ms below the gate: the grid hides at once, but interval evidence survives pauses under one second.
 - `ffi.rs`: data-only interface. `unsafe` contracts: `bulb_pcm` reads `frames * channels` aligned floats; `bulb_controls` reads 10; `bulb_latest` writes into aligned, valid, non-overlapping arrays; `bulb_sample` writes 64 aligned floats.
 - `study.rs`: the 12-second test étude; frame stamps are right edges.

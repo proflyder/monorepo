@@ -125,7 +125,7 @@ inputs = ["trail"]
 
 `canvas_uv(pos)` converts `@builtin(position)` into the pass target's UV. Load-time checks: no extra manifest fields, names are WGSL identifiers not taken by the prelude, paths stay inside the package, the pass graph is valid, every shader passes the naga parser and validator. Any error is logged and the screen gets the default wallpaper; the engine never crashes. A GPU pipeline failure falls back through the `attach` error.
 
-Hot reload: once a second the engine compares size and mtime of package files (two levels deep). A change reloads the package and rebuilds GPU resources before the next frame; an invalid new version keeps the old one.
+Hot reload: once a second the engine compares size and mtime of package files (two levels deep). A change reloads the package and rebuilds GPU resources before the next frame; an invalid new version, including one the GPU rejects, keeps the old one.
 
 Tests: `core/tests/packages.rs` (`//solutions/bulb/engine/core:package_test`): deterministic snapshots of both examples, fallback on broken packages, feedback accumulation over 90 frames, reload. Snapshot tests skip without a GPU.
 

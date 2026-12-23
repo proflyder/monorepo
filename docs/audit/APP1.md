@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-07. An invalid shader in a hot-reloaded package can crash the engine instead of keeping the old version
-
-- P2, bug, size S
-- Where: `engine/core/src/wallpaper/package/mod.rs:405`, `engine/core/src/wallpaper/package/mod.rs:427`, `engine/core/src/wallpaper/package/mod.rs:491`
-- Problem: `reload_if_changed` replaces `self.package` as soon as the manifest loads. If wgpu then rejects the pipelines, `refresh` keeps the old `View` and logs "keeping the previous version", but `encode` and `build_sized` draw the old view by the new package's pass, target and texture lists. A new package with one more pass or target indexes past the old arrays and panics; with equal counts the bindings can be wrong.
-- Fix: store the package that built the view in the view (`Arc<Package>`) and draw from it. Add a reload test with that package. S
-
 ## APP1-08. Local audio adapts about three times slower than the constants say
 
 - P3, bug, size S
