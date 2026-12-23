@@ -19,3 +19,11 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 - Left open: the corrected check reports 83 comments in four deploy and publish scripts of other modules. It goes in after they are removed.
+
+## CI1-24. An error text in `resolve.sh` still describes image promotion
+
+- P3, docs, size S
+- Where: `platform/deploy/resolve.sh:43`
+- Problem: With `DEPLOY_NO_BUILD=1` and no binary the message says that `deploy-home` passes a binary from a promoted image. Promotion is gone since decision 79.
+- Fix: S. Say that `HOME_DEPLOY` must point at a built binary.
+- Left open: the file is an input of every service image, so this text alone would release eleven units. Change it with the next edit under `platform/deploy/`.
