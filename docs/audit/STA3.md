@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `P/` are under `projects/station/pulsar/`, paths starting with `G/` are under `projects/station/ble-gateway/crates/ble-gateway/src/`.
 
-## STA3-08. The installer copies wake word models without their thresholds
-
-- P3, bug, size S
-- Where: `P/installer/src/deploy.rs:436`, `P/satellite/crates/pulsar-wake-events/src/contract.rs:321`
-- Problem: Only `*.tflite` files are copied. Pulsar reads the cutoff and window from `<stem>.json` and falls back to 0.9/10 without a message to the installer user. A model tuned for other values (the active profile uses 0.88/8) runs with the defaults on a new speaker, or with the manifest of the previous model on an old one.
-- Fix: Copy the model and its manifest as a pair, and fail if the manifest is missing. S
-
 ## STA3-09. Model deploy checks a recorder lock that nobody creates
 
 - P3, bug, size S
@@ -31,13 +24,6 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Where: `projects/station/tools/voice-recorder/README.md:59`, `projects/station/tools/voice-recorder/server.py:83`, `projects/station/tools/wakeword-personalize/README.md:321`, `projects/station/tools/wakeword-personalize/README.md:324`, `docs/WAKE-WORD.md:40`, `projects/station/tools/wakeword-personalize/deploy.py:60`, `projects/station/ble-gateway/README.md:199`, `projects/station/ble-gateway/README.md:213`
 - Problem: The recorder README asks for a table row labelled `SSH password`, but the parser accepts only the Russian label, so the password fallback always fails. The wake word README says local endpointing must be re-enabled after a deploy, but the `local_endpointing=` key survives it, and it names a log directory the script does not use. The gateway README links to a section with another title and names `onboot.sh` in `/data/quasar`; the file is in `/system/vendor/quasar`.
 - Fix: Correct the statements; rename the recorder field to an English label in both places. S
-
-## STA3-15. Two documents name v28 as the running wake word model
-
-- P3, docs, size S
-- Where: `P/RICARDO.md:44`, `P/satellite/wakewords/README.md:8`, `docs/WAKE-WORD.md:9`
-- Problem: Both say the station runs v28. `WAKE-WORD.md` says v32 has been active since 2026-12-18.
-- Fix: Remove the version from both files and link to `WAKE-WORD.md`. S
 
 ## STA3-16. Leftover files and duplicated deploy logic
 
@@ -66,13 +52,6 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Where: `projects/station/configs/station-applied/yandex-block.sh:60`, `projects/station/configs/station-applied/chrony.conf:1`, `projects/station/manifest.yaml:270`
 - Problem: The script embeds its own copy of the file with an extra comment line. When it repairs the stock configuration, the result differs from the reference file, and `station-audit` shows a drift that is not real.
 - Fix: Keep one copy on the device and let the script copy it, as it already does for `launch.json`. S
-
-## STA3-20. One slow client blocks the metrics endpoint
-
-- P3, bug, size S
-- Where: `P/satellite/crates/pulsar-metrics/src/http.rs:23`, `P/satellite/crates/pulsar-metrics/src/http.rs:42`
-- Problem: A single thread handles one connection at a time, and the timeout applies to each read, not to the request. A client that sends one byte just under the timeout holds the endpoint until 8192 bytes have arrived. Scrapes fail meanwhile and `StationDown` can fire for a healthy station.
-- Fix: Add a total deadline of a few seconds per request. S
 
 ## STA3-21. `dump-station.sh` targets a real-looking LAN address by default
 

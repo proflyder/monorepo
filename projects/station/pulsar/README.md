@@ -588,7 +588,7 @@ yields `bazel-bin/projects/station/pulsar/satellite/pulsar` (stripped) and `puls
 copy them to `satellite/build/<arch>/`. `--version` prints the version from `VERSION` passed via
 `--define=pulsar_version`.
 
-For the Ricardo profile put the model in `satellite/wakewords/ru_ricardo_mww.tflite` (instructions
+For the Ricardo profile put the model and its manifest in `satellite/wakewords/ru_ricardo_mww.{tflite,json}` (instructions
 and SHA-256 in `satellite/wakewords/README.md`). The installer copies it to
 `/data/pulsar/wakewords/` with a hash check.
 

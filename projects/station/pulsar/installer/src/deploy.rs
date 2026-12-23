@@ -438,6 +438,63 @@ pub fn deploy_files(
     (changed, sup_changed, true)
 }
 
+fn deploy_wake_model(adb: &mut dyn Adb, dir: &Path, s: &str, model: &str, ui: &mut Ui) -> bool {
+    let manifest = Path::new(model)
+        .with_extension("json")
+        .to_string_lossy()
+        .into_owned();
+    let mut files = Vec::new();
+    for name in [model, &manifest] {
+        let src = dir.join(name);
+        let want = sha256_file(&src);
+        if want.is_empty() {
+            ui.error(&format!("{s}: cannot read {}", src.display()));
+            return false;
+        }
+        files.push((src, format!("{DATA_DIR}/wakewords/{name}"), want));
+    }
+    let current = files.iter().all(|(_, dst, want)| {
+        let have = adb
+            .sh(s, &format!("[ -f {dst} ] && sha256sum {dst}"))
+            .unwrap_or_default();
+        first_field(&have) == *want
+    });
+    if current {
+        return true;
+    }
+    if adb
+        .sh_to(ui.out, s, &format!("mkdir -p {DATA_DIR}/wakewords"))
+        .is_err()
+    {
+        return false;
+    }
+    for (src, dst, want) in &files {
+        if adb.push(s, src, &format!("{dst}.new")).is_err() {
+            return false;
+        }
+        let got = adb
+            .sh(s, &format!("sha256sum {dst}.new"))
+            .unwrap_or_default();
+        if first_field(&got) != *want {
+            let _ = adb.sh_to(ui.out, s, &format!("rm -f {dst}.new"));
+            ui.error(&format!("{s}: wake model push corrupted (sha256 mismatch)"));
+            return false;
+        }
+    }
+    let moves: Vec<String> = files
+        .iter()
+        .map(|(_, dst, _)| format!("chmod 644 {dst}.new && mv {dst}.new {dst}"))
+        .collect();
+    if adb
+        .sh_to(ui.out, s, &format!("{} && sync", moves.join(" && ")))
+        .is_err()
+    {
+        return false;
+    }
+    ui.line(&format!("wake model {model} copied"));
+    true
+}
+
 fn deploy_wake_models(adb: &mut dyn Adb, root: &Path, s: &str, ui: &mut Ui) -> bool {
     let dir = root.join("satellite").join("wakewords");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -456,47 +513,9 @@ fn deploy_wake_models(adb: &mut dyn Adb, root: &Path, s: &str, ui: &mut Ui) -> b
     names.sort();
     for name in names {
         found = true;
-        let src = dir.join(&name);
-        let dst = format!("{DATA_DIR}/wakewords/{name}");
-        let want = sha256_file(&src);
-        if want.is_empty() {
-            ui.error(&format!("{s}: cannot read {}", src.display()));
+        if !deploy_wake_model(adb, &dir, s, &name, ui) {
             return false;
         }
-        let have = adb
-            .sh(s, &format!("[ -f {dst} ] && sha256sum {dst}"))
-            .unwrap_or_default();
-        if first_field(&have) == want {
-            continue;
-        }
-        if adb
-            .sh_to(ui.out, s, &format!("mkdir -p {DATA_DIR}/wakewords"))
-            .is_err()
-        {
-            return false;
-        }
-        if adb.push(s, &src, &format!("{dst}.new")).is_err() {
-            return false;
-        }
-        let got = adb
-            .sh(s, &format!("sha256sum {dst}.new"))
-            .unwrap_or_default();
-        if first_field(&got) != want {
-            let _ = adb.sh_to(ui.out, s, &format!("rm -f {dst}.new"));
-            ui.error(&format!("{s}: wake model push corrupted (sha256 mismatch)"));
-            return false;
-        }
-        if adb
-            .sh_to(
-                ui.out,
-                s,
-                &format!("chmod 644 {dst}.new && mv {dst}.new {dst} && sync"),
-            )
-            .is_err()
-        {
-            return false;
-        }
-        ui.line(&format!("wake model {name} copied"));
     }
     if !found {
         ui.line("satellite/wakewords has no *.tflite: no wake-word model copied");

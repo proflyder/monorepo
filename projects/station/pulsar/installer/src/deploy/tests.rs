@@ -72,6 +72,9 @@ impl Fake {
             "/data/pulsar/wakewords/ru_ricardo_mww.tflite.new" => {
                 self.root.join("satellite/wakewords/ru_ricardo_mww.tflite")
             }
+            "/data/pulsar/wakewords/ru_ricardo_mww.json.new" => {
+                self.root.join("satellite/wakewords/ru_ricardo_mww.json")
+            }
             "/data/pulsar/zigbee-coordinator.ybl.new" => {
                 self.root.join("radio/out/zigbee-coordinator.ybl")
             }
@@ -202,6 +205,7 @@ fn make_root(dir: &Path) -> PathBuf {
     w(sat.join("deploy/ctl.sh"), "#!/bin/sh\nctl\n");
     w(sat.join("deploy/asound.conf"), "pcm.dmix {}\n");
     w(sat.join("wakewords/ru_ricardo_mww.tflite"), "wake model\n");
+    w(sat.join("wakewords/ru_ricardo_mww.json"), "{}\n");
     w(
         root.join("radio/out/zigbee-coordinator.ybl"),
         "coordinator\n",
@@ -336,6 +340,23 @@ fn deploy_with_ssh_matches_go_golden() {
     );
     assert_eq!(note, g["note"].as_str().unwrap());
     assert_eq!(lost, g["lost"].as_bool().unwrap());
+}
+
+#[test]
+fn a_wake_model_without_its_manifest_stops_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = make_root(dir.path());
+    std::fs::remove_file(root.join("satellite/wakewords/ru_ricardo_mww.json")).unwrap();
+    let mut fake = Fake::new(&root, false, "#!/bin/sh\n");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut ui = Ui {
+        out: &mut out,
+        err: &mut err,
+    };
+    assert!(!deploy_wake_models(&mut fake, &root, "adb-1", &mut ui));
+    assert!(fake.calls.is_empty());
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("ru_ricardo_mww.json"), "{err}");
 }
 
 fn run_boot(fake: &mut Fake) -> (String, bool, bool, String) {
