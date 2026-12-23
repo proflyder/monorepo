@@ -1,22 +1,32 @@
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use home_proto::SchedulerClient;
 use home_proto::v1::{AckOutcome as ProtoOutcome, EnqueueTaskRequest, ListDueEventsRequest};
+use home_proto::{SchedulerClient, SchedulerError};
 use home_worker::{Ack, AckOutcome, Event, Handler, LeaseRequest, Outcome, Queue, QueueError};
 
 use super::{HaAnnouncer, ProfileReader, TokenProvider};
 use crate::domain::announce::with_stale_prefix;
 use crate::domain::clock::Clock;
 use crate::domain::profile::Profile;
-use crate::domain::queue_payload::{self, AnnouncePayload, TASK_TYPE};
+use crate::domain::queue_payload::{
+    self, AnnouncePayload, PendingResult, RESULT_QUEUE, RESULT_TASK_TYPE, TASK_TYPE,
+};
 use crate::domain::sanitize::trim_space;
 
 pub const LEASE_SECONDS: i32 = 120;
 pub const STALE_AFTER: Duration = Duration::from_secs(120);
 pub const BUSY_GRACE: Duration = Duration::from_secs(10);
+const ENQUEUE_ATTEMPTS: u32 = 3;
+const ENQUEUE_PAUSE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enqueued {
+    Stored,
+    Unknown,
+    Refused,
+}
 
 pub struct SchedulerAccess {
     url: String,
@@ -46,7 +56,7 @@ impl SchedulerAccess {
         }
     }
 
-    fn client(&self) -> Result<SchedulerClient, home_proto::SchedulerError> {
+    fn client(&self) -> Result<SchedulerClient, SchedulerError> {
         let token = (self.token)();
         let cached_client = {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
@@ -106,29 +116,71 @@ impl Producer {
         profile: Profile,
         thread_id: &str,
         seq: &str,
-        created_unix: Option<i64>,
-    ) -> bool {
-        if !self.enabled || speech.is_empty() {
-            return false;
-        }
+    ) -> Enqueued {
         let now = self.clock.now().unix_timestamp();
-        let created = created_unix.unwrap_or(now);
-        let payload = AnnouncePayload::new(speech, profile.as_str(), thread_id, seq, created);
+        let payload = AnnouncePayload::new(speech, profile.as_str(), thread_id, seq, now);
         let Ok(payload_json) = payload.encode() else {
-            return false;
+            return Enqueued::Refused;
         };
-        let Ok(client) = self.access.client() else {
-            return false;
-        };
-        let request = EnqueueTaskRequest {
+        self.store(EnqueueTaskRequest {
             task_type: TASK_TYPE.to_owned(),
             payload_json,
             run_at_unix: now,
             queue: queue_payload::queue_name(profile.as_str()),
             idempotency_key: queue_payload::idempotency_key(thread_id, seq),
             ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn remember(&self, pending: &PendingResult, resume_after: Duration) -> Enqueued {
+        let delay = i64::try_from(resume_after.as_secs()).unwrap_or(i64::MAX);
+        let run_at = self.clock.now().unix_timestamp().saturating_add(delay);
+        let Ok(payload_json) = serde_json::to_string(pending) else {
+            return Enqueued::Refused;
         };
-        client.enqueue_task(request).await.is_ok()
+        self.store(EnqueueTaskRequest {
+            task_type: RESULT_TASK_TYPE.to_owned(),
+            payload_json,
+            run_at_unix: run_at,
+            queue: RESULT_QUEUE.to_owned(),
+            idempotency_key: format!("voice-result:{}:{run_at}", pending.key()),
+            ..Default::default()
+        })
+        .await
+    }
+
+    async fn store(&self, request: EnqueueTaskRequest) -> Enqueued {
+        if !self.enabled {
+            return Enqueued::Refused;
+        }
+        let mut may_be_stored = false;
+        for attempt in 1..=ENQUEUE_ATTEMPTS {
+            let Ok(client) = self.access.client() else {
+                break;
+            };
+            match client.enqueue_task(request.clone()).await {
+                Ok(_) => return Enqueued::Stored,
+                Err(SchedulerError::Rpc { code, .. }) if code.as_str() == "already_exists" => {
+                    return Enqueued::Stored;
+                }
+                Err(error) if error.is_transient() => {
+                    may_be_stored |= !matches!(
+                        &error,
+                        SchedulerError::Rpc { code, .. } if code.as_str() == "unavailable"
+                    );
+                }
+                Err(_) => break,
+            }
+            if attempt < ENQUEUE_ATTEMPTS {
+                tokio::time::sleep(ENQUEUE_PAUSE).await;
+            }
+        }
+        if may_be_stored {
+            Enqueued::Unknown
+        } else {
+            Enqueued::Refused
+        }
     }
 }
 
@@ -233,8 +285,10 @@ impl Station {
 
     async fn free(&self) -> bool {
         let satellite = self.profile.state(&self.satellite).await;
-        let media = self.profile.state(&self.media_player).await;
-        let idle = station_idle(satellite.as_deref(), media.as_deref());
+        let idle = satellite.as_deref() == Some("idle") && {
+            let media = self.profile.state(&self.media_player).await;
+            media_free(media.as_deref())
+        };
         let mut announced = self.last_announcement();
         let Some(last) = announced.as_mut() else {
             return idle;
@@ -251,23 +305,33 @@ impl Station {
     }
 }
 
-pub struct StationGate {
+#[derive(Clone)]
+pub struct AnnouncementQueue {
+    queue: SchedulerQueue,
     station: Arc<Station>,
-    expected: Profile,
 }
 
-impl StationGate {
+impl AnnouncementQueue {
     #[must_use]
-    pub fn new(station: Arc<Station>, expected: Profile) -> Self {
-        Self { station, expected }
+    pub fn new(queue: SchedulerQueue, station: Arc<Station>) -> Self {
+        Self { queue, station }
     }
 }
 
-impl home_worker::Gate for StationGate {
-    fn ready(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-        Box::pin(async move {
-            self.station.profile.fetch().await == Some(self.expected) && self.station.free().await
-        })
+impl Queue for AnnouncementQueue {
+    async fn lease(&self, mut request: LeaseRequest) -> Result<Vec<Event>, QueueError> {
+        if !self.station.free().await {
+            return Ok(Vec::new());
+        }
+        let Some(profile) = self.station.profile.fetch().await else {
+            return Ok(Vec::new());
+        };
+        request.queue = queue_payload::queue_name(profile.as_str());
+        self.queue.lease(request).await
+    }
+
+    async fn ack(&self, ack: Ack) -> Result<(), QueueError> {
+        self.queue.ack(ack).await
     }
 }
 
@@ -325,31 +389,15 @@ impl Handler for AnnouncementHandler {
     }
 }
 
-#[must_use]
-pub fn station_idle(satellite: Option<&str>, media: Option<&str>) -> bool {
-    let Some(satellite) = satellite else {
-        return false;
-    };
-    if satellite.is_empty() || satellite == "unknown" || satellite == "unavailable" {
-        return false;
-    }
-    if satellite != "idle" {
-        return false;
-    }
-    let Some(media) = media else {
-        return false;
-    };
-    if media.is_empty() || media == "unknown" || media == "unavailable" {
-        return false;
-    }
-    media != "announcing"
+fn media_free(media: Option<&str>) -> bool {
+    media.is_some_and(|media| !matches!(media, "" | "unknown" | "unavailable" | "announcing"))
 }
 
 #[must_use]
-pub fn lease_request(consumer_id: &str, profile: Profile) -> LeaseRequest {
+pub fn lease_request(consumer_id: &str) -> LeaseRequest {
     LeaseRequest {
         consumer_id: consumer_id.to_owned(),
-        queue: queue_payload::queue_name(profile.as_str()),
+        queue: String::new(),
         lease_seconds: LEASE_SECONDS,
         limit: 1,
     }
@@ -363,13 +411,15 @@ mod tests {
     use axum::extract::{Path, State};
     use axum::routing::{get, post};
     use axum::{Json, Router};
-    use home_worker::{Action, Event, Gate as _, Handler as _, Outcome, Source};
+    use home_worker::{Action, Event, Handler as _, Outcome, Queue as _, Source};
     use serde_json::{Value, json};
 
-    use super::{AnnouncementHandler, STALE_AFTER, Station, StationGate, station_idle};
+    use super::{
+        AnnouncementHandler, AnnouncementQueue, STALE_AFTER, SchedulerAccess, SchedulerQueue,
+        Station, lease_request, media_free,
+    };
     use crate::domain::announce::with_stale_prefix;
     use crate::domain::clock::SystemClock;
-    use crate::domain::profile::Profile;
     use crate::domain::queue_payload::{AnnouncePayload, TASK_TYPE};
     use crate::services::{HaAccess, HaAnnouncer, ProfileReader};
 
@@ -384,12 +434,38 @@ mod tests {
         Json(json!({"entity_id": entity, "state": state}))
     }
 
-    async fn station(satellite: Satellite, grace: Duration) -> (AnnouncementHandler, StationGate) {
+    #[derive(Clone)]
+    struct Leases(AnnouncementQueue, Arc<Mutex<Vec<String>>>);
+
+    impl Leases {
+        async fn ready(&self) -> bool {
+            let before = self.1.lock().expect("lock").len();
+            let events = self
+                .0
+                .lease(lease_request("consumer"))
+                .await
+                .expect("lease");
+            assert!(events.is_empty());
+            self.1.lock().expect("lock").len() > before
+        }
+    }
+
+    async fn station(satellite: Satellite, grace: Duration) -> (AnnouncementHandler, Leases) {
+        let queues = Arc::new(Mutex::new(Vec::new()));
+        let leased = Arc::clone(&queues);
         let app = Router::new()
             .route("/api/states/{entity}", get(entity))
             .route(
                 "/api/services/script/turn_on",
                 post(|| async { Json(json!([])) }),
+            )
+            .route(
+                "/home.v1.SchedulerService/ListDueEvents",
+                post(move |Json(body): Json<Value>| {
+                    let queue = body["queue"].as_str().expect("queue").to_owned();
+                    leased.lock().expect("lock").push(queue);
+                    async { Json(json!({})) }
+                }),
             )
             .with_state(satellite);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -412,6 +488,11 @@ mod tests {
             Station::new(profile, "assist_satellite.station", "media_player.station")
                 .with_busy_grace(grace),
         );
+        let scheduler = SchedulerAccess::new(
+            &base,
+            Duration::from_secs(2),
+            Arc::new(|| "token".to_owned()),
+        );
         let announcer = HaAnnouncer::new(access, "script.announce", "assist_satellite.station");
         (
             AnnouncementHandler::new(
@@ -420,7 +501,10 @@ mod tests {
                 10_800,
                 Arc::new(SystemClock),
             ),
-            StationGate::new(station, Profile::Work),
+            Leases(
+                AnnouncementQueue::new(SchedulerQueue::new(Arc::new(scheduler)), station),
+                queues,
+            ),
         )
     }
 
@@ -445,42 +529,56 @@ mod tests {
     #[tokio::test]
     async fn a_busy_station_delays_the_next_lease_and_not_the_acknowledgement() {
         let satellite: Satellite = Arc::new(Mutex::new("idle"));
-        let (handler, gate) = station(Arc::clone(&satellite), Duration::from_secs(60)).await;
-        assert!(gate.ready().await);
+        let (handler, leases) = station(Arc::clone(&satellite), Duration::from_secs(60)).await;
+        assert!(leases.ready().await);
+        assert_eq!(leases.1.lock().expect("lock").as_slice(), ["voice-work"]);
 
         *satellite.lock().expect("lock") = "unavailable";
         let outcome = tokio::time::timeout(Duration::from_secs(5), handler.handle(&event()))
             .await
             .expect("the handler does not wait for the station");
         assert_eq!(outcome, Outcome::Delivered(String::new()));
-        assert!(!gate.ready().await);
+        assert!(!leases.ready().await);
 
         *satellite.lock().expect("lock") = "idle";
-        assert!(gate.ready().await);
+        assert!(leases.ready().await);
     }
 
     #[tokio::test]
     async fn the_next_lease_waits_for_the_announcement_to_start() {
         let satellite: Satellite = Arc::new(Mutex::new("idle"));
         let grace = Duration::from_millis(300);
-        let (handler, gate) = station(satellite, grace).await;
+        let (handler, leases) = station(satellite, grace).await;
         handler.handle(&event()).await;
-        assert!(!gate.ready().await);
+        assert!(!leases.ready().await);
         tokio::time::sleep(grace).await;
-        assert!(gate.ready().await);
+        assert!(leases.ready().await);
+    }
+
+    #[tokio::test]
+    async fn only_an_idle_satellite_leases_an_event() {
+        let satellite: Satellite = Arc::new(Mutex::new("idle"));
+        let (_, leases) = station(Arc::clone(&satellite), Duration::ZERO).await;
+        assert!(leases.ready().await);
+        for state in ["listening", "unknown", "unavailable", ""] {
+            *satellite.lock().expect("lock") = state;
+            assert!(!leases.ready().await, "{state}");
+        }
     }
 
     #[test]
-    fn station_is_idle_only_when_both_entities_are_known_and_free() {
-        assert!(station_idle(Some("idle"), Some("idle")));
-        assert!(station_idle(Some("idle"), Some("playing")));
-        assert!(!station_idle(Some("idle"), Some("announcing")));
-        assert!(!station_idle(Some("listening"), Some("idle")));
-        assert!(!station_idle(Some("unknown"), Some("idle")));
-        assert!(!station_idle(Some("unavailable"), Some("idle")));
-        assert!(!station_idle(None, Some("idle")));
-        assert!(!station_idle(Some("idle"), None));
-        assert!(!station_idle(Some(""), Some("idle")));
+    fn a_media_player_is_free_when_known_and_not_announcing() {
+        assert!(media_free(Some("idle")));
+        assert!(media_free(Some("playing")));
+        for state in [
+            None,
+            Some(""),
+            Some("unknown"),
+            Some("unavailable"),
+            Some("announcing"),
+        ] {
+            assert!(!media_free(state), "{state:?}");
+        }
     }
 
     #[test]

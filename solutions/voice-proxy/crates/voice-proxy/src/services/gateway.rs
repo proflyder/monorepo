@@ -106,14 +106,9 @@ impl Gateway {
         let value = self
             .post(RESULT_PATH, &body, self.timeout + Duration::from_secs(wait))
             .await?;
-        Ok(value
+        value
             .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or(ResultResponse {
-                status: String::new(),
-                speech: None,
-                text: None,
-                completed_seq: None,
-            }))
+            .ok_or(GatewayError::Decode)
     }
 
     async fn post<B>(

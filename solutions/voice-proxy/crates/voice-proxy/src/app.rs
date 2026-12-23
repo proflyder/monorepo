@@ -4,24 +4,24 @@ use std::time::Duration;
 use anyhow::Context as _;
 use home_runtime::{Supervisor, shutdown_signal};
 use home_telemetry::{LevelFilter, TelemetryBuilder};
-use home_worker::{Worker, WorkerConfig};
+use home_worker::{LeaseRequest, Worker, WorkerConfig};
 use tokio::net::TcpListener;
 
 use crate::api::{Options as ProxyOptions, Proxy};
 use crate::config::{Config, LogLevel};
 use crate::domain::clock::{Clock, SystemClock};
-use crate::domain::profile::Profile;
 use crate::relay::{DEFAULT_TIMEOUT, Upstream};
 use crate::services::{
-    AnnouncementHandler, Gateway, HaAccess, HaAnnouncer, Producer, ProfileReader, Results,
-    ResultsOptions, SchedulerAccess, SchedulerQueue, Station, StationGate, VoiceRouter,
-    lease_request,
+    AnnouncementHandler, AnnouncementQueue, Gateway, HaAccess, HaAnnouncer, PendingResultHandler,
+    Producer, ProfileReader, Results, ResultsOptions, SchedulerAccess, SchedulerQueue, Station,
+    VoiceRouter, lease_request, result_lease_request,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-const WORKER_POLL: Duration = Duration::from_secs(1);
+const ANNOUNCEMENT_POLL: Duration = Duration::from_secs(3);
+const RESULT_POLL: Duration = Duration::from_secs(15);
 const WORKER_RETRY_MIN: Duration = Duration::from_secs(2);
 const WORKER_RETRY_MAX: Duration = Duration::from_secs(60);
 
@@ -69,7 +69,8 @@ pub async fn run() -> anyhow::Result<()> {
     });
 
     let mut voice_router = None;
-    let mut consumer_jobs = Vec::new();
+    let mut announcements = None;
+    let mut pending_results = None;
     if config.routing_enabled() {
         let gateway = Arc::new(
             Gateway::new(
@@ -88,15 +89,11 @@ pub async fn run() -> anyhow::Result<()> {
                 timeout: config.result_timeout,
                 wait: config.result_wait,
                 retry: config.result_retry,
+                ttl_seconds: config.announce_ttl,
             },
             supervisor.clone(),
+            Arc::clone(&clock),
         ));
-        voice_router = Some(Arc::new(VoiceRouter::new(
-            Arc::clone(&profile_reader),
-            Arc::clone(&config.routes),
-            Arc::clone(&gateway),
-            Some(results),
-        )));
         if config.queue_enabled_and_routed()
             && let Some(access) = &scheduler
         {
@@ -105,29 +102,29 @@ pub async fn run() -> anyhow::Result<()> {
                 &config.satellite,
                 &config.media_player,
             ));
-            for profile in [Profile::Work, Profile::Personal] {
-                let queue = SchedulerQueue::new(Arc::clone(access));
-                let handler = AnnouncementHandler::new(
+            let queue = SchedulerQueue::new(Arc::clone(access));
+            announcements = Some(Worker::new(
+                AnnouncementQueue::new(queue.clone(), Arc::clone(&station)),
+                AnnouncementHandler::new(
                     Arc::clone(&announcer),
-                    Arc::clone(&station),
+                    station,
                     config.announce_ttl,
                     Arc::clone(&clock),
-                );
-                let gate = StationGate::new(Arc::clone(&station), profile);
-                let worker = Worker::new(
-                    queue,
-                    handler,
-                    WorkerConfig {
-                        lease: lease_request(&config.queue_consumer, profile),
-                        poll_interval: WORKER_POLL,
-                        retry_min: WORKER_RETRY_MIN,
-                        retry_max: WORKER_RETRY_MAX,
-                    },
-                )
-                .with_gate(gate);
-                consumer_jobs.push((profile, worker));
-            }
+                ),
+                worker_config(lease_request(&config.queue_consumer), ANNOUNCEMENT_POLL),
+            ));
+            pending_results = Some(Worker::new(
+                queue,
+                PendingResultHandler::new(Arc::clone(&results)),
+                worker_config(result_lease_request(&config.queue_consumer), RESULT_POLL),
+            ));
         }
+        voice_router = Some(Arc::new(VoiceRouter::new(
+            Arc::clone(&profile_reader),
+            Arc::clone(&config.routes),
+            Arc::clone(&gateway),
+            Some(results),
+        )));
     }
 
     let upstream = Upstream::new(&config.upstream, DEFAULT_TIMEOUT).context("upstream client")?;
@@ -160,18 +157,18 @@ pub async fn run() -> anyhow::Result<()> {
     if config.routing_enabled() {
         tracing::info!(profile_entity = %config.profile_entity, "voice routing enabled");
     }
-    if !consumer_jobs.is_empty() {
+    if announcements.is_some() {
         tracing::info!(consumer = %config.queue_consumer, "queue consumer enabled");
     }
 
     let cancel = supervisor.token();
-    for (profile, worker) in consumer_jobs {
+    if let Some(worker) = announcements {
         let cancel = cancel.clone();
-        let name = match profile {
-            Profile::Work => "queue-work",
-            Profile::Personal => "queue-personal",
-        };
-        supervisor.spawn(name, async move { worker.run(cancel).await });
+        supervisor.spawn("announcements", async move { worker.run(cancel).await });
+    }
+    if let Some(worker) = pending_results {
+        let cancel = cancel.clone();
+        supervisor.spawn("pending-results", async move { worker.run(cancel).await });
     }
 
     let server = home_http::serve(listener, proxy.router(), cancel.clone());
@@ -194,6 +191,15 @@ pub async fn run() -> anyhow::Result<()> {
     }
     tracing::info!(event = "stopped", "voice-proxy stopped");
     Ok(())
+}
+
+fn worker_config(lease: LeaseRequest, poll_interval: Duration) -> WorkerConfig {
+    WorkerConfig {
+        lease,
+        poll_interval,
+        retry_min: WORKER_RETRY_MIN,
+        retry_max: WORKER_RETRY_MAX,
+    }
 }
 
 fn level_filter(level: LogLevel) -> LevelFilter {

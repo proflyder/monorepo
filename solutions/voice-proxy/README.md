@@ -158,7 +158,15 @@ must point to a listed instance.
 A routed `bb` turn is polled in the background for up to
 `VOICE_RESULT_TIMEOUT` (900 s), with a `VOICE_RESULT_WAIT`
 (25 s) long-poll and a `VOICE_RESULT_RETRY` (2 s) pause after a gateway
-error. A timeout, a gateway error or a still-running turn speaks nothing.
+error, which includes a reply that does not match the contract. A timeout, a
+gateway error or a still-running turn speaks nothing.
+
+With the durable queue on, a waiting answer survives a restart. Next to the poll
+the proxy stores a `voice.result` task in queue `voice-results`, due in 60 s, with
+the thread, sequence, profile and deadline. When the task comes due, a process
+that still polls stores the next one; a process that does not know the turn takes
+over the poll; after the answer the task is just acked. An answer is resumed up
+to `VOICE_ANNOUNCE_TTL` after its deadline.
 
 An empty successful answer becomes «Готово.» (done); an explicitly `failed`
 turn becomes «Агент завершил работу с ошибкой.» (the agent failed). The text is sanitised and shortened
@@ -194,10 +202,16 @@ consumer additionally needs routing.
 Those keys, the queue names and the idempotency key are a wire contract: a
 consumer built against this format can drain any producer's events. The golden
 test in `domain::queue_payload` pins the exact payload bytes and feeds them
-back to the consumer. When enqueueing fails the answer is announced directly.
+back to the consumer. A failed enqueue is repeated up to three times with the same
+key and payload, and `ALREADY_EXISTS` counts as stored. The answer is announced
+directly only when the scheduler refused the task or stayed unavailable. After a
+timeout the task may be stored, so nothing is spoken directly and the
+`voice.result` task tries again.
 
 **Consumer** (`voice-proxy-home`, lease 120 s, one event at a time):
 
+* one worker asks every 3 s; it reads the satellite first and the media player and
+  profile only while the satellite is idle;
 * leases only the current profile's queue and only when the satellite is
   `idle` and the media player is not `announcing` (unknown/unavailable is
   busy; music `playing` is fine);
@@ -280,7 +294,7 @@ cancel, profile, routing table, announce shaping, queue payload, clock);
 durable queue; `api` is the axum surface; `config` the env contract. Clock and
 token sources are injected, so the domain is deterministic in tests.
 `home-worker` owns the lease → handle → ack loop; the consumer supplies a
-`Gate` (profile + idle station) and a `Handler` (stale/empty/announce).
+`Queue` (idle station + profile) and a `Handler` (stale/empty/announce).
 
 The cancel phrases are the exact ones registered by the HA custom_sentences
 `StationCancel` intent; the guard must never become fuzzy matching.

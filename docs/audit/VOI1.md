@@ -6,20 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-15. A pending late answer is lost when voice-proxy restarts or gets one bad reply
-
-- P3, design, size M
-- Where: `VP/services/results.rs:68-137`, `VP/services/gateway.rs:106-115`
-- Problem: An answer can be awaited for up to 15 minutes, only in process memory. A deploy cancels the polling and nobody hears the result. One undecodable `result` body has the same effect: it becomes an empty status, which ends the polling instead of being retried like other gateway errors.
-- Fix: Return `GatewayError::Decode` from `result`. Store pending `(thread_id, after_seq, profile)` as a scheduler task and resume it on start. M
-
-## VOI1-16. If the enqueue answer is lost, the late answer is spoken twice
-
-- P3, bug, size S
-- Where: `VP/services/results.rs:139-167`, `VP/services/queue.rs:133`
-- Problem: Any enqueue error, including a timeout after the scheduler stored the task, leads to a direct announcement. The queued copy is spoken later as well. The direct path also skips the profile and idle checks, so it can talk over a dialogue.
-- Fix: Retry the enqueue with the same idempotency key, and announce directly only when the connection was refused. S
-
 ## VOI1-17. The deploy smoke phrase can reach the owner's active bb thread
 
 - P3, bug, size S
@@ -61,13 +47,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Where: `projects/home-assistant/e2e/kubernetes_runtime.py:26-33`, `:52-60`, `projects/home-assistant/e2e/live_scheduler_voice.py:104-190`
 - Problem: The endpoint check expects 7 results and then a set of exactly 6 names, one per result, which cannot both be true. The workload check expects 5 Deployments in `home-assistant`, where the scheduler, bridge, gateway and others now run too. The scheduler voice test expects speech from the removed local time intents («установлен»), while the phrases now go to the assistant.
 - Fix: Compare with the exporter's 6 names, check workloads by name, and rewrite or delete the scheduler voice test. S
-
-## VOI1-24. Two workers poll HA and the scheduler every second, day and night
-
-- P3, performance, size S
-- Where: `VP/app.rs:102-131`, `VP/services/queue.rs:211-223`
-- Problem: Each profile has its own worker and reads the profile separately. While idle this is about four HA requests and one scheduler lease per second, for a queue that is almost always empty.
-- Fix: Use one worker that reads the profile once and leases that queue, and check the station only when an event exists or poll every few seconds. S
 
 ## VOI1-25. Dead code and leftovers
 
