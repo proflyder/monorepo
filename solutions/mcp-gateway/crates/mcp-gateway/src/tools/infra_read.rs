@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    Annotations, BoxFuture, Deps, LogLine, Sample, ToolGroup, ToolOutcome, ToolSpec, empty_schema,
-    failure, required_string, respond,
+    Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure,
+    required_string, respond,
 };
 use crate::domain::alert::AlertDetail;
 use crate::domain::catalog::{self, Catalog, Service};
@@ -1403,6 +1403,3 @@ fn truncate_utf8(text: &str, limit: usize) -> String {
     }
     text[..cut].to_owned()
 }
-
-#[allow(dead_code)]
-fn _types(_: &Sample, _: &LogLine) {}

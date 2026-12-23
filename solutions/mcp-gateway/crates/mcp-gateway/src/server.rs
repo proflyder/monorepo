@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,7 +10,6 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, Response, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::IntoResponse;
 use axum::routing::{any, any_service, get};
 use futures::stream::{self, StreamExt as _};
 use home_app_auth::{AccessClient, Module};
@@ -611,12 +609,6 @@ fn sse_response(body: String) -> Response<Body> {
         .body(Body::from(body))
         .expect("valid response")
 }
-
-#[allow(dead_code)]
-fn _unused(_: &BTreeMap<String, String>) {}
-
-#[allow(dead_code)]
-fn _into_response(_: impl IntoResponse) {}
 
 #[cfg(test)]
 mod compat_tests {

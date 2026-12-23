@@ -1,4 +1,3 @@
-use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -353,10 +352,6 @@ fn listen_address(raw: &str) -> anyhow::Result<String> {
         other => other,
     };
     Ok(format!("{host}:{port}"))
-}
-
-pub fn healthcheck_exit() -> ExitCode {
-    crate::health::run_healthcheck()
 }
 
 fn start_panel(

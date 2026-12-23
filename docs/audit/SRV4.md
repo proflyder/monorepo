@@ -11,13 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-19. Placeholder functions and unused code
-
-- P3, dead-code, size S
-- Where: `gw/server.rs:609`, `gw/server.rs:612`, `gw/mcp.rs:245`, `gw/metrics.rs:180`, `gw/tools/infra_fix.rs:375`, `gw/tools/infra_read.rs:1309`, `gw/app.rs:358`, `gw/push.rs:202`, `gw/config.rs:434`
-- Problem: Six underscore functions exist only to keep imports alive. `healthcheck_exit` and `ChatPushAdapter` have no callers. The second `need_report` check can never fire, because the loop above returns first, and `load_telegram_files` takes a `getenv` it does not use.
-- Fix: delete them with their imports and the `allow(dead_code)` lines. S.
-
 ## SRV4-20. READMEs give a wrong command, variable name, link and route list
 
 - P3, docs, size S
