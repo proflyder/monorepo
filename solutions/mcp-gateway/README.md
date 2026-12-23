@@ -61,13 +61,13 @@ check incomplete.
 
 | Tool | What it does |
 |---|---|
-| `infra_status()` | One aggregated call: active alerts, catalog signals, workload availability, pod restarts in the last hour. Parallel requests within `MCP_STATUS_TIMEOUT` (8 s). |
+| `infra_status()` | One aggregated call: active alerts, catalog signals, workload availability, pod restarts in the last hour. Parallel requests within `MCP_STATUS_TIMEOUT` (8 s); what did not answer in time is listed in `errors` and `partial` is true. |
 | `infra_service(name)` | Resolves a spoken name (case and ё/е insensitive, light fuzziness) and returns workload, pods, restarts, events, signals and related alerts. |
 | `infra_alert(ref)` | Explains one active alert by Alertmanager fingerprint (full or a prefix of 6+) or by name, with the related catalog service, so a follow-up question about "this alert" can be answered. |
-| `infra_logs(name, since, grep, limit)` | Loki when the service is there, otherwise `pods/log` (at most three pods). Secrets are redacted; size is capped by `MCP_LOG_BYTE_CAP`. |
-| `infra_query(promql)` | One read-only instant PromQL query, result capped. |
+| `infra_logs(name, since, grep, limit)` | Loki when the service is there, otherwise `pods/log` (at most three pods). `grep` is applied by Loki over the whole period; for pods it covers the last 5000 lines (4 MB) of each container, and the answer says so when that limit was reached. Secrets are redacted; size is capped by `MCP_LOG_BYTE_CAP`. |
+| `infra_query(promql)` | One read-only instant PromQL query (vector or scalar), result capped. A range vector is refused with a hint, and a wrong query returns the reason from Prometheus. |
 | `infra_overview()`, resource `infra://catalog` | Topology and catalog for model context. |
-| `infra_report(verbose)` | Full report of all catalog services for Telegram (at most 3500 chars, problems first). See below. |
+| `infra_report(verbose)` | Full report of all catalog services for Telegram (at most 3500 chars, problems first), within `MCP_REPORT_TIMEOUT`. See below. |
 
 `infra_report` notes:
 
@@ -179,7 +179,8 @@ templates left: phrases go to the assistant, which calls these tools.
   alarm).
 - `timer_set(seconds)` takes 1 to 604800; `timer_list`, `timer_cancel`,
   `timer_pause`, `timer_resume` work without id when exactly one is active.
-- `reminder_set(at, text)`, `reminder_list`: one-shot reminders.
+- `reminder_set(at, text)`, `reminder_list`: one-shot reminders. Texts and
+  labels are limited to 200 bytes, the limit of the scheduler.
 
 Answers always include the resulting local time or duration as speakable
 text; scheduler errors become a short phrase without technical detail.
@@ -451,8 +452,8 @@ obvious from it:
   `infra_service` still show them.
 - `checks:` declare external probes (`tcp`, `http` with `auth: none|ha`,
   `ha_state`, `ha_template`, `ha_unavailable_summary`); hosts and URLs come
-  from the catalog (rendered at deploy). They run in parallel within
-  `MCP_QUERY_TIMEOUT`; without `MCP_HA_URL` and token the `ha_*` checks are
+  from the catalog (rendered at deploy). They run eight at a
+  time, 3 s each, and end with the timeout of the calling tool; without `MCP_HA_URL` and token the `ha_*` checks are
   `skipped`, not failed. `http` never returns the body.
 - Validation: unique `id`, at least one alias; `k8s` needs namespace and a
   supported workload kind; `external` forbids workload, restart and pod logs;

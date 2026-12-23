@@ -13,6 +13,7 @@ use crate::tools::{
 pub const KIND_ALARM: &str = "SCHEDULE_KIND_ALARM";
 pub const KIND_REMINDER: &str = "SCHEDULE_KIND_REMINDER";
 pub const MAX_TIMER_SECONDS: i64 = 604_800;
+pub const MAX_LABEL_BYTES: usize = 200;
 pub const MAX_ONCE_SECONDS: i64 = 7 * 24 * 3600;
 pub const SNOOZE_MINUTES: i64 = 9;
 
@@ -48,7 +49,7 @@ impl ToolGroup for TimeGroup {
                     "additionalProperties": false,
                     "properties": {
                         "at": {"type": "string", "description": "Абсолютное время RFC3339 с офсетом, например 2026-11-12T22:00:00+05:00. Не присылай локальное время без пояса."},
-                        "label": {"type": "string", "description": "Необязательная короткая метка, названная владельцем (например, «Работа»). Не передавай сюда текст команды."},
+                        "label": {"type": "string", "description": "Необязательная короткая метка, названная владельцем (например, «Работа»). Не передавай сюда текст команды. До 100 русских букв (200 байт)."},
                         "repeat": {"type": "string", "enum": ["once", "daily", "weekdays", "weekends"], "description": "once — один раз (по умолчанию), daily — каждый день, weekdays — по будням, weekends — по выходным."}
                     },
                     "required": ["at"],
@@ -139,7 +140,7 @@ impl ToolGroup for TimeGroup {
                     "additionalProperties": false,
                     "properties": {
                         "seconds": {"type": "integer", "minimum": 1, "maximum": 604800, "description": "Длительность таймера в секундах, от 1 до 604800 (7 дней). 10 минут — это 600."},
-                        "label": {"type": "string", "description": "Необязательная короткая метка, например «Пицца»."}
+                        "label": {"type": "string", "description": "Необязательная короткая метка, например «Пицца». До 100 русских букв (200 байт)."}
                     },
                     "required": ["seconds"],
                 }),
@@ -202,7 +203,7 @@ impl ToolGroup for TimeGroup {
                     "additionalProperties": false,
                     "properties": {
                         "at": {"type": "string", "description": "Абсолютное время RFC3339 с офсетом, например 2026-11-13T09:00:00+05:00."},
-                        "text": {"type": "string", "description": "О чём напомнить, коротко и по делу."}
+                        "text": {"type": "string", "description": "О чём напомнить, коротко и по делу. До 100 русских букв (200 байт)."}
                     },
                     "required": ["at", "text"],
                 }),
@@ -893,8 +894,8 @@ fn label(arguments: &Value, key: &str, fallback: &str) -> Result<String, String>
         .and_then(Value::as_str)
         .unwrap_or(fallback)
         .trim();
-    if value.len() > 80 {
-        return Err("Метка слишком длинная. Скажи короче, до 80 байт.".to_owned());
+    if value.len() > MAX_LABEL_BYTES {
+        return Err("Текст слишком длинный. Скажи короче, до ста букв.".to_owned());
     }
     Ok(value.to_owned())
 }
@@ -1338,6 +1339,24 @@ mod tests {
             .expect("call");
         assert_eq!(outcome.speech, "Будильников нет.");
         assert!(fake.created.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reminder_may_be_as_long_as_the_scheduler_allows() {
+        let fake = Arc::new(FakeScheduler::default());
+        let group = group(fake.clone());
+        let set = |text: String| {
+            group.call(
+                "reminder_set",
+                json!({"at": "2026-11-12T22:00:00+05:00", "text": text}),
+            )
+        };
+        let longest = "я".repeat(MAX_LABEL_BYTES / 2);
+        set(longest.clone()).await.expect("call");
+        assert_eq!(fake.created.lock().unwrap()[0]["label"], longest);
+        let refused = set(format!("{longest}я")).await.expect("call");
+        assert!(refused.speech.contains("слишком длинный"));
+        assert_eq!(fake.created.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

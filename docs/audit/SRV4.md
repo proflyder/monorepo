@@ -11,34 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-04. Log search looks only at the last N lines, not at the requested period
-
-- P2, bug, size S
-- Where: `gw/tools/infra_read.rs:846`, `gw/tools/infra_read.rs:959`, `packages/rust/home-clients/src/loki.rs`
-- Problem: `infra_logs` fetches at most `limit` lines (default 50) and applies `grep` afterwards. `infra_logs(name, since=1h, grep=error)` on a busy service answers "0 lines" when the error is older than the last 50 lines. The assistant then reports that there were no errors. A failed pod log read is also skipped and looks like an empty log.
-- Fix: send the filter to Loki as `|~ "(?i)..."`; for pods, read a larger tail bounded by bytes and filter that. Return an error when every pod read fails. S.
-
-## SRV4-05. Status and report timeouts are never applied, and the checks run one by one
-
-- P2, bug, size M
-- Where: `gw/checks.rs:39` (`run_all`), `gw/tools/infra_read.rs:338`, `gw/config.rs:213`, `gw/config.rs:220`, `solutions/mcp-gateway/README.md:64`
-- Problem: The README says `infra_status` runs parallel requests within `MCP_STATUS_TIMEOUT` (8 s) and that checks run in parallel within `MCP_QUERY_TIMEOUT`. In the code, checks, signals and workloads are awaited in loops, and `status_timeout` and `report_timeout` are read from env and never used. The tracked catalog has 15 checks with a fixed 3 s timeout each. If Home Assistant or the LAN hosts stop answering, checks alone can take up to 45 s, which is exactly when the owner asks for status.
-- Fix: use `join_all` with bounded concurrency in both tools, wrap each tool in its timeout and return partial results. Add a test with a hanging backend. M.
-
-## SRV4-06. Reminders longer than about 40 Russian letters are refused
-
-- P2, bug, size S
-- Where: `gw/tools/time.rs:896`, `solutions/scheduler/crates/scheduler/src/domain/validation.rs:92`
-- Problem: Reminder text and labels are capped at 80 bytes, and a Cyrillic letter takes two. A normal phrase of 41 or more letters is refused as "too long, up to 80 bytes". The scheduler itself allows 200 bytes. The tool schema does not tell the model about the limit, so the first call fails.
-- Fix: use the scheduler limit, count what the scheduler counts, and state it in the schema. S.
-
-## SRV4-08. `infra_query` returns zeros for range queries and an unclear error for scalars
-
-- P2, bug, size S
-- Where: `packages/rust/home-clients/src/prometheus.rs` (`Client::query`), `gw/tools/infra_read.rs` (`infra_query`)
-- Problem: For `up[5m]` Prometheus returns `values`, not `value`. The client turns that into 0 for each series, so the model reads a false measurement. A scalar such as `time()` ends as "invalid JSON". For a wrong PromQL query the HTTP 400 body with the reason is dropped, and the model cannot correct it.
-- Fix: branch on `resultType`, refuse a matrix with a clear message, support scalars, treat an unparsable value as an error, and read `error` from a 400 body. S.
-
 ## SRV4-09. The push relay breaks Cyrillic text and hides failed connections
 
 - P3, bug, size S
