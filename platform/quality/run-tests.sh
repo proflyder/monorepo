@@ -11,10 +11,8 @@ skip() {
 echo "== Python and JS units, platform tests, static gate =="
 node platform/mise-tasks/lib/units-cli.mjs hermetic || status=1
 
-for suite in solutions/code-index projects/station/pulsar/tools; do
-  echo "== Python: $suite =="
-  python3 -m unittest discover -s "$suite" -p 'test_*.py' -v || status=1
-done
+echo "== Python: solutions/code-index =="
+python3 -m unittest discover -s solutions/code-index -p 'test_*.py' -v || status=1
 
 if command -v cargo >/dev/null 2>&1; then
   echo "== Deploy tooling: home-deploy (Rust) =="
@@ -26,8 +24,8 @@ else
   skip "Cargo is not installed: deploy scripts fall back to bazel/installed home-deploy"
 fi
 
-echo "== Scheduler deployment: deploy control =="
-bash projects/home/kubernetes/scheduler/test_deploy_control.sh || status=1
+echo "== Scheduler deployment: backup and deploy control =="
+bash platform/mise-tasks/test/deploy-control.sh || status=1
 
 if [[ -d projects/station/resources/quasar-connect-bot ]]; then
   echo "== Python: quasar-connect-bot (nested checkout) =="

@@ -529,7 +529,11 @@ class ShellLexer extends Lexer {
         this.skipBalanced("(", ")", 0);
         continue;
       }
-      if (ch === "<" && this.at(1) === "<" && this.at(2) !== "<") {
+      if (this.startsWith("<<<")) {
+        this.i += 3;
+        continue;
+      }
+      if (this.startsWith("<<")) {
         this.heredocStart();
         continue;
       }
@@ -763,12 +767,17 @@ class YamlLexer extends Lexer {
       return;
     }
     const indent = block.indent ?? 0;
-    const base = block.lines[0].offset;
-    const body = block.lines
-      .map(({ line }) => " ".repeat(Math.min(indent, line.length)) + line.slice(Math.min(indent, line.length)))
-      .join("\n");
+    const origin = [];
+    let body = "";
+    for (const { line, offset } of block.lines) {
+      const strip = Math.min(indent, line.length);
+      origin.push({ start: body.length, shift: offset + strip - body.length });
+      body += `${line.slice(strip)}\n`;
+    }
+    const toFile = (position) =>
+      position + origin.findLast(({ start }) => start <= position).shift;
     for (const comment of findCommentsIn(language, body)) {
-      this.add(base + comment.start, base + comment.end, comment.kind);
+      this.add(toFile(comment.start), toFile(comment.end), comment.kind);
     }
   }
 

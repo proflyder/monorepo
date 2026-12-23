@@ -463,6 +463,30 @@ test("real repo: every changed unit path is a release (computed version)", () =>
   assert.equal(entryFor(["MODULE.bazel"], "logon-provider").publish, true);
 });
 
+test("real repo: the macOS test runs only for a change of the unit's own paths", () => {
+  const config = affected.loadConfig();
+  const entryFor = (changed, extra = {}) => {
+    const result = withDeps({}, () => affected.route(config, changed, { root: REPO, base: "b" }));
+    return affected.matrixEntries(Object.assign(result, extra), config).native.find((item) => item.id === "code-index-release");
+  };
+  assert.equal(entryFor(["solutions/code-index/crates/code-index/src/main.rs"]).macos_test, "./test-macos.sh");
+  const shared = entryFor([".github/workflows/_native.yml"]);
+  assert.equal(shared.macos_test, "");
+  assert.equal(shared.test, "./run-tests.sh");
+  assert.equal(shared.build, "./build.sh");
+  assert.equal(entryFor([".github/workflows/_native.yml"], { everything: true }).macos_test, "./test-macos.sh");
+});
+
+test("real repo: bulb assets and shaders reach the units that embed them", () => {
+  const config = affected.loadConfig();
+  const ids = (file) => {
+    const result = withDeps({}, () => affected.route(config, [file], { root: REPO, base: "b" }));
+    return ["bazel", "android"].flatMap((platform) => result.routes[platform].units.map((unit) => unit.id));
+  };
+  assert.ok(ids("solutions/bulb/android/src/main/assets/bulb/ribbon.frag").includes("bulb-engine"));
+  assert.ok(ids("solutions/bulb/shaders/ribbon.wgsl").includes("bulb-android"));
+});
+
 test("real repo: a shared input rebuilds native units without releasing them", () => {
   const config = affected.loadConfig();
   const result = withDeps({}, () =>

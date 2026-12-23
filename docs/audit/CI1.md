@@ -12,14 +12,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Fix: S. Honour `--replace` for version tags. The change is under the Pulsar paths, so its merge is a Pulsar release.
 - Left open: the workflow half is fixed; the script is changed together with other Pulsar work, so that it costs one release.
 
-## CI1-07. The no-comments check stops reading a file after a here-string or an indented YAML heredoc
-
-- P2, bug, size S
-- Where: `platform/quality/no_comments.mjs:533`, `platform/quality/no_comments.mjs:597`, `platform/quality/no_comments.mjs:760`
-- Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
-- Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
-- Left open: the corrected check reports 83 comments in four deploy and publish scripts of other modules. It goes in after they are removed.
-
 ## CI1-24. An error text in `resolve.sh` still describes image promotion
 
 - P3, docs, size S

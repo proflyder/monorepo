@@ -206,7 +206,8 @@ export function hermeticCommands(list, root = ROOT) {
   return [
     ...list
       .filter((unit) => ["python", "js"].includes(unit.platform))
-      .flatMap((unit) => testCommands(unit, root)),
+      .flatMap((unit) => testCommands(unit, root))
+      .filter((command) => !command.network),
     nodeTestsCommand(root),
     staticGateCommand(root),
   ];
@@ -296,7 +297,15 @@ export function testCommands(unit, root = ROOT) {
           `unit '${unit.id}' has no *.test.js files.\n${unitHint(unit)}`,
         );
       }
-      return [{ command: "node", args: ["--test", ...files], cwd: root }];
+      const commands = [{ command: "node", args: ["--test", ...files], cwd: root }];
+      if (unit.jsTypecheck) {
+        const cwd = path.resolve(root, unit.jsTypecheck);
+        commands.push(
+          { command: "npm", args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd, network: true },
+          { command: "npm", args: ["run", "typecheck"], cwd, network: true },
+        );
+      }
+      return commands;
     }
     case "native": {
       if (!unit.nativeTest) {

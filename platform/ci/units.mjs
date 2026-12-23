@@ -654,7 +654,6 @@ export const config = {
         "solutions/bulb/include/**",
         "solutions/bulb/shaders/**",
         "solutions/bulb/tests/**",
-        "solutions/bulb/native/**",
         "solutions/bulb/web/**",
         "solutions/bulb/wallpaper/**",
       ],
@@ -684,6 +683,7 @@ export const config = {
         "solutions/bulb/include/**",
         "solutions/bulb/shaders/**",
         "solutions/bulb/tests/fixtures/**",
+        "solutions/bulb/android/src/main/assets/**",
       ],
       bazel: {
         roots: ["//solutions/bulb/engine"],
@@ -746,6 +746,7 @@ export const config = {
         "solutions/bulb/BUILD.bazel",
         "solutions/bulb/src/**",
         "solutions/bulb/include/**",
+        "solutions/bulb/shaders/**",
       ],
       bazel: {
         roots: ["//solutions/bulb/android"],
@@ -981,6 +982,16 @@ export const config = {
           "projects/station/tools/wakeword-personalize",
         ],
         compile: ["projects/station/tools/quasar-root-kit"],
+      },
+    },
+
+    {
+      id: "pulsar-tools",
+      platform: "python",
+      title: "projects/station/pulsar/tools (firmware deploy through HA, publish script, device checks)",
+      paths: ["projects/station/pulsar/tools/**", "projects/station/pulsar/publish-oci.sh"],
+      python: {
+        suites: ["projects/station/pulsar/tools"],
       },
     },
 
@@ -1222,6 +1233,7 @@ export const config = {
       paths: ["solutions/bb-profiles/**"],
       js: {
         tests: ["solutions/bb-profiles/tests"],
+        typecheck: "solutions/bb-profiles",
       },
     },
 

@@ -122,8 +122,8 @@ bb plugin build
 committed. The tests need no npm packages: `policy.test.js` covers
 `lib/policy.ts`, and `server.test.js` registers the plugin with a fake `bb`
 object and stubs of the SDK and `zod`. CI unit `bb-profiles`
-(`platform/ci/units.mjs`) runs the same `tests/*.test.js` with `node --test`;
-it does not run `typecheck` or the build, so run both before a rollout.
+(`platform/ci/units.mjs`) runs the same tests and `typecheck`, but not the build,
+so run `bb plugin build` before a rollout.
 
 ## Rollout to the bb server
 

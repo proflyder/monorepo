@@ -240,8 +240,8 @@ Workflows run the same `mise run test|build <unit>` as a workstation.
 | unit | `_unit.yml` | Python units with images: tests and image build without push; `contents: read` only |
 | unit publish | `_unit-publish.yml` | develop only: build and push `1.0.<N>` images plus attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | all affected Python units in one job |
-| js | `_js.yml` | `node --test`, no npm |
-| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. In PR CI `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`); a merge skips it, because a missing macOS runner would hold up its publishing |
+| js | `_js.yml` | `node --test`; a unit with `js.typecheck` (`bb-profiles`) also runs `npm ci` and its `typecheck` script |
+| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. In PR CI `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`), only when the unit's own `paths` changed, the same condition as for a release: GitHub sometimes has no macOS runner for hours, and a shared `Cargo.toml` edit must not wait for one. A merge skips it |
 | native release | `_native-release.yml` | develop only: `_native.yml`, then `_native-publish.yml` for one unit, so a failed unit does not block the others |
 | native publish | `_native-publish.yml` | called by `_native-release.yml`: `publish-oci.sh` with version tags from the same run's artifact, plus attestation |
 | quality | `_quality.yml` | audit, lint:comments, static (including the manifest workload/catalogue check and the Flux namespace gate), ci:units, test:ci, shellcheck, actionlint, Gitleaks, in parallel, always; fails listing every failure |
