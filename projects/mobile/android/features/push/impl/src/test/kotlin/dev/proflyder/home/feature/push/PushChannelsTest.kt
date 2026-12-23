@@ -91,6 +91,32 @@ class PushChannelsTest {
     }
 
     @Test
+    fun everyNotificationKeepsItsOwnEntryAndTarget() {
+        val context = RuntimeEnvironment.getApplication()
+        PushChannels.ensure(context)
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val notifier = PushNotifier(
+            context,
+            ThemedNotificationAccent(context, appearance(context)),
+            AndroidNotificationPermission(context),
+            IntentToken(context),
+        )
+
+        notifier.notify(PushMessage.Notify("Alert", "Door", PushDeepLink("alarms"), null, "n-1"))
+        notifier.notify(PushMessage.Notify("Reminder", "Tea", PushDeepLink("reminders"), null, "n-2"))
+        notifier.notify(PushMessage.Notify("Reminder", "Tea", PushDeepLink("reminders"), null, "n-2"))
+
+        val shown = manager(context).activeNotifications.associateBy { it.tag }
+        assertEquals(setOf("n-1", "n-2"), shown.keys)
+        val routes = shown.mapValues { (_, entry) ->
+            org.robolectric.Shadows.shadowOf(entry.notification.contentIntent).savedIntent
+                .getStringExtra(PushIntents.EXTRA_DEEP_LINK)
+        }
+        assertEquals(mapOf("n-1" to "alarms", "n-2" to "reminders"), routes)
+    }
+
+    @Test
     @Suppress("DEPRECATION")
     fun theRingNotificationIsSilentAndAlertsOnce() {
         val context = RuntimeEnvironment.getApplication()

@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dev.proflyder.home.core.runtime.IntentToken
@@ -24,7 +25,7 @@ internal class PushNotifier(
     private val token: IntentToken,
 ) {
     fun notify(message: PushMessage.Notify) {
-        val content = openAppIntent(message.deepLink)
+        val content = openAppIntent(message)
         val notification = NotificationCompat.Builder(context, PushChannels.NOTIFICATIONS)
             .setSmallIcon(R.drawable.push_ic_notification)
             .setColor(accent.color())
@@ -37,11 +38,17 @@ internal class PushNotifier(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(visibility(message.module))
             .build()
-        post(NOTIFY_ID, notification)
+        post(message.id, NOTIFY_ID, notification)
     }
 
     @Suppress("MissingPermission")
-    fun ring(reason: String): Notification {
+    fun ring(reason: String): Notification = ringBuilder(reason).build()
+
+    fun showRing(reason: String) {
+        post(tag = null, FIND_ID, ringBuilder(reason).setTimeoutAfter(FindPhoneTiming.AUTO_STOP_MILLIS).build())
+    }
+
+    private fun ringBuilder(reason: String): NotificationCompat.Builder {
         val full = findScreenIntent()
         return NotificationCompat.Builder(context, PushChannels.FIND)
             .setSmallIcon(R.drawable.push_ic_notification)
@@ -63,7 +70,6 @@ internal class PushNotifier(
                 context.getString(R.string.push_find_found),
                 stopIntent(),
             )
-            .build()
     }
 
     fun cancelRing() {
@@ -77,10 +83,11 @@ internal class PushNotifier(
             NotificationCompat.VISIBILITY_PRIVATE
         }
 
-    private fun openAppIntent(link: PushDeepLink?): PendingIntent {
+    private fun openAppIntent(message: PushMessage.Notify): PendingIntent {
         val intent = launchIntent()
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (link != null) {
+        message.id?.let { intent.setData(Uri.fromParts(NOTIFICATION_SCHEME, it, null)) }
+        message.deepLink?.let { link ->
             intent.putExtra(PushIntents.EXTRA_DEEP_LINK, link.route)
             intent.putExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN, token.current())
         }
@@ -114,10 +121,10 @@ internal class PushNotifier(
     }
 
     @SuppressLint("MissingPermission")
-    private fun post(id: Int, notification: Notification) {
+    private fun post(tag: String?, id: Int, notification: Notification) {
         if (!permission.granted()) return
         runCatching {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            NotificationManagerCompat.from(context).notify(tag, id, notification)
         }
     }
 
@@ -126,6 +133,7 @@ internal class PushNotifier(
             ?: Intent(context, FindPhoneActivity::class.java)
 
     private companion object {
+        const val NOTIFICATION_SCHEME = "notification"
         const val NOTIFY_ID = 71
         const val FIND_ID = 72
         const val REQUEST_OPEN = 1

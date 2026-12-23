@@ -19,6 +19,7 @@ internal sealed interface PushMessage {
         val body: String,
         val deepLink: PushDeepLink?,
         val module: String?,
+        val id: String? = null,
     ) : Shown
 }
 
@@ -36,6 +37,7 @@ internal object PushPayloads {
     const val KEY_ENTITY: String = "entity"
     const val KEY_OP: String = "op"
     const val KEY_ID: String = "id"
+    const val KEY_NOTIFICATION_ID: String = "notificationId"
     const val MAX_ID_CHARS: Int = 128
 
     const val MAX_REASON_CHARS: Int = 200
@@ -54,6 +56,7 @@ internal object PushPayloads {
             body = body,
             deepLink = PushDeepLink.parse(data[KEY_DEEP_LINK]),
             module = data[KEY_MODULE]?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_MODULE_CHARS),
+            id = idOf(data[KEY_NOTIFICATION_ID]),
         )
     }
 
@@ -63,9 +66,11 @@ internal object PushPayloads {
     private fun sync(data: Map<String, String>): PushMessage? {
         val entity = SyncEntity.parse(data[KEY_ENTITY]) ?: return null
         val op = SyncOp.parse(data[KEY_OP]) ?: return null
-        val id = data[KEY_ID]?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_CHARS }
+        val id = idOf(data[KEY_ID])
         return PushMessage.Sync(SyncSignal.Changed(entity, op, id))
     }
+
+    private fun idOf(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_CHARS }
 
     private fun firstNonBlank(first: String?, second: String?): String =
         first?.trim()?.takeIf { it.isNotEmpty() } ?: second?.trim().orEmpty()

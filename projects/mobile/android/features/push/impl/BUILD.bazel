@@ -50,6 +50,7 @@ home_android_local_test(
     test_classes = [
         "dev.proflyder.home.feature.push.AllPushIdentityTests",
         "dev.proflyder.home.feature.push.FindPhoneAudioTest",
+        "dev.proflyder.home.feature.push.FindPhoneControllerTest",
         "dev.proflyder.home.feature.push.HomePushRegistrarTest",
         "dev.proflyder.home.feature.push.LegacyNotificationHistoryCleanupTest",
         "dev.proflyder.home.feature.push.SchedulerNotificationHistoryRepositoryTest",

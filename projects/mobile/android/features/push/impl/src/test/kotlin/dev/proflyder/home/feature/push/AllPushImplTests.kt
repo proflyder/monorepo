@@ -4,9 +4,7 @@ import dev.proflyder.home.core.data.SyncEntity
 import dev.proflyder.home.core.data.SyncOp
 import dev.proflyder.home.core.data.SyncSignal
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PushPayloadsTest {
@@ -60,12 +58,12 @@ class PushPayloadsTest {
     @Test
     fun aNotificationCarriesTheDeepLink() {
         val message = PushPayloads.decode(
-            data = mapOf("type" to "phone_notify", "deepLink" to "home://alarms"),
+            data = mapOf("type" to "phone_notify", "deepLink" to "home://alarms", "notificationId" to "n-1"),
             notificationTitle = "Дом",
             notificationBody = "Дверь открыта",
         )
         assertEquals(
-            PushMessage.Notify("Дом", "Дверь открыта", PushDeepLink("alarms"), null),
+            PushMessage.Notify("Дом", "Дверь открыта", PushDeepLink("alarms"), null, "n-1"),
             message,
         )
     }
@@ -101,22 +99,5 @@ class PushPayloadsTest {
         ) as PushMessage.Notify
         assertEquals(PushPayloads.MAX_TITLE_CHARS, message.title.length)
         assertEquals(PushPayloads.MAX_BODY_CHARS, message.body.length)
-    }
-}
-
-class FindPhoneTimingTest {
-    @Test
-    fun theRingLastsExactlyOneMinute() {
-        assertEquals(60_000L, FindPhoneTiming.AUTO_STOP_MILLIS)
-        assertEquals(60_000L, FindPhoneTiming.remainingMillis(0, 0))
-        assertEquals(1L, FindPhoneTiming.remainingMillis(0, 59_999))
-        assertEquals(0L, FindPhoneTiming.remainingMillis(0, 60_000))
-        assertTrue(FindPhoneTiming.isExpired(1_000, 61_000))
-    }
-
-    @Test
-    fun aClockGoingBackwardsNeverExtendsTheRing() {
-        assertFalse(FindPhoneTiming.isExpired(10_000, 0))
-        assertEquals(60_000L, FindPhoneTiming.remainingMillis(10_000, 0))
     }
 }

@@ -27,6 +27,6 @@ class HomeMessagingService : FirebaseMessagingService() {
             data = message.data,
             notificationTitle = notification?.title,
             notificationBody = notification?.body,
-        )?.let(inbox::received)
+        )?.let { inbox.received(it, sentAtMillis = message.sentTime) }
     }
 }

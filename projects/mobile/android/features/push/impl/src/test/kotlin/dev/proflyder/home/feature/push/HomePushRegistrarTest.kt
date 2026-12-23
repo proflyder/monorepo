@@ -10,7 +10,9 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.network.PushDevicesApi
 import dev.proflyder.home.core.runtime.AppActivation
+import dev.proflyder.home.core.runtime.AppForeground
 import dev.proflyder.home.core.runtime.AppVersion
+import dev.proflyder.home.core.runtime.ForegroundState
 import dev.proflyder.home.core.testing.FakeClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -37,16 +40,29 @@ class HomePushRegistrarTest {
     private val tokens = MutableTokenSource()
     private val settings = MutableSettings()
     private val activation = HomeActivation()
+    private val foreground = Foreground()
+    private val clock = FakeClock(wallMillis = 1_000_000L)
     private val registrar = HomePushRegistrar(
         store = store,
         tokens = tokens,
         publisher = PushRegistrationPublisher(api, FixedIdentity),
         settings = settings,
         version = FixedVersion,
-        clock = FakeClock(wallMillis = 1_000_000L),
+        clock = clock,
         activation = activation,
+        foreground = foreground,
         scope = scope.backgroundScope,
     )
+
+    private class Foreground : AppForeground {
+        override val state = MutableStateFlow(ForegroundState(foreground = true, sinceElapsedNanos = 1))
+
+        fun reopen() {
+            val since = state.value.sinceElapsedNanos
+            state.value = ForegroundState(foreground = false, sinceElapsedNanos = since + 1)
+            state.value = ForegroundState(foreground = true, sinceElapsedNanos = since + 2)
+        }
+    }
 
     private class HomeActivation(active: Boolean = true) : AppActivation {
         override val active = MutableStateFlow(active)
@@ -120,6 +136,49 @@ class HomePushRegistrarTest {
         registrar.start()
         scope.runCurrent()
         assertEquals(PushSyncStatus(busy = false, failed = true), registrar.status.value)
+    }
+
+    @Test
+    fun aFailedRegistrationIsRetriedUntilItSucceeds() {
+        settings.configure("https://home.test")
+        tokens.refreshed("token-a")
+        api.result = { Outcome.Failure(RemoteFailure.Offline("no vpn")) }
+        registrar.start()
+        scope.runCurrent()
+        assertEquals(1, api.tokens.size)
+        api.result = { Outcome.Success(Unit) }
+        scope.advanceTimeBy(6_000)
+        assertEquals(2, api.tokens.size)
+        assertEquals("token-a", store.registration.value.token)
+        scope.advanceTimeBy(3_600_000)
+        assertEquals(2, api.tokens.size)
+    }
+
+    @Test
+    fun aRevokedTokenIsNotRetried() {
+        settings.configure("https://home.test")
+        tokens.refreshed("token-a")
+        api.result = { Outcome.Failure(RemoteFailure.Offline("no vpn")) }
+        registrar.start()
+        scope.runCurrent()
+        tokens.revoked("token-a")
+        scope.advanceTimeBy(3_600_000)
+        assertEquals(1, api.tokens.size)
+    }
+
+    @Test
+    fun returningToTheAppAfterADayRefreshesTheRegistration() {
+        settings.configure("https://home.test")
+        tokens.refreshed("token-a")
+        registrar.start()
+        scope.runCurrent()
+        foreground.reopen()
+        scope.runCurrent()
+        assertEquals(1, api.tokens.size)
+        clock.advanceMillis(PushRegistrationPolicy.REFRESH_INTERVAL_MILLIS + 1)
+        foreground.reopen()
+        scope.runCurrent()
+        assertEquals(2, api.tokens.size)
     }
 
     @Test

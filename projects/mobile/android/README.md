@@ -101,6 +101,8 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
   polling when idle. Commands apply optimistically and re-read after 400 ms. The
   position is extrapolated locally from `positionMs` normalised to server time.
+  A slow poll is finished, not cancelled by the next tick, and a response
+  requested before the latest command is dropped.
   A paused track stays active: Music Assistant reports a paused Sendspin
   stream as `idle`/`on` with the title still loaded, and both ha-bridge and
   `PlayerClient` map that to `PAUSED`, so pause keeps the player, artwork and
@@ -837,7 +839,10 @@ badges are selectors in `render`.
   router passes Parcelable `RouteArgs`, a ViewModel emits `OpenRoute`.
   Deep links (push, notification history) go through `NotificationTargets`,
   `DeepLinkResolver` and `FeatureEntry.parse`; only the app's own `home://`
-  scheme is accepted.
+  scheme is accepted. A link to an owner-only screen that arrives before the
+  access check finishes waits in `PendingLinks` (saved with the activity state)
+  and opens once access is ready. A recreated activity does not open its launch
+  intent again.
 - `MainActivity` has no feature knowledge: it renders `AppChromeState` and
   attaches `Set<ToolbarContribution>`, `Set<ToolbarAction>`,
   `Set<DeepLinkSource>` and `Set<AppActivityContribution>` (an activity-bound
@@ -919,7 +924,12 @@ navigate by route string, not by an impl destination.
   app-salted `ANDROID_ID` (random UUID if absent); the raw id never leaves the
   phone. The DataStore key stays `push_device_id`; the VPN profile uses the
   same id. Registration (`POST /v1/push/devices` on the scheduler URL) is
-  reactive on token, server, name and version, plus every 24 h.
+  reactive on token, server, name and version, plus every 24 h. A failed
+  registration is retried after 5 s, doubling up to 10 minutes, and at once when
+  the app returns to the foreground; a cleared token stops the retries.
+- **Notification identity.** Ordinary notifications are tagged with the
+  server's `notificationId`, so a new one does not replace an unread one and a
+  redelivered one updates itself.
   "Update registration" re-requests a missing FCM token (a failed fetch at
   start is not final) and reports a typed result: no FCM token, server or
   token not set, or the server failure text; never a generic error.
@@ -943,7 +953,10 @@ navigate by route string, not by an impl destination.
   settings are immutable. Never `NotificationCompat.setSilent`: its group
   alert behaviour makes SystemUI suppress the full-screen intent. Loud-path
   permissions: `POST_NOTIFICATIONS`, notification-policy access (DND bypass),
-  full-screen intent (14+).
+  full-screen intent (14+). When Android refuses the foreground service, the
+  request is shown as a full-screen notification and the ring starts once
+  `FindPhoneActivity` is visible. A request older than 5 minutes by FCM
+  `sentTime` is ignored.
 - **Manifest.** `rules_android` drops library permissions, so the app manifest
   declares push and call permissions; WebRTC's NetworkMonitor aborts without
   network-state access.
@@ -964,7 +977,11 @@ navigate by route string, not by an impl destination.
   server accepted the call. `Watch` uses Connect envelope framing over
   HTTP/1.1 and is open only during a call. Audio follows call state
   (`CallAudioSession`), not the screen, so rotation does not mute. Incoming
-  calls are declined.
+  calls are declined. Each call owns a `CallSession`: its scope, media and
+  mutex. Signalling and closing WebRTC go through that mutex, and the next call
+  waits until the previous one has released its media. Hanging up during
+  dialing still ends the call on the server once its id is known. The audio
+  route and Bluetooth SCO are reset after every call.
 - **Server text.** Server messages are `LocalizedText` keys resolved to
   `@string/server_<key with dots as underscores>`; the server never sends
   display text. UI is English and Russian.

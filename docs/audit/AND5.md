@@ -6,34 +6,6 @@ Audited at `ec2d00fc`. Paths are shortened: `A/` is `projects/mobile/android/`, 
 `packages/kotlin/core/src/main/kotlin/dev/proflyder/home/core/`. For Kotlin files under `A/` the
 source root and package directories are left out; every file name is unique in the module.
 
-## AND5-03. A new ordinary notification replaces the previous unread one
-
-- P2, bug, size S
-- Where: `A/features/push/impl PushNotifier.kt:40`, `PushNotifier.kt:129`
-- Problem: every ordinary push is posted with `NOTIFY_ID = 71`. If an alert arrives and then a reminder or chat message, the alert disappears from the shade unread and stays only in the app's history. The single `REQUEST_OPEN` request code also means only one tap target can exist.
-- Fix: post with `notificationId` as the tag and give each `PendingIntent` a distinct request code or data URI; consider a group summary. S
-
-## AND5-04. A failed push registration is not retried
-
-- P2, bug, size M
-- Where: `A/features/push/impl HomePushRegistrar.kt` (`start`, `wanted`, `registerLocked`), `PushRegistrationPolicy.kt` (`isDue`), `A/README.md:922`
-- Problem: `wanted().collectLatest` calls the server once per distinct token, version and server. If that request fails, for example because the VPN is not up yet when the app opens, nothing tries again until the process restarts, one of these values changes, or the user presses the button in settings. After an FCM token rotation the server keeps the old token and pushes do not arrive. The 24-hour refresh described in the README has the same limit: `isDue` runs only when the flow emits, so a long-lived process never refreshes.
-- Fix: retry with the existing `Backoff` while the request is due, and re-evaluate on return to the foreground. M
-
-## AND5-05. Find-phone crashes the app when Android refuses the foreground service
-
-- P2, bug, size S
-- Where: `A/features/push/impl FindPhoneController.kt:36`, `PushInbox.kt:45`
-- Problem: `startForegroundService` is called without a guard. On Android 12+ FCM can downgrade a high-priority message, and the app then has no background start exemption, so the call throws `ForegroundServiceStartNotAllowedException` in `onMessageReceived`. The process crashes and the phone neither rings nor shows a notification, although the settings screen says the notification about the request still arrives.
-- Fix: use `runCatching`, and on failure reset the state and post the find notification directly with its full-screen intent. S
-
-## AND5-06. An old find-phone request rings when the phone comes back online
-
-- P2, bug, size S
-- Where: `solutions/phone-push/crates/phone-push/src/fcm.rs:144-150`, `A/features/push/impl FindPhoneController.kt:55-71`
-- Problem: the find message is sent without `android.ttl`, so FCM may store it for its default of four weeks, and the payload has no send time. A phone that was off or offline when the request was made rings at full alarm volume hours later. The client's `isExpired` and `remainingMillis` look like a guard, but production code never calls them.
-- Fix: send `"ttl": "60s"` for find messages, or include the send time and check it on receipt. Remove the two helpers if they stay unused. S
-
 ## AND5-10. The app does not resynchronise a call after the watch stream reconnects
 
 - P3, bug, size M
@@ -111,10 +83,3 @@ source root and package directories are left out; every file name is unique in t
 - Where: `K/text/Utf8Limit.kt:3-10`
 - Problem: `takeUtf8Bytes` drops one UTF-16 unit at a time. If the limit falls inside a surrogate pair, the result ends with half of it, which encodes as `?`. A long device name with an emoji at the limit is sent with a stray character.
 - Fix: step back one more unit when the last character is a high surrogate. S
-
-## AND5-24. `FindPhoneTimingTest` never runs
-
-- P3, tests, size S
-- Where: `A/features/push/impl/BUILD.bazel:50`, `A/features/push/impl AllPushImplTests.kt:107`
-- Problem: Bazel runs only the classes listed in `test_classes`. This class shares a file with the listed `PushPayloadsTest`, but is in neither the list nor a suite, so its two tests are compiled and never executed.
-- Fix: delete the class together with the unused helpers (AND5-06), or add it to the list. A check that every `*Test` class is listed would prevent the next case. S

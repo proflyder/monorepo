@@ -38,6 +38,11 @@ class FindPhoneActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        controller.screenShown()
+    }
+
     private fun stopAndFinish() {
         controller.stop()
         finish()
