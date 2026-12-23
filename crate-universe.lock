@@ -1,5 +1,5 @@
 {
-  "checksum": "127df9e01b646144ec341fb3fa386c82c0bf51714b56f9ec1b9d90db2fc92890",
+  "checksum": "1436bf5c66dbab3232f98977d89f5b59a725f3fcd5df983b19b2a3e76668cf0b",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2787,6 +2787,12 @@
           {
             "id": "wgpu 31.0.1",
             "target": "wgpu"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "naga 31.0.1",
+            "target": "naga"
           }
         ],
         "edition": "2024"
@@ -14930,6 +14936,7 @@
         "crate_features": {
           "common": [
             "default",
+            "glsl-out",
             "wgsl-in"
           ],
           "selects": {
@@ -36911,6 +36918,7 @@
     "zip 9.4.2"
   ],
   "direct_dev_deps": [
+    "naga 31.0.1",
     "serde_urlencoded 0.7.1"
   ],
   "workspace_members": {
