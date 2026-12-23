@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 
-## AND3-09. A failure of one system endpoint hides Access, Secrets and Assistant
-
-- P3, bug, size M
-- Where: `system/impl/…/system/data/HttpSystemRepository.kt` (`combine`), `system/impl/…/system/presentation/SystemFragments.kt` (`rowsOf`), `system/impl/…/system/presentation/SystemRows.kt:67`
-- Problem: The four system requests are merged so that any failure means no snapshot, and the overview builds no rows without one. If the first load of, for example, `/v1/system/cluster` fails, the screen shows only an error, and the links to Access, Secrets and Assistant are missing although they do not depend on that data. The app has no other link to these screens.
-- Fix: Build the link rows from access state alone, and keep the sections that did load. M.
-
 ## AND3-10. Background polling shows the refresh spinner and repeats errors
 
 - P3, bug, size S

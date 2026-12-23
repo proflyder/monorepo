@@ -20,6 +20,7 @@
     <string name="system_level_warning">Предупреждение</string>
     <string name="system_level_critical">Критично</string>
     <string name="system_level_unknown">Нет данных</string>
+    <string name="system_not_loaded">Не удалось загрузить раздел</string>
     <string name="system_alerts_unavailable">Алерты недоступны</string>
     <string name="system_updated_at">обновлено в %1$s</string>
     <string name="system_since">с %1$s</string>

@@ -20,6 +20,7 @@
     <string name="system_level_warning">Warning</string>
     <string name="system_level_critical">Critical</string>
     <string name="system_level_unknown">No data</string>
+    <string name="system_not_loaded">Could not load this section</string>
     <string name="system_alerts_unavailable">Alerts unavailable</string>
     <string name="system_updated_at">updated %1$s</string>
     <string name="system_since">since %1$s</string>
