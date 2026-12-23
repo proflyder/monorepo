@@ -80,11 +80,15 @@ decision changes, update this file and `STATE.md`.
     5 minutes) and `infra.report` (fixed recipient). Self-disrupting targets
     (`mcp-gateway`) are patched with a delay so the answer can be spoken first.
     HAOS, MA and the station are read-only. RBAC `patch` with `resourceNames`
-    must match the catalogue (contract test). Reports use a separate infra bot.
+    must match the catalogue (contract test). Reports go through the personal
+    assistant's bot.
 23. **External dead-man switch on a Cloudflare Worker (`solutions/heartbeat`).**
     Alertmanager sends `Watchdog` to the Worker; silence beyond the grace period
-    goes to Telegram through the same infra bot, with no third-party monitoring.
-    Trade-off: the bot token is also in the Worker secrets, so rotate both.
+    goes to Telegram through the personal assistant's bot, with no third-party
+    monitoring. One bot serves the assistant, the reports and the switch.
+    Trade-off: a rotated or blocked bot stops all three, and its token is also in
+    the Worker secrets, so rotate every copy (`OPERATIONS.md`, External
+    heartbeat).
 24. **Offsite backup on Google Drive with restic; keys elsewhere.** Drive has no
     card attached, so overspending is impossible; scope `drive.file`. R2 was
     rejected for lacking a hard spending cap. Encryption on the node, limits

@@ -130,7 +130,7 @@ EndpointSlice; when its IP changes update `HAOS_ADDRESS` in `flux-settings`.
   Without the server token the datastore cannot be restored.
 - Take SQLite snapshots through the backup API and check `integrity_check`.
 - Images are public digest-pinned GHCR packages; if they are gone, see
-  "Rebuild and deploy services" in `OPERATIONS.md`.
+  "GHCR artifacts and CI releases" in `OPERATIONS.md`.
 - Full restore: rebuild Ubuntu/K3s, stop K3s, return data-dir/token/keys,
   return PVCs before Pods start, let Flux pull images by pins, check endpoints,
   HTTPS names, voice and music.

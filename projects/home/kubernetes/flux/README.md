@@ -27,14 +27,16 @@ patches in `patches/`.
 | `app-wakegrant`, `app-intercom`, `app-phone-push`, `app-secrets-gateway`, `app-currency-bot`, `app-mcp-gateway` | `<unit>/manifests` |
 | `app-ha-executors` | `scheduler/manifests` (scheduler + ha-bridge + ha-control + ha-scenario) |
 | `app-ha-config-sync` | `ha-config-sync/manifests` |
+| `app-station-updater` | `station-updater`; also depends on `flux-image-policies` |
 | `app-voice-runtime` | `projects/home-assistant/deploy/flux` (`HelmRelease/runtime`: STT/TTS, voice-proxy, health exporter) |
 | `app-agent-host-work` | `projects/home/kubernetes/agent-host/work` (`HelmRelease/agent-host-work`, `AGENT_HOST_INSTANCE=work`) |
 | `app-agent-host-personal` | `projects/home/kubernetes/agent-host/personal`; `dependsOn: app-voice-runtime` (see below) |
 
 Paths are relative to `projects/home/kubernetes/` unless absolute. Order:
 `platform-external-secrets -> platform-cert-manager -> platform-traefik ->
-platform-routes`, all wrapped by `platform`; everything else `dependsOn:
-platform`.
+platform-routes`, all wrapped by `platform`; everything else
+`dependsOn: platform` except `nexus`, which must not wait for it, and
+`nexus-provision`, which waits for `nexus`.
 
 Still manual, on purpose: OpenBao (source of every Secret, must recover
 without GitOps), host firewalls (`management-firewall/`, `voice-firewall/`),

@@ -73,9 +73,9 @@ per endpoint, while unary `SendSignal` carries SDP/ICE the other way. Connect
 server streaming works over HTTP/1.1 and suits Android; Connect bidi would need
 HTTP/2 and is not used.
 
-Intercom auth uses two bearers: the app's phone token (the shared token also
-used for scheduler/control) and the station device token. The identity
-(`phone`/`station`) comes from the matching token; `endpoint_id` in
+Intercom auth accepts an app token whose modules include `intercom_call`, checked
+against the scheduler's access snapshot, and the station device token. The
+identity (`phone`/`station`) comes from the matching token; `endpoint_id` in
 `WatchRequest` must equal it. A non-participant gets `PERMISSION_DENIED`. SDP
 bodies are never logged.
 

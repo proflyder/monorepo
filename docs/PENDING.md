@@ -90,7 +90,8 @@ improvements; P3 is acceptance and new work.
 - [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
       "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
       стоп» in a wake word dialogue (goes to HA) and from the button (cancels
-      locally). Rollback: `pulsar.prev` plus `ctl.sh reload`.
+      locally). Later releases are installed, so `pulsar.prev` is not the build
+      before this change; the rollback is a revert in `develop`.
 - [ ] **Pre-roll 256 ms.** The current build uses `PrerollRule::Fixed(8)`;
       the baseline was n=3 and the first syllable may be clipped. Next: a live
       check of «Рикардо, отмена», «который час», «сколько времени» and other
