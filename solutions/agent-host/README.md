@@ -397,12 +397,15 @@ Block `telegram`: `token_env`, `owner_id_env` (exactly one numeric id),
 - `/sync`, local commands and worker buttons run beside the poll loop, so
   other messages are answered meanwhile. A second `/sync` is refused while one
   is running.
+- While a turn runs, typing is sent again every 4 s and pending text is shown,
+  also during a long tool call.
 - Voice, audio and video notes get a polite refusal.
 - The bot registers its menu at start: `deleteMyCommands` for `default`,
   `all_private_chats`, `all_group_chats` (removes menus left by earlier token
-  owners), then `setMyCommands`. Order: `/new`, `/chats`, `/cancel` (plus
-  `/run`, `/watch`, `/sync` when watches and tracks exist), runner commands,
-  then channel skills from `skills.commands`. Bot API errors are logged and
+  owners), then `setMyCommands`. Order: `/new`, `/chats`, `/cancel`,
+  `/login` (plus `/run`, `/watch`, `/sync` when watches and tracks exist),
+  runner commands, then channel skills from `skills.commands`. `/help` lists
+  the same menu. Bot API errors are logged and
   the bot keeps running.
 - A runner command runs through `command` in the active chat; skill commands
   and other `/...` go into the turn as text.

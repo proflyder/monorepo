@@ -581,6 +581,35 @@ async fn startup_replaces_the_command_menu_and_survives_api_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn help_lists_every_command_of_the_menu() {
+    let harness = Harness::start().await;
+    harness.owner_text("/help");
+    harness
+        .wait_text(
+            "Напишите сообщение, чтобы поговорить с ассистентом.\n\
+             /new — Новый чат\n\
+             /chats — Список чатов и выбор активного\n\
+             /cancel — Остановить текущий ответ\n\
+             /login — Вход CLI или MCP-сервера\n\
+             /status — Статус\n\
+             /report — Отчёт",
+        )
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_is_refreshed_while_the_turn_is_silent() {
+    let harness = Harness::start().await;
+    harness.owner_text("hold on");
+    harness
+        .wait_until("typing repeated", || {
+            harness.api.calls("sendChatAction").len() >= 2
+        })
+        .await;
+    harness.owner_text("/cancel");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn runner_commands_reply_with_the_runner_text() {
     let harness = Harness::start().await;
     harness.owner_text("/status now");

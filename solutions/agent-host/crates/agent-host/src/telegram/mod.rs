@@ -34,7 +34,7 @@ const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const CHOICES_SHOWN: usize = 20;
 const QUOTE_CHARS: usize = 1500;
 
-pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/chats lists the chats shared with the app and switches the active one.\n/new starts a new chat.\n/cancel stops the current answer.\n/login signs the CLI in, /login <server> signs an MCP server in.";
+pub const HELP_TEXT: &str = "Напишите сообщение, чтобы поговорить с ассистентом.";
 pub const VOICE_TEXT: &str = "Voice messages are not supported yet. Please send text.";
 pub const UNSUPPORTED_TEXT: &str = "Only text messages are supported for now.";
 pub const NEW_TEXT: &str = "Started a new chat.";
@@ -98,6 +98,14 @@ pub fn menu_commands(
         }
     }
     menu
+}
+
+#[must_use]
+pub fn help_text(menu: &[(String, String)]) -> String {
+    menu.iter()
+        .fold(HELP_TEXT.to_owned(), |text, (name, description)| {
+            format!("{text}\n/{name} — {description}")
+        })
 }
 
 #[must_use]
@@ -839,7 +847,7 @@ impl TelegramBot {
 
     async fn command(&self, chat: i64, command: &Command) {
         match command {
-            Command::Help => self.say(chat, HELP_TEXT).await,
+            Command::Help => self.say(chat, &help_text(&self.options.commands)).await,
             Command::New => self.start_new(chat).await,
             Command::Chats => self.list(chat).await,
             Command::Cancel => self.cancel(chat).await,
@@ -1443,18 +1451,26 @@ async fn stream_reply(
     reply.render(text::PLACEHOLDER).await;
     let mut buffer = String::new();
     let mut last_edit = Instant::now();
-    let mut last_typing = Instant::now();
+    let mut typing = tokio::time::interval_at(Instant::now() + TYPING_INTERVAL, TYPING_INTERVAL);
+    typing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shown = loop {
-        match updates.recv().await {
+        let update = tokio::select! {
+            update = updates.recv() => update,
+            _ = typing.tick() => {
+                let _ = client.send_typing(chat).await;
+                if !buffer.is_empty() {
+                    reply.render(&buffer).await;
+                    last_edit = Instant::now();
+                }
+                continue;
+            }
+        };
+        match update {
             Some(Update::Delta(delta)) => {
                 buffer.push_str(&delta);
                 if last_edit.elapsed() >= interval {
                     reply.render(&buffer).await;
                     last_edit = Instant::now();
-                }
-                if last_typing.elapsed() >= TYPING_INTERVAL {
-                    let _ = client.send_typing(chat).await;
-                    last_typing = Instant::now();
                 }
             }
             Some(Update::Final(outcome)) => {

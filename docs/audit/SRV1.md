@@ -18,30 +18,9 @@ Audited at `ec2d00fc`. Paths are relative to `solutions/agent-host/crates/agent-
 - Problem: Closing a track does not stop its worker, and the worker's next report sets the track back to an open status. Separately, a worker that goes idle with an empty answer yields no change, so its card shows it as running forever.
 - Fix: Do not change the status of a closed track, and offer to stop its worker. Treat an empty idle answer as "finished without a report". S
 
-## SRV1-17. Long Telegram answers can be split in the middle of a word
-
-- P3, bug, size S
-- Where: `src/telegram/text.rs:14-19`
-- Problem: The splitter takes the last blank line first and checks its position afterwards. If that blank line is in the first half, it never tries a later newline or space and cuts at the limit.
-- Fix: Apply the position check to each separator separately. S
-
-## SRV1-18. No typing indicator while a tool runs
-
-- P3, bug, size S
-- Where: `src/telegram/mod.rs:1359-1371`
-- Problem: Typing and buffered text are refreshed only when a new delta arrives. During a long tool call the chat shows an old fragment and no activity.
-- Fix: Add an interval branch that sends typing and flushes the buffer. S
-
 ## SRV1-19. Two constants have no production use
 
 - P3, dead-code, size S
 - Where: `src/watch/mcp.rs:15`, `src/tracks/worker.rs:27`
 - Problem: `RUN_TOOL` is not used anywhere. `WORKER_CHOICES` is used only by `tests/tracks.rs:1277`.
 - Fix: Delete `RUN_TOOL` and list the choices in the test. S
-
-## SRV1-20. The command lists in the README and `/help` are incomplete
-
-- P3, docs, size S
-- Where: `solutions/agent-host/README.md:368-370`, `src/telegram/mod.rs:34`
-- Problem: The README's menu order leaves out `/login`. `/help` leaves out `/run`, `/watch` and `/sync`, so the owner cannot find them there.
-- Fix: Build the help text from the registered menu and add `/login` to the README. S
