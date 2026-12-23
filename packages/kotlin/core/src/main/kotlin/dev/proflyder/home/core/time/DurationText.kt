@@ -82,18 +82,4 @@ object DurationText {
             String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
         }
     }
-
-    fun describe(totalSeconds: Long): String {
-        val safe = max(0L, totalSeconds)
-        if (safe == 0L) return "0 s"
-        val hours = safe / 3600L
-        val minutes = (safe % 3600L) / 60L
-        val seconds = safe % 60L
-        val parts = buildList {
-            if (hours > 0) add("$hours h")
-            if (minutes > 0) add("$minutes min")
-            if (seconds > 0) add("$seconds s")
-        }
-        return parts.joinToString(" ")
-    }
 }

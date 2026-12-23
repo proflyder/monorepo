@@ -34,11 +34,6 @@ class ServerEndpoint private constructor(
         return "${scheme.text}://$hostPart$portPart$basePath"
     }
 
-    fun rpcUrl(service: String, method: String): String {
-        require(service.isNotBlank() && method.isNotBlank()) { "service and method are required" }
-        return "${baseUrl()}/$service/$method"
-    }
-
     override fun toString(): String = baseUrl()
 
     override fun equals(other: Any?): Boolean =

@@ -13,25 +13,10 @@ import dev.zacsweers.metro.binding
 class PushDeepLinkSource(private val token: IntentToken) : DeepLinkSource {
     override fun take(intent: Intent): String? {
         val authorized = token.matches(intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN))
-        val direct = if (authorized) {
-            intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK)
-                ?.let { PushDeepLink.parse("${PushDeepLink.SCHEME}://$it") }
-                ?.route
-                .orEmpty()
-        } else {
-            ""
-        }
-        val fromTray = if (authorized) {
-            intent.getStringExtra(PushPayloads.KEY_DEEP_LINK)
-                ?.let(PushDeepLink::parse)
-                ?.route
-                .orEmpty()
-        } else {
-            ""
-        }
+        val route = intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK)
         intent.removeExtra(PushIntents.EXTRA_DEEP_LINK)
         intent.removeExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN)
-        intent.removeExtra(PushPayloads.KEY_DEEP_LINK)
-        return direct.ifEmpty { fromTray }.ifEmpty { null }
+        if (!authorized) return null
+        return route?.let { PushDeepLink.parse("${PushDeepLink.SCHEME}://$it") }?.route
     }
 }

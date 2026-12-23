@@ -15,10 +15,6 @@ class TabRouteStack(
         stack.add(rootRoute)
     }
 
-    fun resetTab(tabId: String, rootRoute: String) {
-        selectTab(tabId, rootRoute)
-    }
-
     fun currentRoute(): String = stack.last()
 
     fun currentStack(): List<String> = stack.toList()

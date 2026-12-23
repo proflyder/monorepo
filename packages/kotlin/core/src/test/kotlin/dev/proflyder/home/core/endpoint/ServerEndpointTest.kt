@@ -20,10 +20,6 @@ class ServerEndpointTest {
         assertEquals(443, endpoint.port)
         assertFalse(endpoint.portExplicit)
         assertEquals("https://home.example.com", endpoint.baseUrl())
-        assertEquals(
-            "https://home.example.com/home.v1.SchedulerService/GetStatus",
-            endpoint.rpcUrl("home.v1.SchedulerService", "GetStatus"),
-        )
     }
 
     @Test

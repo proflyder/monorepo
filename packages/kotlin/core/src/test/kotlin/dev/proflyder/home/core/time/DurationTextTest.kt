@@ -67,11 +67,4 @@ class DurationTextTest {
         assertEquals("1:02:03", DurationText.format(3723))
         assertEquals("00:00", DurationText.format(-5))
     }
-
-    @Test
-    fun describesDurations() {
-        assertEquals("1 h 30 min", DurationText.describe(5400))
-        assertEquals("45 s", DurationText.describe(45))
-        assertEquals("0 s", DurationText.describe(0))
-    }
 }

@@ -20,13 +20,6 @@ source root and package directories are left out; every file name is unique in t
 - Problem: an empty `lib/` prints a message and exits 0. The app needs native code for WebRTC calls and WireGuard, so a packaging error that drops all of it passes this gate and fails only at runtime.
 - Fix: fail on an empty list and require the expected library names. S
 
-## AND5-20. Unused code in the shared core, push, call and music
-
-- P3, dead-code, size S
-- Where: `K/nav/TabRouteStack.kt:18`, `K/endpoint/ServerEndpoint.kt:37`, `K/time/TimeText.kt:33-59`, `K/time/TimeText.kt:103-113`, `K/time/DurationText.kt:86`, `K/operation/IdempotentRequestKey.kt:38`, `A/features/push/api PushModels.kt:11`, `A/features/push/impl PushDeepLinkSource.kt` (`fromTray`), `A/features/call/impl CallTelecomBridge.kt:25`, `A/features/music/impl BulbTimeline.kt:62`, `MusicUiMapping.kt:51`
-- Problem: only tests use `resetTab`, `rpcUrl`, `parseTime`, `parseDate`, `parseDateInFuture`, `asLocalTime`, `Weekdays.parse`, `Weekdays.toIsoString`, `DurationText.describe`, `pendingOrNull`, `liveTicks` and the four-argument `musicUiState`. Nothing uses `EXTRA_FIND` or `endpointTypes`. The `fromTray` branch needs an intent with both the app token and the raw FCM key, and nothing creates one.
-- Fix: delete them together with the tests that cover only them. S
-
 ## AND5-21. One-off data cleanups still run on every start
 
 - P3, workaround, size S

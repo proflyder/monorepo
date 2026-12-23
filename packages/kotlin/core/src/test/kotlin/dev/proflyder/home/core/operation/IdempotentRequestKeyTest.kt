@@ -1,7 +1,6 @@
 package dev.proflyder.home.core.operation
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class IdempotentRequestKeyTest {
@@ -16,7 +15,6 @@ class IdempotentRequestKeyTest {
 
         assertEquals("key-1", firstAttempt)
         assertEquals("key-1", retry)
-        assertEquals("key-1", identity.pendingOrNull())
     }
 
     @Test
@@ -27,7 +25,6 @@ class IdempotentRequestKeyTest {
 
         assertEquals("key-1", identity.keyFor(payload))
         identity.markSucceeded()
-        assertNull(identity.pendingOrNull())
         assertEquals("key-2", identity.keyFor(payload))
     }
 

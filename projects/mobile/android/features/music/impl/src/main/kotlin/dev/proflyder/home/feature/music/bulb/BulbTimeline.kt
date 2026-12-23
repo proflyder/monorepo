@@ -59,9 +59,6 @@ internal class BulbTimeline(
 
     fun close() = motion.close()
 
-    var liveTicks = 0L
-        private set
-
     private fun apply(next: BulbScene) {
         val previous = scene
         scene = next
@@ -72,7 +69,6 @@ internal class BulbTimeline(
 
     private fun feed() {
         if (!live.next(controls)) return motion.gap()
-        liveTicks += 1
         motion.controls(controls)
     }
 
