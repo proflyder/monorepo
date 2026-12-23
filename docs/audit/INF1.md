@@ -60,14 +60,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: Both channel prompts end with "do not touch alarms and timers through MCP". The persona tells the model to set them only through the `infra` MCP tools, and both channels get the `time` toolset. The host joins the texts into one prompt, so the model may refuse a request it has the tools for.
 - Fix: delete the sentence from both files. S
 
-## INF1-10. Every merge to develop upgrades both agent-host releases and runs a model turn
-
-- P2, design, size M
-- Where: `K/agent-host/flux/base/helmrelease.yaml:15`, `:27-35`, `K/agent-host/chart/templates/smoke-hook.yaml`
-- Problem: `reconcileStrategy: Revision` on the monorepo GitRepository makes a new chart version for every commit, including changes unrelated to agent-host. Each one is a Helm upgrade for both instances with a post-upgrade smoke that asks for a chat completion. An unrelated merge can therefore end in a rollback when the smoke fails.
-- Evidence: plausible: follows from the manifests and Flux's documented behaviour of `Revision`. The Helm history was not checked.
-- Fix: use `ChartVersion` and raise the chart version when the chart changes, or give the chart its own source with an ignore list. M
-
 ## INF1-11. The offsite backup leaves staging data and a restic lock after a kill
 
 - P2, bug, size S
