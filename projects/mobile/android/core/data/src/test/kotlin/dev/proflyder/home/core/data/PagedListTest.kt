@@ -62,7 +62,7 @@ class PagedListTest {
         val source = FakeSource(
             Outcome.Success(Page(first, "20")),
             Outcome.Success(Page(second, null)),
-            Outcome.Success(Page(listOf(Row("fresh")) + first.map { it.copy(read = true) }, null)),
+            Outcome.Success(Page(listOf(Row("fresh")) + first.map { it.copy(read = true) }, "20")),
         )
         val list = list(source)
         list.dispatch(PagingAction.Refresh(RefreshMode.HARD))

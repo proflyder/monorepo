@@ -38,8 +38,6 @@ data class PagedState<T : Keyed>(
 ) {
     val isEmpty: Boolean get() = items.isEmpty()
 
-    val isInitialLoading: Boolean get() = items.isEmpty() && refresh == LoadState.Loading
-
     val isRefreshing: Boolean get() = items.isNotEmpty() && refresh == LoadState.Loading
 
     fun item(key: String): T? = items.firstOrNull { it.key == key }
@@ -97,7 +95,7 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     private fun <T : Keyed> loadMore(state: PagedState<T>, cursor: String?): PagingTransition<T> {
         if (state.refresh == LoadState.Loading) return PagingTransition(state)
         if (state.append == LoadState.Loading || state.append == LoadState.End) return PagingTransition(state)
-        if (state.items.isEmpty()) return PagingTransition(state)
+        if (state.items.isEmpty() || cursor == null) return PagingTransition(state)
         val next = state.copy(append = LoadState.Loading)
         return PagingTransition(next, PagingEffect.Load(PageRequest(cursor, pageSize), LoadMode.Append))
     }
@@ -114,7 +112,7 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     private fun <T : Keyed> reset(state: PagedState<T>, page: Page<T>): PagedState<T> = state.copy(
         items = page.items.distinctBy(Keyed::key),
         refresh = page.endState(),
-        append = LoadState.Idle,
+        append = page.endState(),
     )
 
     private fun <T : Keyed> append(state: PagedState<T>, page: Page<T>): PagedState<T> = state.copy(
@@ -123,14 +121,11 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     )
 
     private fun <T : Keyed> merge(state: PagedState<T>, page: Page<T>): PagedState<T> {
+        if (page.next == null) return reset(state, page)
         val incoming = page.items.distinctBy(Keyed::key)
         val keys = incoming.mapTo(HashSet(), Keyed::key)
         val older = state.items.filterNot { it.key in keys }
-        return state.copy(
-            items = incoming + older,
-            refresh = page.endState(),
-            append = if (page.next == null) LoadState.End else LoadState.Idle,
-        )
+        return state.copy(items = incoming + older, refresh = LoadState.Idle, append = LoadState.Idle)
     }
 
     private fun <T : Keyed> Page<T>.endState(): LoadState = if (next == null) LoadState.End else LoadState.Idle

@@ -65,7 +65,15 @@ class PagingReducerTest {
 
         assertEquals(listOf("a", "b"), loaded.items.map { it.key })
         assertEquals(LoadState.End, loaded.refresh)
-        assertEquals(LoadState.Idle, loaded.append)
+        assertEquals(LoadState.End, loaded.append)
+        assertNull(reducer.start(loaded, PagingAction.LoadMore, null).effect)
+    }
+
+    @Test
+    fun aListWithoutACursorHasNothingMoreToLoadAfterAFailedRefresh() {
+        val failed = reducer.failed(state(items = rows("a"), append = LoadState.End), failure, LoadMode.Reset)
+
+        assertNull(reducer.start(failed, PagingAction.LoadMore, null).effect)
     }
 
     @Test
@@ -80,12 +88,20 @@ class PagingReducerTest {
     fun aMergeKeepsTheLoadedTailAndUpdatesTheFirstPage() {
         val loaded = reducer.loaded(
             state(items = rows("a", "b", "c")),
-            Page(rows("fresh", "a"), null),
+            Page(rows("fresh", "a"), "next"),
             LoadMode.Merge,
         )
 
         assertEquals(listOf("fresh", "a", "b", "c"), loaded.items.map { it.key })
-        assertEquals(LoadState.End, loaded.refresh)
+        assertEquals(LoadState.Idle, loaded.refresh)
+    }
+
+    @Test
+    fun aMergeOfTheWholeListDropsItemsTheServerNoLongerHas() {
+        val loaded = reducer.loaded(state(items = rows("a", "gone")), Page(rows("a"), null), LoadMode.Merge)
+
+        assertEquals(listOf("a"), loaded.items.map { it.key })
+        assertEquals(LoadState.End, loaded.append)
     }
 
     @Test
