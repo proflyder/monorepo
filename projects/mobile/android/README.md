@@ -240,11 +240,10 @@ bazelisk test  --config=android //projects/mobile/android:detekt
 adb install -r bazel-bin/projects/mobile/android/app/app.apk
 ```
 
-- **Android Lint** is not part of `android_tests`, but CI runs it in the
-  same `android / android-app` job and the same `bazel test --keep_going`
-  call as the APK, the tests and detekt, so compilation happens once and a
-  finding does not hide test results: the job summary lists every failing
-  test, Lint and detekt target together. It uses
+- **Android Lint** is not part of `android_tests`, but CI runs it
+  together with detekt in the `android / android-app-lint` job. The APK with its
+  checks (`android-app`) and the tests (`android-app-tests`) are separate jobs,
+  so one failure does not hide the others. Lint uses
   the SDK `cmdline-tools;23.0` Lint CLI (`@android_lint_sdk`, a symlink of
   `ANDROID_HOME` whose jars are action inputs) with partial analysis: one
   cacheable `AndroidLintAnalyze` action per module (`--analyze-only` over that
@@ -261,7 +260,7 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   generated `app/res/values/google_services.xml`: CI lints the app with the
   real `google-services.json` (same job as the release APK), and the Firebase
   SDK reads those strings by name at runtime, so Lint cannot see their use.
-- **detekt** (`android / android-app`, same Bazel call): `detekt.yml` plus the first-party
+- **detekt** (`android / android-app-lint`, same Bazel call): `detekt.yml` plus the first-party
   `home-rules` plug-in in `platform/android/detekt-rules`. There is no
   baseline; every finding fails.
 
@@ -381,7 +380,7 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
   `develop`, optional release notes) calls the same `_android.yml` and
   `_android-release.yml` with OpenBao role `android-release`.
 - **Local**: `mise run admin:android-distribute -- --dry-run`, then without
-  `--dry-run`. Firebase auth: an existing `npx firebase-tools@15.34.2 login`
+  `--dry-run`. Firebase auth: an existing `npx firebase-tools login` (version: `distribute.sh`)
   or `GOOGLE_APPLICATION_CREDENTIALS`.
 - **Versions**: uploads use `versionCode` = UTC epoch seconds from
   `platform/ci/android_version_code.mjs` (see [Data across reinstalls](#data-across-reinstalls)) and `versionName` = `0.1.0-<shortsha>`; ordinary builds
@@ -590,7 +589,8 @@ The one bearer token (scheduler, control, intercom, push and VPN
 registration) is entered on the phone and stored only as ciphertext under a
 non-exportable Keystore AES-256/GCM key in the app DataStore. If decryption
 fails the token must be re-entered; there is no plaintext fallback. Backup and
-device transfer are disabled; tokens never go into URLs, `SavedState`,
+device transfer carry only the ciphertext, which another install cannot decrypt
+([Data across reinstalls](#data-across-reinstalls)); tokens never go into URLs, `SavedState`,
 arguments or logs, and diagnostics redact `Authorization`.
 
 ## Architecture
@@ -831,7 +831,7 @@ badges are selectors in `render`.
   flight. Lists, editors and the home screen subscribe to the store; an editor
   closes itself when its entity disappears. `LatestLauncher` makes the last
   request win.
-- Long server lists use the reusable paging stack; see `Paged lists` below.
+- Long server lists use the reusable paging stack; see [Paged lists](#paged-lists) above.
   Notification history is owned by the scheduler and fetched this way; the app
   has no local history copy. A one-shot startup cleanup removes the obsolete
   `push_notification_history` key left by earlier versions.
