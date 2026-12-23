@@ -72,6 +72,7 @@ class AppAccessSessionTest {
             id: String,
             name: String?,
             modules: Set<AppModule>?,
+            unknownModules: Set<String>,
         ): Outcome<AccessToken> = Outcome.Failure(RemoteFailure.Unauthorized)
 
         override suspend fun revokeToken(id: String): Outcome<Unit> = Outcome.Failure(RemoteFailure.Unauthorized)

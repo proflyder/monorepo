@@ -97,9 +97,10 @@ class HttpAccessClient(private val http: HomeHttp) : AccessApi {
         id: String,
         name: String?,
         modules: Set<AppModule>?,
+        unknownModules: Set<String>,
     ): Outcome<AccessToken> = api.update(
         id,
-        UpdateTokenBody(name = name?.trim(), modules = modules?.wires()),
+        UpdateTokenBody(name = name?.trim(), modules = modules?.let { it.wires() + unknownModules }),
     ).mapResult { it.access.toModel() }
 
     override suspend fun revokeToken(id: String): Outcome<Unit> = api.revoke(id).mapResult { }
@@ -118,6 +119,7 @@ private fun AccessTokenDto.toModel(): AccessToken = AccessToken(
     owner = owner,
     createdUnix = createdUnix.toLongOrNull() ?: 0L,
     updatedUnix = updatedUnix.toLongOrNull() ?: 0L,
+    unknownModules = AppModule.unknown(modules),
 )
 
 private fun Set<AppModule>.wires(): List<String> =

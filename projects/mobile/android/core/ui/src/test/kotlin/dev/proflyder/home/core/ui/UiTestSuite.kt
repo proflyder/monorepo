@@ -9,6 +9,7 @@ import org.junit.runners.Suite
     PickerHostTest::class,
     ScreenFabsTest::class,
     ForegroundGraceNoticePolicyTest::class,
+    SecureScreenTest::class,
     SensitiveClipboardLifecycleTest::class,
     SensitiveClipboardTest::class,
     StateDialogSlotTest::class,

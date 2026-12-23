@@ -150,7 +150,7 @@ projects/mobile/android/features/access/impl/src/main/res/layout/item_access_tok
 projects/mobile/android/features/access/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessFragmentTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessViewModelTest.kt  tests asserting Russian Android UI behaviour
-projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/RemoteAccessRepositoryTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/StoreAccessRepositoryTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/presentation/AccessScreenshotTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/alarms/api/src/test/kotlin/dev/proflyder/home/feature/alarms/AlarmLabelTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/alarms/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users

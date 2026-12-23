@@ -20,6 +20,8 @@ enum class AppModule(val wire: String) {
         fun fromWire(raw: String): AppModule? = entries.firstOrNull { it.wire == raw.trim() }
 
         fun fromWire(values: List<String>): Set<AppModule> = values.mapNotNull(::fromWire).toSet()
+
+        fun unknown(values: List<String>): Set<String> = values.filterTo(LinkedHashSet()) { fromWire(it) == null }
     }
 }
 
@@ -40,6 +42,7 @@ data class AccessToken(
     val owner: Boolean,
     val createdUnix: Long,
     val updatedUnix: Long,
+    val unknownModules: Set<String> = emptySet(),
 ) : Keyed {
     override val key: String get() = id
 }
