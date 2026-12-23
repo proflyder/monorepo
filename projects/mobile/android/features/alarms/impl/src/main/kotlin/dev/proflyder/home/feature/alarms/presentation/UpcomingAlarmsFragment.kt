@@ -92,19 +92,18 @@ internal class UpcomingAlarmTexts(private val context: Context) : DueTextStrings
     fun headline(item: UpcomingAlarm, nowUnix: Long): String =
         context.getString(R.string.alarms_upcoming_subtitle, time(item, nowUnix), title(item))
 
-    fun detail(item: UpcomingAlarm, now: Instant): UpcomingDetail = when {
-        item.ringing -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_ringing))
-        else -> countdown(item, now)?.let(UpcomingDetail::accent)
+    fun detail(item: UpcomingAlarm, now: Instant): UpcomingDetail = when (item.phase) {
+        AlarmPhase.RINGING -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_ringing))
+        AlarmPhase.SNOOZED -> UpcomingDetail.accent(context.getString(R.string.alarms_upcoming_snoozed))
+        AlarmPhase.IDLE -> countdown(item, now)?.let(UpcomingDetail::accent)
             ?: UpcomingDetail.quiet(AlarmFormat.repeatSummary(context, item.alarm))
     }
 
     private fun countdown(item: UpcomingAlarm, now: Instant): String? =
         AlarmCountdownText.card(context.resources, item.alarm, now, ZoneId.systemDefault())
 
-    private fun time(item: UpcomingAlarm, nowUnix: Long): String {
-        val due = if (item.ringing) item.alarm.activeOccurrenceUnix else item.alarm.nextDueUnix
-        return DueText.format(due, ZoneId.systemDefault(), nowUnix, this)
-    }
+    private fun time(item: UpcomingAlarm, nowUnix: Long): String =
+        DueText.format(item.dueUnix, ZoneId.systemDefault(), nowUnix, this)
 }
 
 internal data class UpcomingDetail(val text: String, @AttrRes val colorAttr: Int) {

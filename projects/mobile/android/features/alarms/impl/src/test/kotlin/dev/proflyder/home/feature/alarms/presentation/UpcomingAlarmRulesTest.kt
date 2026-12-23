@@ -18,7 +18,17 @@ class UpcomingAlarmRulesTest {
         )
         val upcoming = UpcomingAlarmRules.upcoming(alarms, now)
         assertEquals(listOf("ringing", "next", "later"), upcoming.map { it.alarm.id })
-        assertEquals(listOf(true, false, false), upcoming.map { it.ringing })
+        assertEquals(listOf(AlarmPhase.RINGING, AlarmPhase.IDLE, AlarmPhase.IDLE), upcoming.map { it.phase })
+    }
+
+    @Test
+    fun aSnoozedOneShotAlarmStaysListedAtItsSnoozeTime() {
+        val snoozed = schedule("snoozed", enabled = false)
+            .copy(activeOccurrenceUnix = now - 60, activeUntilUnix = now + 900, snoozeUntilUnix = now + 300)
+        val upcoming = UpcomingAlarmRules.upcoming(listOf(schedule("next").copy(nextDueUnix = now + 600), snoozed), now)
+        assertEquals(listOf("snoozed", "next"), upcoming.map { it.alarm.id })
+        assertEquals(AlarmPhase.SNOOZED, upcoming.first().phase)
+        assertEquals(now + 300, upcoming.first().dueUnix)
     }
 
     @Test

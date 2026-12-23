@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 
 internal class FakeAlarmRemote(var alarms: List<Schedule> = emptyList()) : AlarmRemote {
     var listCalls = 0
+    val stops = mutableListOf<String>()
     val gets = mutableListOf<String>()
     var failure: RemoteFailure? = null
     val createKeys = mutableListOf<String>()
@@ -55,7 +56,7 @@ internal class FakeAlarmRemote(var alarms: List<Schedule> = emptyList()) : Alarm
 
     override suspend fun snooze(id: String, minutes: Int): Outcome<Schedule> = get(id)
 
-    override suspend fun stop(id: String): Outcome<Schedule> = get(id)
+    override suspend fun stop(id: String): Outcome<Schedule> = get(id).also { stops += id }
 }
 
 internal fun testLifetime(): FeatureLifetime = FeatureLifetime(CoroutineScope(Dispatchers.Unconfined + SupervisorJob()))

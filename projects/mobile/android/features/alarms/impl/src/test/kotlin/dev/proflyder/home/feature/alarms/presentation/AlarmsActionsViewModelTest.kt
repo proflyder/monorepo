@@ -3,8 +3,10 @@ package dev.proflyder.home.feature.alarms.presentation
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.ServerClock
+import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.testing.FakeClock
 import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
+import dev.proflyder.home.feature.alarms.AlarmEditorDestination
 import dev.proflyder.home.feature.alarms.domain.SnoozeAlarm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -80,5 +82,22 @@ class AlarmsActionsViewModelTest {
         actions.dispatch(AlarmActionIntent.Toggle("once", enabled = false))
         assertFalse(list.state.value.alarms.first { it.id == "once" }.enabled)
         assertEquals(listOf("daily"), section.state.value.alarms.map { it.alarm.id })
+    }
+
+    @Test
+    fun aTapOnASnoozedAlarmOpensItAndATapOnARingingOneStopsIt() = runTest {
+        val now = 1_000L
+        val ringing = schedule("a").copy(activeOccurrenceUnix = now - 60, activeUntilUnix = now + 900)
+        remote.alarms = listOf(ringing.copy(snoozeUntilUnix = now + 300))
+        val clock = ServerClock(FakeClock()).apply { sync(now) }
+        val section = UpcomingAlarmsViewModel(repository, SnoozeAlarm(repository), clock)
+        repository.refresh(dev.proflyder.home.core.data.RefreshMode.SOFT)
+        section.dispatch(UpcomingAlarmsIntent.Open("a"))
+        assertEquals(UpcomingAlarmsEvent.OpenRoute(Route.Screen(AlarmEditorDestination("a"))), section.events.first())
+        assertEquals(emptyList<String>(), remote.stops)
+        remote.alarms = listOf(ringing)
+        repository.refresh(dev.proflyder.home.core.data.RefreshMode.SOFT)
+        section.dispatch(UpcomingAlarmsIntent.Open("a"))
+        assertEquals(listOf("a"), remote.stops)
     }
 }

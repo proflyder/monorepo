@@ -26,7 +26,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
-internal data class UpcomingAlarm(val alarm: Schedule, val ringing: Boolean)
+internal data class UpcomingAlarm(val alarm: Schedule, val phase: AlarmPhase) {
+    val dueUnix: Long get() = when (phase) {
+        AlarmPhase.RINGING -> alarm.activeOccurrenceUnix
+        AlarmPhase.SNOOZED -> alarm.snoozeUntilUnix
+        AlarmPhase.IDLE -> alarm.nextDueUnix
+    }
+
+    val expected: Boolean get() = phase != AlarmPhase.IDLE || (alarm.enabled && alarm.nextDueUnix > 0)
+}
 
 internal data class UpcomingAlarmsState(
     val alarms: List<UpcomingAlarm> = emptyList(),
@@ -46,13 +54,10 @@ internal sealed interface UpcomingAlarmsEvent {
 internal object UpcomingAlarmRules {
     const val MAX_ROWS = 3
 
-    fun isRinging(alarm: Schedule, nowUnix: Long): Boolean =
-        alarm.activeOccurrenceUnix > 0 && (alarm.activeUntilUnix <= 0 || alarm.activeUntilUnix > nowUnix)
-
     fun upcoming(alarms: List<Schedule>, nowUnix: Long): List<UpcomingAlarm> = alarms
-        .map { UpcomingAlarm(it, isRinging(it, nowUnix)) }
-        .filter { it.ringing || (it.alarm.enabled && it.alarm.nextDueUnix > 0) }
-        .sortedWith(compareBy({ if (it.ringing) nowUnix else it.alarm.nextDueUnix }, { it.alarm.id }))
+        .map { UpcomingAlarm(it, alarmPhase(it, nowUnix)) }
+        .filter { it.expected }
+        .sortedWith(compareBy({ if (it.phase == AlarmPhase.RINGING) nowUnix else it.dueUnix }, { it.alarm.id }))
         .take(MAX_ROWS)
 }
 
@@ -83,7 +88,7 @@ internal class UpcomingAlarmsViewModel(
     }
 
     private fun open(id: String) {
-        val ringing = currentState.alarms.firstOrNull { it.alarm.id == id }?.ringing == true
+        val ringing = currentState.alarms.firstOrNull { it.alarm.id == id }?.phase == AlarmPhase.RINGING
         if (ringing) return actions.handle(AlarmActionIntent.Stop(id))
         emit(UpcomingAlarmsEvent.OpenRoute(Route.Screen(AlarmEditorDestination(id))))
     }

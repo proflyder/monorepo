@@ -6,15 +6,13 @@ import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.feature.alarms.impl.R
 import dev.proflyder.home.feature.alarms.impl.databinding.ItemAlarmBinding
 
-internal enum class AlarmCardMode { IDLE, ACTIVE }
+internal enum class AlarmPhase { IDLE, RINGING, SNOOZED }
 
-internal fun isAlarmRinging(schedule: Schedule, nowUnix: Long): Boolean =
-    schedule.activeOccurrenceUnix > 0 &&
-        (schedule.activeUntilUnix <= 0 || schedule.activeUntilUnix > nowUnix)
-
-internal fun alarmCardMode(schedule: Schedule, nowUnix: Long): AlarmCardMode = when {
-    schedule.isSnoozed || isAlarmRinging(schedule, nowUnix) -> AlarmCardMode.ACTIVE
-    else -> AlarmCardMode.IDLE
+internal fun alarmPhase(schedule: Schedule, nowUnix: Long): AlarmPhase = when {
+    schedule.snoozeUntilUnix > nowUnix -> AlarmPhase.SNOOZED
+    schedule.activeOccurrenceUnix <= 0 -> AlarmPhase.IDLE
+    schedule.activeUntilUnix <= 0 || schedule.activeUntilUnix > nowUnix -> AlarmPhase.RINGING
+    else -> AlarmPhase.IDLE
 }
 
 internal data class AlarmSelectionActions(
@@ -51,6 +49,6 @@ internal fun bindAlarmCard(
         if (selected) R.drawable.alarms_ic_selection_on else R.drawable.alarms_ic_selection_off,
     )
     binding.alarmActions.setVisible(
-        actionsAllowed && alarmCardMode(schedule, nowUnix) == AlarmCardMode.ACTIVE,
+        actionsAllowed && alarmPhase(schedule, nowUnix) != AlarmPhase.IDLE,
     )
 }

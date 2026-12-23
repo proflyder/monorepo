@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 
-## AND3-01. A snoozed alarm is shown as ringing, and tapping it on Home cancels it
-
-- P1, bug, size S
-- Where: `alarms/impl/…/alarms/presentation/UpcomingAlarmsViewModel.kt:49`, `alarms/impl/…/alarms/presentation/UpcomingAlarmsViewModel.kt:85`, `alarms/impl/…/alarms/presentation/AlarmCard.kt:11`, `alarms/impl/…/alarms/presentation/AlarmFormat.kt:63`, `store/schedule.rs:615`
-- Problem: On snooze the server keeps `active_occurrence_unix` and moves `active_until_unix` past the snooze time. The app reads those two fields as "ringing now" and never looks at `isSnoozed`. During a snooze the Home row says "Ringing", and a tap meant to open the alarm sends `Stop`, which clears the snooze, so the alarm does not ring again. The "snoozed until" text in the alarm list cannot be reached, because the ringing branch comes first.
-- Fix: One shared ringing rule that excludes `snoozeUntilUnix > now`, used by Home and the list; check snoozed first in the summary; test with the fields the server really sends. S.
-
 ## AND3-02. One-shot alarms and reminders keep today's date when the chosen time has already passed
 
 - P2, bug, size M
