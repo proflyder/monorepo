@@ -16,8 +16,9 @@ intents in `projects/home-assistant/ha-voice` call the API.
 
 Images are distroless static musl binaries built by Bazel (`BUILD.bazel`:
 `:<name>_image`, `_load`, `_push`), referenced by digest only. No shell:
-probes run the binary with `-healthcheck` (authenticated `GetStatus`) and
-`-status`. Pods run as `65534`, matching the existing file owners on the
+probes run the binary with `-healthcheck` (authenticated `GetStatus`, readiness)
+and, for executors, `-healthcheck -local` (own worker loop, liveness);
+`-status` prints `GetStatus`. Pods run as `65534`, matching the existing file owners on the
 `local-retain` PVCs.
 
 ## Deploy (Flux)
@@ -28,9 +29,6 @@ digests from `deploy/home-apps` (`SCHEDULER_IMAGE`, `HA_BRIDGE_IMAGE`,
 `BRIDGE_EXECUTE=true`, `CONTROL_EXECUTE=true`, `SCENARIO_EXECUTE=true` — is
 pinned in `manifests/kustomization.yaml`; a mode change is a Git change. PVCs
 carry `prune: disabled`.
-
-The legacy `ConfigMap/scheduler-preflight` is kept Flux-managed with empty
-`data`; preflight tokens come only from Secrets.
 
 Secrets: ESO from `secret/k8s/home-assistant/scheduler-auth` and
 `ha-bridge-ha` (`docs/SECRETS.md`), read at runtime from files
@@ -105,9 +103,14 @@ Code notes:
 
 ## ha-control and ha-scenario notes
 
-- `ha-control` shares the scheduler bearer (`CONTROL_TOKEN_FILE`). A script is
-  listed only with the HA label `scenario` (`CONTROL_SCENARIO_LABEL`);
-  `CONTROL_LABEL` is refused at start. The scheduler lease allowlist must
+- Each executor mounts only the `scheduler-auth` keys it reads.
+- `CONTROL_TOKEN_FILE` and the `token` key in `control.yaml` are read only by
+  `ha-control` images older than the current one; remove them once the new image
+  is pinned.
+- This home's speaker entities are set in `control.yaml` and `scenario.yaml`
+  (`HA_SPEAK_SCRIPT`, `HA_VOLUME_ENTITY`, `HA_ANNOUNCE_VOLUME_ENTITY`).
+- A script is listed only with the HA label `scenario`
+  (`CONTROL_SCENARIO_LABEL`). The scheduler lease allowlist must
   include both `ha-bridge-home` and `ha-control-home`.
 - `ha-scenario`: `SCENARIO_LEASE_SECONDS` (default 3600) must cover a whole
   run, since an ack after lease expiry is rejected; one delay step is capped at
@@ -127,9 +130,14 @@ Code notes:
 
 ## Backup and restore
 
-`./backup.sh [dir]` records replica counts, scales the writers to 0 (fails
-closed if a writer pod remains), copies the SQLite and ledger volumes with
-SHA-256 sums and restores the counts. Default output
+`mise run admin:scheduler-backup [dir]` runs `backup.sh`: it records the replica
+counts of `scheduler`, `ha-bridge` and `ha-scenario`, suspends
+`Kustomization/app-ha-executors` so Flux does not start them again, scales them
+to 0 (fails closed if a pod remains), copies the SQLite and ledger volumes with
+SHA-256 sums, then restores the counts and resumes Flux, also after an error. A
+Kustomization that was already suspended stays suspended. The patch uses the
+field manager `flux`, as the CLI does; Flux reverts plain `kubectl` patches.
+Regression: `test_backup.sh`. Default output
 `local-data/local/backups/scheduler/<timestamp>`. Restore:
 `docs/REBUILD.md`, section "Scheduler from SQLite".
 

@@ -25,22 +25,6 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - Problem: When HA is down, discovery returns the last catalog with `states_ok=false`. The scenario executor ignores that flag, marks the run as started, fails its first step and acks FAILED, so there is no retry. The README promises a retry when HA is unavailable. Similarly, if only the label template call fails, all scripts vanish from the cached catalog and commands for them fail permanently as "not in the catalog".
 - Fix: Return `Retry` before the first step when `states_ok` is false. When a sub-query fails, keep the previous catalog and mark it stale. S-M.
 
-## SRV2-05. The scheduler backup is written to a different directory from the one checks and restore use
-
-- P2, bug, size S
-- Where: `k8s/backup.sh:7`, `platform/mise-tasks/admin/scheduler-backup.sh`, `platform/ops/backups.mjs:108`, `platform/ops/backups.mjs:116`, `k8s/README.md:116`, `docs/REBUILD.md:210-213`
-- Problem: The script defaults to `secrets/local/backups/scheduler/`, and the mise wrapper passes no directory. The backup check, the README and the rebuild runbook all use `local-data/local/backups/scheduler/`. A new backup is therefore not verified, and a restore by the runbook takes an older copy or finds none.
-- Fix: Change the default in `backup.sh` to `local-data/local/backups/scheduler`. S.
-- Also reported as: CI1-03
-
-## SRV2-06. backup.sh scales the scheduler down without suspending Flux, and skips the scenario ledger
-
-- P2, bug, size M
-- Where: `k8s/backup.sh:9`, `k8s/backup.sh:39-42`, `projects/home/kubernetes/flux/` (Kustomization `app-ha-executors`, interval 1m)
-- Problem: The script sets replicas to 0 and copies the SQLite files. Flux reconciles the same Deployments every minute and can restore `replicas: 1` during the copy, after the "no pods" check, giving an inconsistent database copy. `DEPS` also omits ha-scenario, although the README says the ledger volumes are copied.
-- Evidence: plausible for the Flux race: the manifests set `replicas` and the script never suspends the Kustomization, but it was not run against a cluster. The missing ha-scenario volume is confirmed.
-- Fix: Suspend and resume the Kustomization inside the script's trap, or use SQLite's online backup. Add ha-scenario. S-M.
-
 ## SRV2-10. A dead worker task leaves the executor pod healthy, while a scheduler outage restarts healthy executors
 
 - P2, design, size M
