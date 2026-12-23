@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ STATION = Path(__file__).resolve().parents[1]
 KIT = STATION / "tools/quasar-root-kit"
 APPLIED = STATION / "configs/station-applied"
 STATUS = STATION / "scripts/station-status.sh"
+RESTORE = STATION / "scripts/restore-ota-fortress.sh"
+RESTORED = ("activate_adb.sh", "device_ota_update.sh", "ota_script.pub", "launch.json", "onboot.sh")
 DEVICE_DIRS = ("system/vendor/quasar", "data/quasar", "data/local/tmp")
 OLD_KEEPER = "#!/bin/sh\nwhile :; do sleep 60; done\n"
 STOCK = "#!/bin/sh\necho stock\n"
@@ -30,6 +33,9 @@ STUBS = {
     "hostname": "#!/bin/sh\necho 192.0.2.5\n",
     "ps": "#!/bin/sh\n[ ! -f \"$DEVICE/keeper-started\" ] || echo '99999999 root sh /data/quasar/rootkeeper.sh'\n",
     "setsid": "#!/bin/sh\ncat \"$2\" > \"$DEVICE/keeper-started\"\n",
+    "sed": "#!/bin/sh\n[ \"$1\" = -i ] || exec /usr/bin/sed \"$@\"\n"
+    "/usr/bin/sed \"$2\" \"$3\" > \"$3.new\" && cat \"$3.new\" > \"$3\" && rm \"$3.new\"\n",
+    "reboot": "#!/bin/sh\ntouch \"$DEVICE/rebooted\"\n",
     "timeout": "#!/bin/sh\nshift\nexit 0\n",
 }
 SILENT = ("ip", "dig", "avahi-browse", "mount", "pidof", "sleep", "nc", "ipconfig", "iptables", "fw_printenv")
@@ -127,6 +133,39 @@ class StationRootTests(unittest.TestCase):
         report = self.run_script(STATUS)
         self.assertIn("ota applier: BLOCKED", report)
         self.assertIn("adb wrapper: FORTRESS", report)
+
+    def test_the_rollback_restores_every_original_and_stops_only_the_keeper(self):
+        for name in RESTORED:
+            (self.quasar / f"{name}.orig").write_text(f"stock {name}\n")
+        self.keeper.write_text(OLD_KEEPER)
+        keeper = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(keeper.wait)
+        self.addCleanup(keeper.kill)
+        (self.bin / "ps").write_text(f"#!/bin/sh\necho '{keeper.pid} root sh /data/quasar/rootkeeper.sh'\n")
+        self.assertIn("restored + reboot sent", self.run_script(RESTORE, "--yes"))
+        self.assertEqual(keeper.wait(5), -signal.SIGTERM)
+        for name in RESTORED:
+            self.assertEqual((self.quasar / name).read_text(), f"stock {name}\n")
+        self.assertFalse(self.keeper.exists())
+        self.assertTrue((self.device / "rebooted").exists())
+
+    def test_the_rollback_touches_nothing_when_an_original_is_missing(self):
+        for name in RESTORED[:-1]:
+            (self.quasar / f"{name}.orig").write_text(f"stock {name}\n")
+        self.keeper.write_text(OLD_KEEPER)
+        before = {name: (self.quasar / name).read_text() for name in RESTORED}
+        self.assertNotIn("restored", self.run_script(RESTORE, "--yes"))
+        self.assertEqual({name: (self.quasar / name).read_text() for name in RESTORED}, before)
+        self.assertTrue(self.keeper.exists())
+        self.assertFalse((self.device / "rebooted").exists())
+
+    def test_fortress_can_be_removed_and_saves_the_boot_script(self):
+        self.run_script(self.script, "--fortress")
+        self.assertEqual((self.quasar / "onboot.sh.orig").read_text(), "#!/bin/sh\n")
+        self.assertIn("rootkeeper.sh", (self.quasar / "onboot.sh").read_text())
+        self.assertIn("keeper removed", self.run_script(self.script, "--fortress-off"))
+        self.assertFalse(self.keeper.exists())
+        self.assertEqual((self.quasar / "onboot.sh").read_text(), "#!/bin/sh\n")
 
     def test_an_exported_kit_carries_the_applied_files(self):
         for name in ("server.py", "rules.json", "chain.pem"):

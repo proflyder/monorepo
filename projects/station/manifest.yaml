@@ -297,11 +297,11 @@ components:
     device_root: /system/vendor/quasar
     startup: >
       onboot.sh is called by the firmware; the applier/wrapper replace the stock
-      paths. The originals — *.orig and /data/opt/backup/.
+      paths. The originals — *.orig next to them.
     update: manual-rootfs
     owner: >
-      /system/vendor/quasar/*.orig and /data/opt/backup/* — the originals for
-      rollback; /data/quasar — the autostart route/state.
+      /system/vendor/quasar/*.orig — the originals for rollback;
+      /data/quasar — the autostart route/state.
     recovery: true
     criticality: high
     files:

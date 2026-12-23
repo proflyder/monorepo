@@ -84,7 +84,7 @@ of `mise run check` (needs the live speaker).
 | `launch.json` | the `updatesd` task is removed |
 
 Applied files: `projects/station/configs/station-applied/`; originals on the
-device: `/data/opt/backup/*.orig`. `/` is mounted `ro` after install.
+device: `/system/vendor/quasar/*.orig`. `/` is mounted `ro` after install.
 
 Check: `mount | grep " / "` shows `ro`, `ps | grep updatesd` is empty,
 `/system/vendor/quasar/ota_script.pub` is replaced, ADB and SSH come up after a
@@ -92,7 +92,7 @@ reboot.
 
 Rollback: `projects/station/scripts/restore-ota-fortress.sh` (`--yes` for
 scripts) restores the `.orig` files, removes the keeper and autostart, and
-reboots. ADB may then be off; the rig in `projects/station/tools/quasar-root-kit/`
+reboots. It changes nothing when one of the five originals is missing. ADB may then be off; the rig in `projects/station/tools/quasar-root-kit/`
 turns it back on.
 
 ## Wi-Fi provisioning

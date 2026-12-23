@@ -158,6 +158,9 @@ install_applied() {
   adb_shell "cp /data/local/tmp/$1 $2.new && chmod 755 $2.new && mv -f $2.new $2; rm -f /data/local/tmp/$1 $2.new" >/dev/null
   is_applied "$1" "$2"
 }
+stop_keeper(){
+  $A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}"); [ -z "$pid" ] || { kill $pid; sleep 1; }' >/dev/null 2>&1
+}
 require_applied() {
   for f in activate_adb.sh device_ota_update.sh rootkeeper.sh; do
     [ -s "$APPLIED/$f" ] || { bad "no $APPLIED/$f: run the script from the repository or from an --export kit"; exit 1; }
@@ -706,7 +709,7 @@ if [ "$MODE" = fortress ]; then
     ok "rootkeeper.sh already in place"
   elif install_applied rootkeeper.sh /data/quasar/rootkeeper.sh; then
     ok "rootkeeper.sh installed in /data/quasar (survives OTA; restores network adbd)"
-    $A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}"); [ -z "$pid" ] || { kill $pid; sleep 1; }' >/dev/null 2>&1
+    stop_keeper
   else
     bad "keeper did not write to /data/quasar"
   fi
@@ -715,7 +718,8 @@ if [ "$MODE" = fortress ]; then
   if [ "$($A shell "grep -c rootkeeper $QDIR/onboot.sh" 2>/dev/null | tr -d '\r\n')" != "0" ]; then
     ok "already listed in onboot.sh"
   else
-    $A shell "echo '[ -x /data/quasar/rootkeeper.sh ] && /data/quasar/rootkeeper.sh >/dev/null 2>&1 &' >> $QDIR/onboot.sh"
+    $A shell "[ -f $QDIR/onboot.sh.orig ] || cp -p $QDIR/onboot.sh $QDIR/onboot.sh.orig"
+    $A shell "echo '[ \"\$1\" != stop ] && [ -x /data/quasar/rootkeeper.sh ] && /data/quasar/rootkeeper.sh >/dev/null 2>&1 &' >> $QDIR/onboot.sh"
     [ "$($A shell "grep -c rootkeeper $QDIR/onboot.sh" 2>/dev/null | tr -d '\r\n')" != "0" ] \
       && ok "auto-start line at the end of onboot.sh" \
       || bad "did not append to onboot.sh"
@@ -927,7 +931,8 @@ if [ "$MODE" = fortressoff ]; then
   $A shell id 2>/dev/null | grep -q uid=0 || { bad "no ADB root"; exit 1; }
   $A shell 'mount -o remount,rw / && mount | grep " / "'
   $A shell "[ -f $QDIR/activate_adb.sh.orig ] && { mv -f $QDIR/activate_adb.sh.orig $QDIR/activate_adb.sh && echo 'activate_adb restored'; } || echo 'no .orig: there was no wrapper'"
-  $A shell "pkill -f rootkeeper.sh 2>/dev/null; sed -i '/rootkeeper/d' $QDIR/onboot.sh && rm -f /data/quasar/rootkeeper.sh && echo 'keeper removed (process+auto-start)'"
+  stop_keeper
+  $A shell "sed -i '/rootkeeper/d' $QDIR/onboot.sh && rm -f /data/quasar/rootkeeper.sh && echo 'keeper removed (process+auto-start)'"
   $A shell 'mount -o remount,ro / && mount | grep " / "'
   ok "removed: deactivate works like Yandex again. OTA toggle: bash $0 --ota-on / --ota-off"
 fi

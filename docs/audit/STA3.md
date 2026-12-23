@@ -41,14 +41,6 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Problem: `rollback` calls `SELECT_NETWORK` for the old network, which disables all others in `wpa_supplicant`. The timeout path then calls `re_enable(&prior)`; the configure-error path does not. After, say, a rejected PSK, the station will not fall back to its other known networks until `wpa_supplicant` reloads its configuration.
 - Fix: Move `re_enable` into `rollback` and test both paths. S
 
-## STA3-11. The fortress rollback probably kills its own shell and may find no originals
-
-- P3, bug, size S
-- Where: `projects/station/scripts/restore-ota-fortress.sh:24`, `projects/station/scripts/restore-ota-fortress.sh:27`, `projects/station/tools/quasar-root-kit/station-root.sh:996`, `docs/STATION-SOFTWARE.md:87`
-- Problem: `pkill -f rootkeeper.sh` runs inside an `adb shell` script whose own command line contains `rootkeeper.sh`. If it matches itself, the following `rm`, `sync` and read-only remount do not run; `set -e` then stops the script before the reboot, or, if the old `adbd` returns no exit status, it reboots and prints "restored" with the keeper still there. The script reads `.orig` files from `/system/vendor/quasar`, while the documentation puts the originals in `/data/opt/backup`; a missing file only prints "no ... .orig".
-- Evidence: `plausible`. Needs a run on the device's shell and a listing of both directories. The path mismatch is confirmed between the script and the document.
-- Fix: Stop the keeper by a PID file or a `[r]ootkeeper.sh` pattern, fail when an original is missing, and use one backup location. S
-
 ## STA3-12. Release documentation describes a pipeline that no longer exists
 
 - P3, docs, size M
