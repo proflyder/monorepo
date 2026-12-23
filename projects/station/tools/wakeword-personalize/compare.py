@@ -57,7 +57,7 @@ def summarize(manifest, replay):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Compare two evaluation reports")
     for name in ["manifest", "baseline", "candidate", "output"]:
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()

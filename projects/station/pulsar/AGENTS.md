@@ -106,11 +106,9 @@ itself; the Git process, branches, PRs and releases are defined by the monorepo.
 - A working branch `<type>/<name>` from a fresh `origin/develop`; a PR to `develop` only as a
   squash-merge with a green `ci-ok`. A direct push to `develop` and tag pushes are forbidden
   (pre-push hook).
-- The monorepo publishes no GitHub Releases and pushes no tags. A Pulsar release is a Pulsar change:
-  PR CI builds both architectures with the computed version (`VERSION` holds only major.minor, the
-  patch is counted by `platform/ci/version.mjs`) and publishes `tree-<hash>` with provenance; a
-  merge to `develop` only promotes that digest to the versioned `ghcr.io/proflyder/pulsar-firmware`
-  tags, and `deploy-station` rolls it out to the station; there is no rebuild.
+- The monorepo publishes no GitHub Releases and pushes no tags. A merged Pulsar change is the
+  release; PRs only build. Procedure:
+  [`docs/OPERATIONS.md`](../../../docs/OPERATIONS.md#pulsar-release-and-deploy).
 - Upstream `Morvex885/pulsar` is merged by hand as a patch (`git diff vA..vB` → `git apply -3
   --directory=projects/station/pulsar`), then an ordinary PR. There is no nested checkout or snapshot
   script anymore.

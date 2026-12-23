@@ -456,7 +456,7 @@ def teacher_targets(trainer, teachers, alpha):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Train a wake word model on private recordings")
     parser.add_argument("--trainer", required=True, type=Path)
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--steps", type=int, default=1000)

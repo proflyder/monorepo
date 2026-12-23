@@ -141,11 +141,11 @@ impl Machine {
         self.phase = CallPhase::Idle;
         self.answered = false;
         vec![
+            Action::Emit(CallEvent::Ended),
             Action::Hangup {
                 call_id,
                 reason: HangupReason::Hangup,
             },
-            Action::Emit(CallEvent::Ended),
         ]
     }
 
@@ -157,11 +157,11 @@ impl Machine {
         self.phase = CallPhase::Idle;
         self.answered = false;
         vec![
+            Action::Emit(CallEvent::Ended),
             Action::Hangup {
                 call_id,
                 reason: HangupReason::Unreachable,
             },
-            Action::Emit(CallEvent::Ended),
         ]
     }
 }
@@ -236,11 +236,11 @@ mod tests {
         assert_eq!(
             m.local_hangup(),
             vec![
+                Action::Emit(CallEvent::Ended),
                 Action::Hangup {
                     call_id: "c1".into(),
                     reason: HangupReason::Hangup
-                },
-                Action::Emit(CallEvent::Ended)
+                }
             ]
         );
         assert_eq!(m.phase(), CallPhase::Idle);
@@ -289,11 +289,11 @@ mod tests {
         assert_eq!(
             m.media_failed(),
             vec![
+                Action::Emit(CallEvent::Ended),
                 Action::Hangup {
                     call_id: "c1".into(),
                     reason: HangupReason::Unreachable
-                },
-                Action::Emit(CallEvent::Ended)
+                }
             ]
         );
         assert!(m.media_failed().is_empty());

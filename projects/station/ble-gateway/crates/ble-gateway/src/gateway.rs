@@ -12,13 +12,15 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use zbus::Connection;
 
-use crate::bluetooth::{BlueZAdapter, ClassicBluetooth};
 use crate::cli::Config;
 use crate::control;
 use crate::credentials::Credentials;
-use crate::gatt::Ble;
+use crate::gatt::{Ble, BluezBus};
 use crate::status::Status;
 use crate::wifi::{WpaClient, validate_wifi};
+
+pub const TOKEN_DIGITS: usize = 12;
+const TOKEN_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub struct Timings {
@@ -28,7 +30,7 @@ pub struct Timings {
     pub wifi_poll_interval: Duration,
     pub wifi_post_connect_delay: Duration,
     pub manual_window: Duration,
-    pub bluetooth_window: Duration,
+    pub token_pause: Duration,
     pub hold_window: Duration,
     pub press_max: Duration,
     pub press_group: Duration,
@@ -43,12 +45,18 @@ impl Default for Timings {
             wifi_poll_interval: Duration::from_millis(500),
             wifi_post_connect_delay: Duration::from_secs(3),
             manual_window: Duration::from_secs(15 * 60),
-            bluetooth_window: Duration::from_secs(90),
+            token_pause: Duration::from_secs(15 * 60),
             hold_window: Duration::from_secs(5),
             press_max: Duration::from_millis(400),
             press_group: Duration::from_millis(1500),
         }
     }
+}
+
+#[derive(Default)]
+struct TokenGuard {
+    failures: u32,
+    paused_until: Option<Instant>,
 }
 
 pub struct Gateway {
@@ -58,13 +66,12 @@ pub struct Gateway {
     token: Secret,
     pub(crate) credentials: Arc<Credentials>,
     pub(crate) ble: Ble,
-    pub(crate) bluetooth: Arc<ClassicBluetooth>,
     status_tx: watch::Sender<Status>,
     manual_until: Mutex<Option<Instant>>,
     disconnected_since: Mutex<Option<Instant>>,
+    token_guard: Mutex<TokenGuard>,
     pub(crate) applying: AtomicBool,
     ble_lock: AsyncMutex<()>,
-    bluetooth_lock: AsyncMutex<()>,
     commit_lock: AsyncMutex<()>,
 }
 
@@ -75,7 +82,6 @@ impl Gateway {
         token: Secret,
         credentials: Arc<Credentials>,
         ble: Ble,
-        bluetooth: Arc<ClassicBluetooth>,
         wpa: WpaClient,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -85,13 +91,12 @@ impl Gateway {
             token,
             credentials,
             ble,
-            bluetooth,
             status_tx: watch::channel(Status::Idle).0,
             manual_until: Mutex::new(None),
             disconnected_since: Mutex::new(None),
+            token_guard: Mutex::default(),
             applying: AtomicBool::new(false),
             ble_lock: AsyncMutex::new(()),
-            bluetooth_lock: AsyncMutex::new(()),
             commit_lock: AsyncMutex::new(()),
         })
     }
@@ -103,27 +108,21 @@ impl Gateway {
     ) -> anyhow::Result<Arc<Self>> {
         let credentials = Arc::new(Credentials::default());
         let (commit, receiver) = mpsc::channel(8);
-        let ble = Ble::new(credentials.clone(), commit);
+        let connection = Connection::system().await.context("system D-Bus")?;
+        let ble = Ble::new(Arc::new(BluezBus::new(
+            connection.clone(),
+            credentials.clone(),
+            commit,
+        )));
         let wpa = WpaClient::new(&config.wpa_ctrl);
-        let adapter = Arc::new(BlueZAdapter::new());
-        let timings = Timings::default();
-        let bluetooth = Arc::new(ClassicBluetooth::new(
-            adapter.clone(),
-            wpa.clone(),
-            timings.bluetooth_window,
-        ));
         let gateway = Self::new(
             config.clone(),
-            timings,
+            Timings::default(),
             token,
             credentials,
             ble,
-            bluetooth,
             wpa,
         );
-        let connection = Connection::system().await.context("system D-Bus")?;
-        adapter.set_connection(connection.clone());
-        gateway.ble.set_connection(connection.clone());
         if let Err(error) = connection
             .request_name_with_flags(
                 "com.station.gateway",
@@ -198,7 +197,49 @@ impl Gateway {
     pub async fn disable_ble(&self) {
         let _guard = self.ble_lock.lock().await;
         self.ble.disable().await;
+        self.credentials.clear();
         self.set_status(Status::Idle);
+    }
+
+    async fn forget_ble_after_bluez_restart(&self) {
+        let _guard = self.ble_lock.lock().await;
+        if self.ble.forget_after_bluez_restart().await {
+            warn!("BlueZ restarted; BLE registration dropped");
+        }
+    }
+
+    fn setup_paused(&self) -> bool {
+        self.token_guard.lock().is_ok_and(|guard| {
+            guard
+                .paused_until
+                .is_some_and(|until| until > Instant::now())
+        })
+    }
+
+    fn reset_token_guard(&self) {
+        if let Ok(mut guard) = self.token_guard.lock() {
+            *guard = TokenGuard::default();
+        }
+    }
+
+    async fn reject_token(&self) {
+        warn!("commit rejected: bad token");
+        let paused = self.token_guard.lock().is_ok_and(|mut guard| {
+            guard.failures += 1;
+            let paused = guard.failures >= TOKEN_ATTEMPTS;
+            if paused {
+                *guard = TokenGuard {
+                    failures: 0,
+                    paused_until: Some(Instant::now() + self.timings.token_pause),
+                };
+            }
+            paused
+        });
+        if paused {
+            warn!("too many bad tokens; setup window closed");
+            self.close_manual().await;
+        }
+        self.set_status(Status::error("BAD_TOKEN"));
     }
 
     async fn set_manual(&self, open: bool) {
@@ -207,6 +248,7 @@ impl Gateway {
             Err(error) => warn!(%error, "manual window lock poisoned"),
         }
         if open {
+            self.reset_token_guard();
             if let Err(error) = self.enable_ble().await {
                 warn!(%error, "enable BLE for manual window");
             }
@@ -227,21 +269,6 @@ impl Gateway {
         self.set_manual(!self.is_manual()).await;
     }
 
-    pub async fn toggle_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.toggle().await;
-    }
-
-    pub async fn enable_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.enable().await;
-    }
-
-    pub async fn disable_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.disable().await;
-    }
-
     pub async fn handle_commit(self: &Arc<Self>, value: &[u8]) {
         let command = trim_bytes(value);
         info!(request = %String::from_utf8_lossy(command), "commit request");
@@ -249,15 +276,19 @@ impl Gateway {
             return self.set_status(Status::error("EMPTY_COMMIT"));
         }
         if command == b"CANCEL" {
-            return self.disable_ble().await;
+            return self.close_manual().await;
+        }
+        if self.setup_paused() {
+            warn!("commit rejected: setup is paused");
+            return self.set_status(Status::error("BAD_TOKEN"));
         }
         let snapshot = self.credentials.snapshot();
         let ssid = trim_bytes(&snapshot.ssid).to_vec();
         let psk = trim_bytes(&snapshot.psk).to_vec();
         if !self.token.ct_eq(trim_bytes(&snapshot.token)) {
-            warn!("commit rejected: bad token");
-            return self.set_status(Status::error("BAD_TOKEN"));
+            return self.reject_token().await;
         }
+        self.reset_token_guard();
         if let Err(code) = validate_wifi(&ssid, &psk) {
             warn!(code, "commit rejected: invalid Wi-Fi credentials");
             return self.set_status(Status::error(code));
@@ -269,6 +300,9 @@ impl Gateway {
             &String::from_utf8_lossy(&psk),
         )
         .await;
+        if self.status() == Status::Connected {
+            self.credentials.clear();
+        }
     }
 
     pub async fn run_commits(
@@ -318,21 +352,16 @@ impl Gateway {
                 () = shutdown.cancelled() => return,
                 _ = ticker.tick() => {}
             }
+            self.forget_ble_after_bluez_restart().await;
             if !self.cfg.auto_wifi || self.applying.load(Ordering::SeqCst) {
                 continue;
             }
-            let state = self.wpa.state().await;
-            if state == "COMPLETED" {
-                match self.disconnected_since.lock() {
-                    Ok(mut since) => *since = None,
-                    Err(error) => warn!(%error, "disconnect timer lock poisoned"),
-                }
-                if self.ble.advertising() && !self.is_manual() {
-                    self.disable_ble().await;
-                }
-                continue;
-            }
+            let connected = self.wpa.state().await == "COMPLETED";
             let down = match self.disconnected_since.lock() {
+                Ok(mut since) if connected => {
+                    *since = None;
+                    false
+                }
                 Ok(mut since) => {
                     since.get_or_insert_with(Instant::now).elapsed()
                         >= self.timings.disconnect_threshold
@@ -342,9 +371,12 @@ impl Gateway {
                     false
                 }
             };
-            if down
+            let manual = self.is_manual();
+            if connected && !manual && self.ble.advertising() {
+                self.disable_ble().await;
+            }
+            if ((down && !self.setup_paused()) || manual)
                 && !self.ble.advertising()
-                && !self.is_manual()
                 && let Err(error) = self.enable_ble().await
             {
                 warn!(%error, "auto enable BLE");
@@ -369,7 +401,7 @@ pub fn normalize_token(value: &str) -> Option<String> {
     let digits: String = value
         .chars()
         .filter(char::is_ascii_digit)
-        .take(12)
+        .take(TOKEN_DIGITS)
         .collect();
     (!digits.is_empty()).then_some(digits)
 }
@@ -459,6 +491,80 @@ mod tests {
         gateway.credentials.set_all(b"Home", b"", b"123456");
         gateway.handle_commit(b"1").await;
         assert_eq!(gateway.status(), Status::error("EMPTY_PSK"));
+    }
+
+    async fn try_token(gateway: &Arc<Gateway>, token: &[u8]) -> Status {
+        gateway.credentials.set_all(b"Home", b"password123", token);
+        gateway.handle_commit(b"1").await;
+        gateway.status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_bad_tokens_close_the_window_until_the_owner_opens_it() {
+        let context = TestGateway::new("token-attempts", |command| match command {
+            "STATUS" => "wpa_state=COMPLETED".to_string(),
+            "ADD_NETWORK" => "7".to_string(),
+            _ => "OK".to_string(),
+        });
+        let gateway = &context.gateway;
+        gateway.open_manual().await;
+        for _ in 0..2 {
+            assert_eq!(
+                try_token(gateway, b"000000").await,
+                Status::error("BAD_TOKEN")
+            );
+            assert!(gateway.ble.advertising());
+        }
+        assert_eq!(
+            try_token(gateway, b"000000").await,
+            Status::error("BAD_TOKEN")
+        );
+        assert!(!gateway.ble.advertising());
+        assert!(!gateway.is_manual());
+        assert_eq!(
+            try_token(gateway, b"123456").await,
+            Status::error("BAD_TOKEN")
+        );
+        gateway.open_manual().await;
+        assert_eq!(try_token(gateway, b"123456").await, Status::Connected);
+        assert!(
+            gateway.credentials.snapshot() == crate::credentials::CredentialSnapshot::default()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_window_reopens_by_itself_only_after_the_pause() {
+        let context = TestGateway::new_auto("token-pause", Duration::from_secs(5), |_| {
+            "wpa_state=SCANNING".to_string()
+        });
+        let gateway = context.gateway.clone();
+        let auto = tokio::spawn(gateway.clone().auto_loop(CancellationToken::new()));
+        let opened = |gateway: Arc<Gateway>| async move {
+            let start = Instant::now();
+            while !gateway.ble.advertising() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            start.elapsed()
+        };
+        assert!(opened(gateway.clone()).await < Duration::from_secs(60));
+        for _ in 0..TOKEN_ATTEMPTS {
+            try_token(&gateway, b"000000").await;
+        }
+        assert!(!gateway.ble.advertising());
+        assert!(opened(gateway.clone()).await >= gateway.timings.token_pause);
+        auto.abort();
+    }
+
+    #[tokio::test]
+    async fn closing_the_window_forgets_the_written_credentials() {
+        let context = TestGateway::new("forget", |_| "OK".to_string());
+        let gateway = &context.gateway;
+        gateway.open_manual().await;
+        gateway.credentials.set_all(b"Home", b"password123", b"1");
+        gateway.close_manual().await;
+        assert!(
+            gateway.credentials.snapshot() == crate::credentials::CredentialSnapshot::default()
+        );
     }
 
     #[tokio::test]
@@ -571,11 +677,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn manual_window_toggles_ble_without_a_bus() {
+    async fn an_open_window_survives_a_bluez_restart() {
+        let context = TestGateway::new_auto("bluez-restart", Duration::from_millis(5), |_| {
+            "wpa_state=COMPLETED".to_string()
+        });
+        let gateway = context.gateway.clone();
+        gateway.open_manual().await;
+        assert_eq!(context.bluez.take_calls(), ["publish", "advertise"]);
+        context.bluez.restart();
+        let shutdown = CancellationToken::new();
+        let auto = tokio::spawn(gateway.clone().auto_loop(shutdown.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !context.bluez.calls().contains(&"advertise") {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("BLE not registered again");
+        assert_eq!(
+            context.bluez.take_calls(),
+            ["stop advertising", "withdraw", "publish", "advertise"]
+        );
+        shutdown.cancel();
+        auto.await.expect("auto loop");
+    }
+
+    #[tokio::test]
+    async fn manual_window_toggles_ble() {
         let context = TestGateway::new("manual", |_| "OK".to_string());
         let gateway = &context.gateway;
         gateway.open_manual().await;
         assert!(gateway.is_manual());
+        assert_eq!(gateway.status(), Status::Ready);
         gateway.close_manual().await;
         assert!(!gateway.is_manual());
         assert_eq!(gateway.status(), Status::Idle);

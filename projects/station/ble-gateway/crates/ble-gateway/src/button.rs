@@ -185,10 +185,6 @@ impl Gateway {
                 info!("button: 3 short presses -> toggle Wi-Fi gateway");
                 self.toggle_manual().await;
             }
-            ButtonEvent::Decision(4) => {
-                info!("button: 4 short presses -> toggle Bluetooth");
-                self.toggle_bluetooth().await;
-            }
             ButtonEvent::Decision(count) => info!(presses = count, "button: ignored"),
         }
     }

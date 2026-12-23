@@ -1,11 +1,12 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
 LINUX = ["@platforms//os:linux"]
 
 DEPS = [
+    "//projects/station/pulsar/satellite/crates/pulsar-core:pulsar_core",
     "//solutions/bulb",
     "@crates//:libc",
     "@crates//:socket2",
@@ -22,15 +23,6 @@ rust_library(
     lint_config = ":workspace_lints",
     target_compatible_with = LINUX,
     deps = DEPS,
-)
-
-rust_binary(
-    name = "motion_bench",
-    srcs = ["src/bin/motion_bench.rs"],
-    edition = "2024",
-    lint_config = ":workspace_lints",
-    target_compatible_with = LINUX,
-    deps = [":pulsar_motion"],
 )
 
 rust_test(

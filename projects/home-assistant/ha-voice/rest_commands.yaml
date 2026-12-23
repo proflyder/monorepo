@@ -10,18 +10,6 @@ station_gateway_off:
   headers:
     Authorization: !secret station_control_bearer
   timeout: 8
-station_bluetooth_on:
-  url: "{{ states('input_text.station_base_url') | trim | regex_replace('/+$', '') }}/bluetooth/on"
-  method: POST
-  headers:
-    Authorization: !secret station_control_bearer
-  timeout: 8
-station_bluetooth_off:
-  url: "{{ states('input_text.station_base_url') | trim | regex_replace('/+$', '') }}/bluetooth/off"
-  method: POST
-  headers:
-    Authorization: !secret station_control_bearer
-  timeout: 8
 scheduler_rpc:
   url: "{{ states('input_text.scheduler_endpoint') | trim | regex_replace('/+$', '') }}/home.v1.SchedulerService/{{ method }}"
   method: POST

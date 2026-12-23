@@ -98,7 +98,7 @@ def verify(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Record and verify wake word model versions")
     parser.add_argument("--registry", required=True, type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--from-dir", type=Path)

@@ -20,6 +20,7 @@ use crate::router::Router;
 use crate::{Mode, RadioPaths, role};
 
 const ANSWER_TIMEOUT_MS: u64 = 10_000;
+const IDENTIFY_MS: u64 = 2500;
 const RETRY_MS: u64 = 60_000;
 const MAX_FLASHES: u32 = 2;
 const APP_INFO_REQ: u16 = 0x0900;
@@ -275,6 +276,7 @@ enum Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Timer {
     Answer,
+    Identify,
     Retry,
 }
 
@@ -409,17 +411,17 @@ impl Service {
             }
             Err(e) => {
                 error!("zigbee: {e}");
-                self.fail("cannot open the radio".into());
+                self.fail_for_now("cannot open the radio".into());
             }
         }
     }
 
     fn on_starting_link(&mut self, ev: LinkEvent) {
-        let State::Starting(link) = &mut self.state else {
+        if !matches!(self.state, State::Starting(_)) {
             return;
-        };
+        }
         match ev {
-            LinkEvent::Boot => link.send(APP_INFO_REQ, &[], None),
+            LinkEvent::Boot => self.identify(),
             LinkEvent::Frame { ty, payload } if ty == APP_INFO_RSP && payload.len() >= 12 => {
                 let version = get_be32(&payload);
                 self.on_firmware(version);
@@ -428,11 +430,19 @@ impl Service {
         }
     }
 
+    fn identify(&mut self) {
+        if let State::Starting(link) = &mut self.state {
+            link.send(APP_INFO_REQ, &[], None);
+            self.timers.set(Timer::Identify, IDENTIFY_MS);
+        }
+    }
+
     fn on_firmware(&mut self, version: u32) {
         if !matches!(self.state, State::Starting(_)) {
             return;
         }
         self.timers.cancel(Timer::Answer);
+        self.timers.cancel(Timer::Identify);
         let path = self.image_path().to_path_buf();
         let want = ybl_load(&path).ok().map(|(_, info)| info.version);
         info!("zigbee: radio firmware 0x{version:08x}");
@@ -476,7 +486,7 @@ impl Service {
         let mut deconz = DeconzServer::new(self.cfg.deconz_port);
         deconz.attach(&mut coord);
         if !deconz.start() {
-            self.fail("cannot open the deCONZ port".into());
+            self.fail_for_now("cannot open the deCONZ port".into());
             return;
         }
         let mut hooks = CoordHooks {
@@ -499,7 +509,7 @@ impl Service {
         let path = self.image_path().to_path_buf();
         let (image, info) = match ybl_load(&path) {
             Ok(v) => v,
-            Err(e) => return self.fail(e.to_string()),
+            Err(e) => return self.fail_for_now(e.to_string()),
         };
         if info.version == self.cfg.failed_version {
             return self.fail(format!(
@@ -578,6 +588,11 @@ impl Service {
         self.changed();
     }
 
+    fn fail_for_now(&mut self, why: String) {
+        self.fail(why);
+        self.timers.set(Timer::Retry, RETRY_MS);
+    }
+
     fn on_timer(&mut self, t: Timer) {
         match t {
             Timer::Answer => {
@@ -590,6 +605,7 @@ impl Service {
                     self.timers.set(Timer::Retry, RETRY_MS);
                 }
             }
+            Timer::Identify => self.identify(),
             Timer::Retry => self.bring_up(),
         }
     }

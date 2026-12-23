@@ -104,11 +104,6 @@ impl Sink {
         f32::from_bits(self.target_gain.load(SeqCst))
     }
 
-    #[allow(dead_code)]
-    pub fn accepts_audio(&self) -> bool {
-        !self.pending() && lock(&self.io).active
-    }
-
     pub(crate) fn write(&self, data: &[u8], timeout_ms: u32) -> (usize, u32, i64) {
         let r = self.write_once(data, timeout_ms);
         if self.pending() {

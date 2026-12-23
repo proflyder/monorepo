@@ -138,15 +138,16 @@ impl Decoder {
     }
 
     fn decode_inner(&mut self, packet: &[u8], fec: bool) -> Option<Vec<i16>> {
-        let mut stereo = vec![0i16; MAX_FRAME * 2];
-        // SAFETY: the packet pointer/length pair is valid and the output buffer holds MAX_FRAME stereo samples, which is the largest Opus frame.
+        let frame_size = if fec { FRAME } else { MAX_FRAME };
+        let mut stereo = vec![0i16; frame_size * 2];
+        // SAFETY: the packet pointer/length pair is valid and the output buffer holds `frame_size` stereo samples.
         let n = unsafe {
             opus_decode(
                 self.0.as_ptr(),
                 packet.as_ptr(),
                 packet.len() as i32,
                 stereo.as_mut_ptr(),
-                MAX_FRAME as i32,
+                frame_size as i32,
                 i32::from(fec),
             )
         };

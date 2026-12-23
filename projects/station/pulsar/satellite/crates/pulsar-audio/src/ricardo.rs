@@ -60,7 +60,6 @@ impl RicardoWake {
         }
     }
 
-    #[allow(dead_code, reason = "kept for diagnostics and future reconfiguration")]
     pub fn reset(&mut self) -> Result<(), DetectorError> {
         // SAFETY: live handle, no aliasing.
         if unsafe { mww_reset(self.raw.as_ptr()) } == 0 {

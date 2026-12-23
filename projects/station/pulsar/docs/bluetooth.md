@@ -42,6 +42,9 @@ LAN hosts; outside an isolated setup use a [Noise PSK](../README.md#api-encrypti
   carry across a restart. `Pairable` and `Discoverable` are adapter flags, not proof of audio
   admission. A forbidden source has only the remote A2DP Audio Source profile closed, not the whole
   device connection.
+- A new phone needs a pairing agent on the system bus. When the pairing window opens pulsar starts
+  `/usr/bin/bt-agent -c NoInputNoOutput -d` unless one is already running; nothing else on the
+  speaker does. The agent stays, and outside the window the adapter is not pairable.
 - Input binds to the `A2DP-sink` / `source` PCM1 and its Device1, output uses the model's usual
   playback PCM. `SoftVolume=true` means BlueALSA already applied the volume to the samples. In native
   mode the level of the chosen `MediaTransport1` is used if available, otherwise `PCM1.Volume`;

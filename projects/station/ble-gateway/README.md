@@ -36,8 +36,8 @@ a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 3. Open service `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
 4. Write the Wi-Fi name (UTF-8) to `SSID`.
 5. Write the password (UTF-8) to `PSK`.
-6. Write the token from `/data/quasar/ble-gateway/token` to `Token` (6 digits;
-   file `0600`, do not publish).
+6. Write the token from `/data/quasar/ble-gateway/token` to `Token` (12 digits,
+   6 on a speaker set up earlier; file `0600`, do not publish).
 7. Write `1` to `Commit`.
 8. Read `Status`:
    - `CONNECTING`: trying;
@@ -59,12 +59,7 @@ offset (BlueZ sends a `uint16`).
 - **1 press**: the stock hardware mute; `SW_MUTE_DEVICE` is read by Pulsar, the
   gateway only logs the press.
 - **3 short presses**: open or close the gateway window for 15 minutes.
-- **4 presses**: toggle the Bluetooth A2DP receiver; the adapter becomes
-  discoverable/pairable for **90 seconds** and a phone plays to the speaker
-  through `bluealsad`/`bluealsa-aplay`. After the window discoverable/pairable
-  turn off, `btMode` resets (the next 4 presses enable it again), an
-  already-paired phone keeps its A2DP link, and Wi-Fi is asked to
-  `wpa_supplicant reconnect`.
+- **4 presses**: ignored here; Pulsar turns its Bluetooth speaker mode on or off.
 - **5-second hold**: open the gateway window for 15 minutes (a replacement for
   the stock Yandex setup, which is unavailable without `maind`). There is no
   audio or LED confirmation: watch `Station-Gateway` in nRF Connect or
@@ -79,17 +74,17 @@ without `EVIOCGRAB`: Pulsar and the gateway can read them at once. The gateway
 reacts only to `EV_KEY`/`KEY_MUTE` (values 1/0); other input-device events are
 ignored.
 
-**Important:** on this combo chip discoverable Bluetooth can drop Wi-Fi/HA, so
-the 4-press window is capped at 90 s, after which the gateway asks Wi-Fi to
-reconnect. If Wi-Fi is gone anyway, `Station-Gateway` remains an emergency
-channel.
-
 ## Auto mode
 
 - If `wlan0` is not `COMPLETED` for more than 20 seconds, BLE turns on by
   itself.
 - After a successful connection and with no manual window, it turns off.
-- After an error it stays on for a retry.
+- After an error it stays on for a retry. After the third wrong token the window
+  closes and opens by itself no sooner than 15 minutes later; three presses, a
+  5-second hold or `/gateway/on` open it at once.
+- Closing the window and a successful setup clear the written SSID, PSK and
+  token.
+- An open manual window is restored after a `bluetoothd` restart.
 - While a Wi-Fi apply is in flight, an auto tick does not start a second apply.
 
 ## Running on the speaker
@@ -140,9 +135,13 @@ otherwise a non-zero code.
   `SELECT_NETWORK`.
 - `wifi`: the `wpa_supplicant` control-interface client and apply/rollback; the
   `SET_NETWORK` value (possibly a password) never reaches errors.
-- `gatt`/`bluetooth`: BlueZ over `zbus`, pure Rust, no libdbus (`bluer` needs
-  libdbus and is not used). `bluealsad`, `bluealsa-aplay`, `bt-agent` are
-  external processes.
+- `gatt`: BlueZ over `zbus`, pure Rust, no libdbus (`bluer` needs libdbus and is
+  not used). The service counts as published only after BlueZ accepts it. The
+  auto loop compares the D-Bus owner of `org.bluez` with the one the service was
+  registered with, and registers again after a `bluetoothd` restart.
+- Classic Bluetooth (A2DP, pairing, visibility) belongs to Pulsar
+  ([`docs/bluetooth.md`](../pulsar/docs/bluetooth.md)). The gateway only
+  advertises over BLE and sets `Connectable`.
 - `button`: parses `input_event` and runs the gesture state machine; `control`
   is axum + `home-http` bearer, with the routes that
   `projects/home-assistant/ha-voice` reads.
@@ -158,8 +157,6 @@ TOKEN=$(cat /data/quasar/ble-gateway/control-token)
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/status
 curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/gateway/on
 curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/gateway/off
-curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/bluetooth/on
-curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/bluetooth/off
 ```
 
 HA uses `rest_command` + `intent_script`; the files are in
@@ -196,8 +193,7 @@ bazel test //packages/rust/... //projects/station/ble-gateway/...
 the toolchain is hermetic zig + `rules_rust` from the root `MODULE.bazel`.
 
 Replacing it on the speaker and recording `deployed_sha256`:
-[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md), "BLE gateway
-update".
+[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md#updating-the-ble-gateway).
 
 ## `bletest`
 
@@ -210,7 +206,7 @@ update".
 
 ```bash
 /data/quasar/ble-gateway/stop.sh
-# remove the hooks from /data/quasar/onboot.sh and /data/quasar/rootkeeper.sh
+# remove the gateway lines from /data/quasar/rootkeeper.sh
 rm -rf /data/quasar/ble-gateway
 ```
 

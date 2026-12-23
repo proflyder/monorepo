@@ -2,7 +2,12 @@
 M=/data/quasar/activate_adb_quasmodrom
 N=/data/quasar/activate_network_adb
 listening() { awk '$2 ~ /:15B3$/ && $4=="0A" {f=1} END{exit !f}' /proc/net/tcp 2>/dev/null; }
+rotate() {
+  [ "$(wc -c < "$1" 2>/dev/null || echo 0)" -gt 1048576 ] && cp "$1" "$1.1" && : > "$1"
+}
 while :; do
+  rotate /data/quasar/ble-gateway/ble-gateway.log
+  rotate /data/quasar/ble-gateway/ble-gateway.out
   if ! ps | grep -q '[b]le-gateway/ble-gateway'; then
     [ -x /data/quasar/ble-gateway/start.sh ] && /data/quasar/ble-gateway/start.sh
   fi

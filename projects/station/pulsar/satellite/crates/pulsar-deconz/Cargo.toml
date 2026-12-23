@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 home-linux = { path = "../../../../../../packages/rust/home-linux" }
-libc = { workspace = true }
+pulsar-core = { path = "../pulsar-core" }
 pulsar-zbhci = { path = "../pulsar-zbhci" }
 socket2 = { workspace = true }
 tokio = { workspace = true }
