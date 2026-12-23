@@ -14,8 +14,8 @@ use objc2_core_media::{
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutput,
-    SCStreamOutputType,
+    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamOutput, SCStreamOutputType,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +41,86 @@ struct StereoList {
     buffers: [AudioBuffer; 2],
 }
 
+struct Health {
+    text: Mutex<String>,
+    alive: AtomicBool,
+}
+
+impl Health {
+    fn new(text: &str) -> Self {
+        Self {
+            text: Mutex::new(text.into()),
+            alive: AtomicBool::new(true),
+        }
+    }
+
+    fn set(&self, text: impl Into<String>) {
+        if let Ok(mut t) = self.text.lock() {
+            *t = text.into();
+        }
+    }
+
+    fn fail(&self, text: impl std::fmt::Display) {
+        self.set(format!("system audio: {text}"));
+        self.alive.store(false, Ordering::SeqCst);
+    }
+
+    fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    fn text(&self) -> String {
+        self.text
+            .lock()
+            .map_or_else(|_| "system audio".into(), |t| t.clone())
+    }
+}
+
+struct Running {
+    stream: Retained<SCStream>,
+    output: Retained<Output>,
+}
+
+unsafe impl Send for Running {}
+
+impl Running {
+    fn stop(self) {
+        let stream = self.stream.clone();
+        let held = Mutex::new(Some(self));
+        let done = RcBlock::new(move |_: *mut NSError| {
+            if let Some(running) = held.lock().ok().and_then(|mut h| h.take()) {
+                drop((running.stream, running.output));
+            }
+        });
+        unsafe { stream.stopCaptureWithCompletionHandler(Some(&done)) };
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    closed: bool,
+    running: Option<Running>,
+}
+
+impl Slot {
+    fn hold(&mut self, running: Running) {
+        if self.closed {
+            running.stop();
+        } else {
+            self.running = Some(running);
+        }
+    }
+
+    fn close(&mut self) {
+        self.closed = true;
+        if let Some(running) = self.running.take() {
+            running.stop();
+        }
+    }
+}
+
 pub struct Ivars {
+    health: Arc<Health>,
     analyzer: Mutex<Analyzer>,
     tx: Mutex<Sender<Captured>>,
     scratch: Mutex<Vec<Frame>>,
@@ -68,11 +147,19 @@ define_class!(
             }
         }
     }
+
+    unsafe impl SCStreamDelegate for Output {
+        #[unsafe(method(stream:didStopWithError:))]
+        fn did_stop(&self, _stream: &SCStream, error: &NSError) {
+            self.ivars().health.fail(error.localizedDescription());
+        }
+    }
 );
 
 impl Output {
-    fn create(tx: Sender<Captured>) -> Retained<Self> {
+    fn create(tx: Sender<Captured>, health: Arc<Health>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Ivars {
+            health,
             analyzer: Mutex::new(Analyzer::new(RATE)),
             tx: Mutex::new(tx),
             scratch: Mutex::new(Vec::new()),
@@ -151,12 +238,15 @@ impl Output {
 
 pub struct ScreenCaptureSource {
     rx: Receiver<Captured>,
-    state: Arc<Mutex<String>>,
+    health: Arc<Health>,
+    slot: Arc<Mutex<Slot>>,
 }
 
-fn set(state: &Mutex<String>, text: impl Into<String>) {
-    if let Ok(mut s) = state.lock() {
-        *s = text.into();
+impl Drop for ScreenCaptureSource {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.slot.lock() {
+            slot.close();
+        }
     }
 }
 
@@ -167,12 +257,13 @@ fn describe(error: *mut NSError) -> String {
     unsafe { (*error).localizedDescription() }.to_string()
 }
 
-fn start(content: &SCShareableContent, output: Retained<Output>, state: &Arc<Mutex<String>>) {
+fn start(
+    content: &SCShareableContent,
+    output: Retained<Output>,
+    health: &Arc<Health>,
+) -> Result<Running, String> {
     let displays = unsafe { content.displays() };
-    let Some(display) = displays.firstObject() else {
-        set(state, "system audio: no display");
-        return;
-    };
+    let display = displays.firstObject().ok_or("no display")?;
     let filter = unsafe {
         SCContentFilter::initWithDisplay_excludingWindows(
             SCContentFilter::alloc(),
@@ -197,29 +288,29 @@ fn start(content: &SCShareableContent, output: Retained<Output>, state: &Arc<Mut
         });
     }
     let stream = unsafe {
-        SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None)
+        SCStream::initWithFilter_configuration_delegate(
+            SCStream::alloc(),
+            &filter,
+            &config,
+            Some(ProtocolObject::from_ref(&*output)),
+        )
     };
     let queue = DispatchQueue::new("home.bulb.audio", None);
     let proto = ProtocolObject::from_ref(&*output);
     for kind in [SCStreamOutputType::Audio, SCStreamOutputType::Screen] {
-        if let Err(e) = unsafe {
-            stream.addStreamOutput_type_sampleHandlerQueue_error(proto, kind, Some(&queue))
-        } {
-            set(state, format!("system audio: {}", e.localizedDescription()));
-            return;
-        }
+        unsafe { stream.addStreamOutput_type_sampleHandlerQueue_error(proto, kind, Some(&queue)) }
+            .map_err(|e| e.localizedDescription().to_string())?;
     }
-    let started = state.clone();
+    let started = health.clone();
     let done = RcBlock::new(move |error: *mut NSError| {
         if error.is_null() {
-            set(&started, "system audio (ScreenCaptureKit)");
+            started.set("system audio (ScreenCaptureKit)");
         } else {
-            set(&started, format!("system audio: {}", describe(error)));
+            started.fail(describe(error));
         }
     });
     unsafe { stream.startCaptureWithCompletionHandler(Some(&done)) };
-    let _ = Retained::into_raw(stream);
-    let _ = Retained::into_raw(output);
+    Ok(Running { stream, output })
 }
 
 pub const NEEDS_PERMISSION: &str = "system audio needs Screen & System Audio Recording permission (System Settings, Privacy & Security); capture starts within seconds of granting it";
@@ -324,24 +415,32 @@ pub fn system_audio(ask: super::permission::Ask) -> Box<dyn AudioSource> {
 impl ScreenCaptureSource {
     pub fn spawn() -> Result<Self, String> {
         let (tx, rx) = channel();
-        let state = Arc::new(Mutex::new("system audio: starting".to_owned()));
-        let output = Output::create(tx);
+        let health = Arc::new(Health::new("system audio: starting"));
+        let slot = Arc::new(Mutex::new(Slot::default()));
+        let output = Output::create(tx, health.clone());
         let shared = Mutex::new(Some(output));
-        let st = state.clone();
+        let (state, held) = (health.clone(), slot.clone());
         let handler = RcBlock::new(
             move |content: *mut SCShareableContent, error: *mut NSError| {
                 let Some(output) = shared.lock().ok().and_then(|mut o| o.take()) else {
                     return;
                 };
                 if content.is_null() {
-                    set(&st, format!("system audio: {}", describe(error)));
+                    state.fail(describe(error));
                     return;
                 }
-                start(unsafe { &*content }, output, &st);
+                match start(unsafe { &*content }, output, &state) {
+                    Ok(running) => {
+                        if let Ok(mut slot) = held.lock() {
+                            slot.hold(running);
+                        }
+                    }
+                    Err(e) => state.fail(e),
+                }
             },
         );
         unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
-        Ok(Self { rx, state })
+        Ok(Self { rx, health, slot })
     }
 }
 
@@ -358,8 +457,10 @@ impl AudioSource for ScreenCaptureSource {
     }
 
     fn status(&self) -> String {
-        self.state
-            .lock()
-            .map_or_else(|_| "system audio".into(), |s| s.clone())
+        self.health.text()
+    }
+
+    fn alive(&self) -> bool {
+        self.health.alive()
     }
 }

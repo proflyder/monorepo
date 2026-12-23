@@ -4,14 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-03. macOS system audio is started once and never recovers from a failure
-
-- P2, bug, size M
-- Where: `engine/core/src/audio/sck.rs:170`, `engine/core/src/audio/sck.rs:200`, `engine/core/src/audio/sck.rs:220`, `engine/core/src/audio/sck.rs:325`, `engine/core/src/audio/permission.rs:139`
-- Problem: `ScreenCaptureSource::spawn` returns `Ok` before capture starts, and `AwaitPermission` never spawns again once it has a source. "No display", an error from `startCapture` or missing content only change the status text. The stream has no delegate, so a stop after start is not noticed at all. System audio is then silent until the engine restarts. The Windows source reopens its device.
-- Evidence: the failures at start are `confirmed` by reading to the end of the path. A stop at run time (first display unplugged, sleep, permission revoked) is `plausible`: Apple reports it through `stream:didStopWithError:`, which nobody receives here; not reproduced.
-- Fix: set an `SCStreamDelegate`, mark the source dead on a start error or a stop, and let `AwaitPermission` drop it and retry with its existing 10 s interval. M
-
 ## APP1-04. Track titles in scripts outside two font families are drawn as missing glyphs
 
 - P2, bug, size M
