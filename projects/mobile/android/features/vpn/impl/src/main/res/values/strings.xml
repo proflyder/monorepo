@@ -92,4 +92,5 @@
     <string name="vpn_quick_tile_title">VPN home</string>
     <string name="vpn_open_app">Choose a fallback</string>
     <string name="vpn_detail_connected_unverified">%1$s · %2$s · reported by the system, not verified</string>
+    <string name="vpn_notification_unverified">%1$s · reported by the system, not verified</string>
 </resources>

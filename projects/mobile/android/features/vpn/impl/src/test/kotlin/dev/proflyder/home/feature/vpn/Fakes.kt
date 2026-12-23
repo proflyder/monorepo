@@ -57,7 +57,9 @@ internal class FakeProfiles(profile: VpnProfile? = VpnSamples.profile) : VpnProf
 
     override suspend fun reissue(): Boolean = true
 
-    override suspend fun forget(): Boolean = true
+    var forgets = true
+
+    override suspend fun forget(): Boolean = forgets
 }
 
 internal class FakeEnvironment(initial: HomeNetworkState = HomeNetworkState.Unknown) : NetworkEnvironment {

@@ -36,6 +36,16 @@ internal object VpnTexts {
         is VpnConnection.Failed -> context.getString(problem(connection.problem))
     }
 
+    fun notificationDetail(context: Context, connection: VpnConnection): String = when (connection) {
+        is VpnConnection.Connected -> connectedTransport(context, connection)
+        else -> detail(context, connection, nowMillis = 0)
+    }
+
+    private fun connectedTransport(context: Context, connection: VpnConnection.Connected): String {
+        val transport = context.getString(connection.transport.labelRes)
+        return if (connection.verified) transport else context.getString(R.string.vpn_notification_unverified, transport)
+    }
+
     fun traffic(context: Context, traffic: VpnTraffic): String = context.getString(
         R.string.vpn_traffic,
         Formatter.formatShortFileSize(context, traffic.rxBytes),

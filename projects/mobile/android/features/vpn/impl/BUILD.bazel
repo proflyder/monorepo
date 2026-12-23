@@ -62,6 +62,7 @@ home_android_local_test(
         "//projects/mobile/android/core/settings",
         "//projects/mobile/android/core/testing",
         "//projects/mobile/android/core/theme",
+        "//projects/mobile/android/core/ui",
         "//projects/mobile/android/features/vpn/api",
         "@maven//:androidx_appcompat_appcompat",
         "@maven//:androidx_datastore_datastore_preferences",

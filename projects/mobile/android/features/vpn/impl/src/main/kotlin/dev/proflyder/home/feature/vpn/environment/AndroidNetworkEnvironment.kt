@@ -92,13 +92,13 @@ internal class AndroidNetworkEnvironment(
         val blocked = ConcurrentHashMap.newKeySet<Network>()
         val callback = PhysicalNetworkCallback(networks, blocked) { trySend(NetworkSnapshot(networks.toList(), blocked.toSet())) }
         val registered = runCatching { manager?.registerNetworkCallback(PHYSICAL_REQUEST, callback) }.isSuccess
-        if (!registered) trySend(NetworkSnapshot(fallbackNetworks()))
+        if (networks.isEmpty()) trySend(NetworkSnapshot(currentNetworks()))
         awaitClose { if (registered) runCatching { manager?.unregisterNetworkCallback(callback) } }
     }
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    private fun fallbackNetworks(): List<Network> {
+    private fun currentNetworks(): List<Network> {
         val manager = manager ?: return emptyList()
         return manager.allNetworks.filter { network -> manager.getNetworkCapabilities(network)?.let(::isPhysical) == true }
     }

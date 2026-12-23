@@ -15,7 +15,7 @@ internal object VpnSamples {
     """.trimIndent()
 
     private val ocservJson = """
-        {"url":"https://vpn.example.com","group":"full","splitGroup":"lan","authentication":["certificate","password+totp"]}
+        {"url":"https://vpn.example.com","group":"full","splitGroup":"lan"}
     """.trimIndent()
 
     fun settings(json: String): TransportSettings = TransportSettings(LocalJson.decodeFromString(JsonObject.serializer(), json))

@@ -92,4 +92,5 @@
     <string name="vpn_quick_tile_title">VPN домой</string>
     <string name="vpn_open_app">Выбрать запасной канал</string>
     <string name="vpn_detail_connected_unverified">%1$s · %2$s · по данным системы, не проверено</string>
+    <string name="vpn_notification_unverified">%1$s · по данным системы, не проверено</string>
 </resources>

@@ -33,7 +33,7 @@ internal object VpnNotifications {
             .setSmallIcon(R.drawable.vpn_ic_shield)
             .setColor(accent)
             .setContentTitle(context.getString(VpnTexts.title(connection)))
-            .setContentText(VpnTexts.detail(context, connection, System.currentTimeMillis()))
+            .setContentText(VpnTexts.notificationDetail(context, connection))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp(context))
