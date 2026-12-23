@@ -13,13 +13,13 @@ spotify_connect_play_liked:
       continue_on_error: true
     - variables:
         spotify_result:
-          result: "{{ 'connect_ok' if spotify_play is defined and spotify_play.status == 204 else 'connect_fail' }}"
+          result: "{{ 'connect_ok' if spotify_play is defined and spotify_play.status in [200, 202, 204] else 'connect_fail' }}"
     - stop: "done"
       response_variable: spotify_result
 
 spotify_connect_set_volume:
   alias: "Spotify Connect: set volume percent"
-  mode: single
+  mode: restart
   sequence:
     - variables:
         volume_clamped: "{{ [[volume_percent | int(0), 0] | max, 100] | min }}"
@@ -64,7 +64,7 @@ spotify_connect_previous:
           response_variable: spotify_prev
           continue_on_error: true
         - variables:
-            spotify_prev_result: "{{ {'result': 'ok' if spotify_prev is defined and spotify_prev.status in [200, 204] else 'fail'} }}"
+            spotify_prev_result: "{{ {'result': 'ok' if spotify_prev is defined and spotify_prev.status in [200, 202, 204] else 'fail'} }}"
         - stop: "spotify previous"
           response_variable: spotify_prev_result
     - variables:
@@ -285,9 +285,14 @@ music_play_favorites:
                         media_id: library://playlist/9
                         media_type: playlist
                         enqueue: replace
+                    - wait_template: "{{ is_state('media_player.iandeks_stantsiia_midi', 'playing') }}"
+                      timeout: "00:00:10"
+                      continue_on_timeout: true
             - variables:
                 music_result:
-                  result: "{{ 'ma_ok' if favorites_ready else 'ma_empty' }}"
+                  result: >-
+                    {{ 'ma_empty' if not favorites_ready
+                       else ('ma_ok' if is_state('media_player.iandeks_stantsiia_midi', 'playing') else 'ma_fail') }}
                   route: music_assistant
                   fallback: "{{ fallback_reason != '' }}"
                   fallback_reason: "{{ fallback_reason }}"
@@ -1067,7 +1072,7 @@ music_play_uri:
             - choose:
                 - conditions:
                     - condition: template
-                      value_template: "{{ play_status == 204 }}"
+                      value_template: "{{ play_status in [200, 202, 204] }}"
                   sequence:
                     - variables:
                         result:
@@ -1158,9 +1163,12 @@ music_play_uri:
                 media_type: "{{ media_type_effective }}"
                 enqueue: replace
               continue_on_error: true
+            - wait_template: "{{ is_state('media_player.iandeks_stantsiia_midi', 'playing') }}"
+              timeout: "00:00:10"
+              continue_on_timeout: true
             - variables:
                 result:
-                  status: ok
+                  status: "{{ 'ok' if is_state('media_player.iandeks_stantsiia_midi', 'playing') else 'play_error' }}"
                   route: "music_assistant"
                   media_type: "{{ media_type_effective }}"
                   uri: "{{ uri }}"

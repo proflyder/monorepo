@@ -748,7 +748,7 @@ class MusicCascadeTests(unittest.TestCase):
         media_type = {v["out"] for v in music["lists"]["media_type"]["values"]}
         self.assertEqual(media_type, {"track", "album", "playlist", "artist"})
         index = {v["out"] for v in music["lists"]["index"]["values"]}
-        self.assertEqual(index, {"1", "2", "3"})
+        self.assertEqual(index, {"1", "2"})
         phrases = []
         for intent in ("StationMusicPlayQuery", "StationMusicPlayCandidate", "StationMusicStatus"):
             for item in music["intents"][intent]["data"]:
@@ -1893,15 +1893,6 @@ class BuiltinCollisionScriptTests(unittest.TestCase):
             import jinja2
         except ImportError:
             raise unittest.SkipTest("jinja2 is not installed")
-
-    def test_volume_set_accepts_percent_and_level(self):
-        raw = variable(INTENTS["StationVolumeSet"]["action"], "volume_raw")
-        self.assertEqual(render(raw, level="пять"), "пять")
-        self.assertEqual(render(raw, percent=50.0), 5)
-        self.assertEqual(render(raw, percent=34), 3)
-        speech = INTENTS["StationVolumeSet"]["speech"]["text"]
-        self.assertEqual(render(speech, percent=70.0), "Громкость 7")
-        self.assertEqual(render(speech, level="4"), "Громкость 4")
 
     def test_relative_volume_uses_the_spoken_step(self):
         for name, sign in (("StationVolumeUp", 1), ("StationVolumeDown", -1)):

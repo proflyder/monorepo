@@ -15,7 +15,7 @@ assistant or the internet:
 | Family | Example | Handled by |
 |---|---|---|
 | Station | «включи блютуз», «включи гейтвей» | `rest_command` to the station HTTP `:8099` |
-| Volume | «громче», «громкость 3» | `media_player.volume_set` (3 becomes 0.3) |
+| Volume | «громче», «громкость 3», «громкость 25%» | `media_player.volume_set` (3 becomes 0.3, 25% becomes 0.25) |
 | Playback | «пауза», «продолжи», «следующий трек» | MA player of Pulsar, local next/previous |
 | Lights | «включи лампу», «светильник», «ленту» | local `StationLightOn/Off` |
 | Scenarios | «я сел работать», «блэкаут» | `script.scenario_run` with label «Сел работать» / «Блэкаут» |
@@ -143,7 +143,8 @@ Volume: `volume_mode=sync_spotify` plus Web API volume. The Spotify slider
 changes MA/Pulsar; voice volume changes MA/Pulsar and the Spotify app.
 `spotify_connect_set_volume` first runs a local `media_player.volume_set`,
 then the optional Spotify Web API call; a Spotify error (429, token) does not
-block the local volume. ASR aliases `грокость`/`громкасть` and
+block the local volume. A new command replaces one that still waits for Spotify
+(`mode: restart`). ASR aliases `грокость`/`громкасть` and
 `громкая стрима` map to 3.
 
 ```text
@@ -171,6 +172,8 @@ play song X
   (empty items skipped, the owner counts as author) and play as `context_uri`.
   `music_play_favorites` also defaults to Spotify and falls back to the MA
   playlist on `connect_fail`.
+- On the MA route `ok` means the player reported `playing` within 10 s; HA does not
+  pass on an error of `music_assistant.play_media`.
 - Connect keeps the source; MA switches to the MA queue. Do not mix them.
   Liked Songs on Connect goes Spotify Web API, Sendspin, Pulsar; token, URL and
   context are in `secrets.yaml`.

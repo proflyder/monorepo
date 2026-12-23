@@ -133,13 +133,19 @@ StationVolumeDown:
                 volume_level: "{{ [current_pct - (step | default(10) | int(10)), 0] | max / 100 }}"
 StationVolumeSet:
   speech:
-    text: "Громкость {{ level if level is defined else ((percent | int(10)) / 10) | round | int }}"
+    text: >-
+      {% if level is defined %}Громкость {{ level }}
+      {% else %}
+      {% set value = percent | int(10) %}
+      {% set last = value % 10 %}
+      {% set ending = 'ов' if value % 100 in [11, 12, 13, 14] or last in [0, 5, 6, 7, 8, 9] else ('' if last == 1 else 'а') %}
+      Громкость {{ value }} процент{{ ending }}
+      {% endif %}
   action:
     - variables:
-        volume_raw: "{{ level | string | lower if level is defined else (((percent | int(10)) / 10) | round | int) | string }}"
-        volume_number: "{{ {'один': 1, 'одна': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8, 'девять': 9, 'десять': 10}.get(volume_raw, volume_raw | int(1)) | int(1) }}"
-        volume_level: "{{ ([([volume_number, 1] | max), 10] | min) / 10 }}"
-        spotify_percent: "{{ ([([volume_number, 1] | max), 10] | min) * 10 }}"
+        volume_percent: >-
+          {% if level is defined %}{{ ([([level | int(1), 1] | max), 10] | min) * 10 }}
+          {% else %}{{ [([percent | int(10), 0] | max), 100] | min }}{% endif %}
     - choose:
         - conditions:
             - condition: template
@@ -147,7 +153,7 @@ StationVolumeSet:
           sequence:
             - service: script.spotify_connect_set_volume
               data:
-                volume_percent: "{{ spotify_percent }}"
+                volume_percent: "{{ volume_percent }}"
         - conditions:
             - condition: template
               value_template: "{{ true }}"
@@ -156,7 +162,7 @@ StationVolumeSet:
               target:
                 entity_id: media_player.iandeks_stantsiia_midi
               data:
-                volume_level: "{{ volume_level }}"
+                volume_level: "{{ volume_percent / 100 }}"
 StationVolumeThreeAsr:
   speech:
     text: "Громкость 3"

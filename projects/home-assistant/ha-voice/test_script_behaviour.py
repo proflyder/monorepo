@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import re
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace as State
@@ -290,6 +291,98 @@ class TimeRouteTests(unittest.TestCase):
         spoken, home = self.ask("StationTimeRouteAlarm", {"command": "поставь"}, "На какое время?", True, "idle")
         self.assertEqual(spoken, "На какое время?")
         self.assertNotIn("assist_satellite.start_conversation", home.services())
+
+
+class VolumeTests(unittest.TestCase):
+    ROUTE = "input_select.music_route"
+
+    def set_volume(self, route: str = "Music Assistant", **slots):
+        home = Home(SCRIPTS, {self.ROUTE: route}, {PLAYER: {"volume_level": 0.2}})
+        home.responses["rest_command.spotify_token"] = {"status": 200, "content": {"access_token": "token"}}
+        speech = home.intent(INTENTS["StationVolumeSet"], slots)
+        return speech, home
+
+    def test_a_percent_is_set_and_spoken_as_said(self):
+        for percent, speech in (
+            (0, "Громкость 0 процентов"),
+            (5, "Громкость 5 процентов"),
+            (11, "Громкость 11 процентов"),
+            (21, "Громкость 21 процент"),
+            (33.0, "Громкость 33 процента"),
+            (100, "Громкость 100 процентов"),
+        ):
+            with self.subTest(percent=percent):
+                spoken, home = self.set_volume(percent=percent)
+                self.assertEqual(spoken, speech)
+                self.assertAlmostEqual(home.attributes[PLAYER]["volume_level"], percent / 100)
+
+    def test_a_level_is_a_tenth_of_the_scale(self):
+        spoken, home = self.set_volume(level="4")
+        self.assertEqual(spoken, "Громкость 4")
+        self.assertAlmostEqual(home.attributes[PLAYER]["volume_level"], 0.4)
+
+    def test_spotify_gets_the_same_percent(self):
+        _, home = self.set_volume("Spotify Connect", percent=25)
+        self.assertIn(
+            ("rest_command.spotify_volume", {"access_token": "token", "volume_percent": 25}), home.calls
+        )
+
+    def test_a_newer_volume_replaces_one_that_waits_for_spotify(self):
+        self.assertEqual(SCRIPTS["spotify_connect_set_volume"]["mode"], "restart")
+
+
+class MusicResultTests(unittest.TestCase):
+    def home(self, starts: bool) -> Home:
+        home = Home(SCRIPTS, {PLAYER: "idle"})
+        home.responses["media_player.browse_media"] = {PLAYER: {"children": [{"title": "song"}]}}
+        home.responses["rest_command.spotify_token"] = {"status": 200, "content": {"access_token": "token"}}
+        if starts:
+            home.effects["music_assistant.play_media"] = lambda data: home.states.update({PLAYER: "playing"})
+        return home
+
+    def test_favorites_are_announced_only_when_they_play(self):
+        for starts, result in ((True, "ma_ok"), (False, "ma_fail")):
+            with self.subTest(starts=starts):
+                outcome = self.home(starts).run_script("music_play_favorites", {"route": "ma"})
+                self.assertEqual(outcome["result"], result)
+        spoken = INTENTS["StationPlayFavorites"]["speech"]["text"]
+        rendered = Home({}, {}).env.from_string(spoken).render(action_response={"result": "ma_fail"})
+        self.assertIn("Не удалось", rendered)
+
+    def test_a_track_is_announced_only_when_it_plays(self):
+        for starts, status in ((True, "ok"), (False, "play_error")):
+            with self.subTest(starts=starts):
+                outcome = self.home(starts).run_script(
+                    "music_play_uri", {"uri": "library://track/1", "media_type": "track", "route": "ma"}
+                )
+                self.assertEqual(outcome["status"], status)
+
+    def test_every_success_status_of_spotify_counts(self):
+        for status in (200, 202, 204):
+            with self.subTest(status=status):
+                home = self.home(False)
+                home.responses["rest_command.spotify_play_liked"] = {"status": status}
+                home.responses["rest_command.spotify_play_track"] = {"status": status}
+                self.assertEqual(home.run_script("spotify_connect_play_liked")["result"], "connect_ok")
+                outcome = home.run_script("music_play_uri", {"uri": "spotify:track:1", "media_type": "track"})
+                self.assertEqual(outcome["status"], "ok")
+
+    def test_only_saved_candidates_can_be_chosen(self):
+        sentences = load_yaml(HA / "custom_sentences" / "ru" / "station_music.yaml")
+        saved = {str(index) for index in (1, 2)}
+        self.assertEqual({item["out"] for item in sentences["lists"]["index"]["values"]}, saved)
+
+
+class SecretsTests(unittest.TestCase):
+    def test_the_readme_lists_every_secret_the_configuration_needs(self):
+        used = {
+            name
+            for path in HA.rglob("*.yaml")
+            for name in re.findall(r"!secret\s+([a-z0-9_]+)", path.read_text(encoding="utf-8"))
+        }
+        readme = (HA / "README.md").read_text(encoding="utf-8")
+        block = readme.split("`secrets.yaml` (never committed):", 1)[1].split("```")[1]
+        self.assertEqual(set(re.findall(r"(?m)^([a-z0-9_]+):", block)), used)
 
 
 class WatchdogTests(unittest.TestCase):

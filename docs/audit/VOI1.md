@@ -6,20 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-21. Volume by percent is rounded to tens and never goes below 10%
-
-- P3, bug, size S
-- Where: `HV/intent_scripts.yaml:164-189`, `HV/scripts.yaml:20-55`
-- Problem: «Громкость 25%» sets 20%, "33%" sets 30%, and "5%" or "0%" sets 10% while the speaker says «Громкость 0». On the Spotify route a second volume command is dropped while the first is still waiting for the Spotify API, because the script is `mode: single`.
-- Fix: Use `percent` directly when present, and make `spotify_connect_set_volume` `mode: restart`. S
-
-## VOI1-22. Music scripts report success without checking it, and «третий» never works
-
-- P3, bug, size S
-- Where: `HV/scripts.yaml:275-295`, `HV/scripts.yaml:1138-1156`, `HV/scripts.yaml:1239`, `HV/scripts.yaml:16`, `HV/custom_sentences/ru/station_music.yaml` (`index`)
-- Problem: On the Music Assistant route `play_media` runs with `continue_on_error` and the script always returns `ok`, so the speaker says it is playing when it is not. Only two candidates are saved, but the sentences accept «третий», which always answers «Такого варианта нет.». Liked Songs accepts only HTTP 204, while the queue script also accepts 200 and 202.
-- Fix: Check the player state after a short wait before returning `ok`, remove «третий» or save three candidates, and use one list of success codes. S
-
 ## VOI1-23. The live end-to-end checks can no longer pass
 
 - P3, tests, size S
