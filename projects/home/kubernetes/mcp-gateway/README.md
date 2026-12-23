@@ -50,8 +50,10 @@ manifest under `projects/home/kubernetes`.
   CIDR, pod CIDR `10.42.0.0/16` (Traefik, voice proxy), `monitoring` (scrape).
   `/mcp` and `/v1/voice/*` need their bearer tokens and are not routed by
   Traefik; only `Host(control.${HOME_DOMAIN})` with `PathPrefix` `/v1/system/`,
-  `/v1/chat/` or `/v1/assistant/` is (`ingress/routes`; app tokens are checked against
-  modules `system`/`chat`; `/v1/assistant/*` needs module `chat`).
+  `/v1/chat/` or `/v1/assistant/`, or with `Path` `/v1/instances`, is
+  (`projects/home/kubernetes/ingress/routes`). App tokens are checked against
+  modules `system`/`chat`; `/v1/assistant/*` needs module `chat`;
+  `/v1/instances` lists only what the token may use.
 - Egress: kube-API 6443, monitoring 9090/9093/3100, catalog checks on
   `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, agent-host instances `:8642`, DNS, and 443 to any
   destination for Telegram (no stable ranges).
@@ -96,12 +98,12 @@ python3 -m unittest projects/home/kubernetes/mcp-gateway/test_deploy.py
 
 Revert the `deploy/home-apps` commit that changed `MCP_GATEWAY_IMAGE`; Flux
 re-applies the previous digest and the catalog from Git. For a drill, freeze
-first with `flux suspend kustomization/app-mcp-gateway`, then resume after the
+first with `flux suspend kustomization app-mcp-gateway`, then resume after the
 revert. Do not delete the Kustomization (`prune: true` removes the workload).
 Full removal:
 
 ```bash
-mise run kubectl -- -n flux-system suspend kustomization/app-mcp-gateway
+flux suspend kustomization app-mcp-gateway
 mise run kubectl -- -n home-assistant delete deployment,service mcp-gateway
 mise run kubectl -- -n home-assistant get configmap -o name | grep mcp-gateway-catalog | xargs mise run kubectl -- -n home-assistant delete
 mise run kubectl -- -n home-assistant delete networkpolicy mcp-gateway-ingress mcp-gateway-egress

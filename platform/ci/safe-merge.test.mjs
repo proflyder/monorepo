@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   squashMessage,
   CI_GLOBAL_PATHS,
+  MAX_READ_FAILURES,
   changedFiles,
   checkPull,
   checkRunsOf,
@@ -17,6 +18,7 @@ import {
   runQueue,
   runSafeMerge,
 } from "./safe-merge.mjs";
+import { config } from "./units.mjs";
 
 const REPO = "acme/home-lab";
 const HEAD = "a".repeat(40);
@@ -235,20 +237,11 @@ test("decideChecks needs a completed success and keeps pending waiting", () => {
 });
 
 test("CI_GLOBAL_PATHS covers workflows, CI, Bazel/tool config and lock files", () => {
-  assert.deepEqual(CI_GLOBAL_PATHS, [
-    ".github/**",
-    "platform/ci/**",
-    ".bazelrc",
-    ".bazelversion",
-    "MODULE.bazel*",
-    "platform/android/android.bazelrc",
-    "mise.toml",
-    "Cargo.lock",
-    "**/maven_install.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "platform/bazel/**",
-  ]);
+  for (const rule of config.invalidations) {
+    for (const path of rule.paths.filter((item) => !item.includes("#"))) {
+      assert.ok(CI_GLOBAL_PATHS.includes(path), `${path} invalidates units`);
+    }
+  }
   for (const path of [
     ".github/workflows/ci.yml",
     "platform/ci/safe-merge.mjs",
@@ -258,7 +251,14 @@ test("CI_GLOBAL_PATHS covers workflows, CI, Bazel/tool config and lock files", (
     "MODULE.bazel.lock",
     "platform/android/android.bazelrc",
     "mise.toml",
+    "mise.lock",
+    "BUILD.bazel",
+    "Cargo.toml",
     "Cargo.lock",
+    "crate-universe.lock",
+    "rust-toolchain.toml",
+    "requirements-test.txt",
+    "platform/mise-tasks/ci/union.sh",
     "maven_install.json",
     "packages/android/maven_install.json",
     "package-lock.json",
@@ -271,8 +271,7 @@ test("CI_GLOBAL_PATHS covers workflows, CI, Bazel/tool config and lock files", (
     "docs/GIT.md",
     "platform/ci-tools/x.mjs",
     "platform/runtime/main.rs",
-    "Cargo.toml",
-    "platform/android/BUILD.bazel",
+    "projects/home/kubernetes/scheduler/BUILD.bazel",
     "mise-tasks/x",
     "MODULE",
   ]) {
@@ -911,4 +910,30 @@ test("the squash message carries no trailers and refuses an attributed title", (
   const pull = { number: 7, head: HEAD, url: "https://x/pull/7", title: "Add a thing" };
   assert.deepEqual(squashMessage(pull), { subject: "Add a thing (#7)", body: "https://x/pull/7" });
   assert.throws(() => squashMessage({ ...pull, title: "Generated with a bot" }), /Generated with/);
+});
+
+function flaky(exec, matches, failures) {
+  let left = failures;
+  return (command, args) => {
+    if (left > 0 && matches(args)) {
+      left -= 1;
+      throw new Error("gh: HTTP 502");
+    }
+    return exec(command, args);
+  };
+}
+
+const readsChecks = (args) => args.some((arg) => /check-runs/.test(arg));
+
+test("a few failed reads in a row do not end the wait for ci-ok", async () => {
+  const { exec } = fakeGh({ view: pullView() });
+  const { result, logs } = await runFlow(flaky(exec, readsChecks, MAX_READ_FAILURES));
+  assert.equal(result.status, "merged");
+  assert.equal(logs.filter((line) => /read failed .*HTTP 502/.test(line)).length, MAX_READ_FAILURES);
+});
+
+test("reads that keep failing end the wait with the gh error", async () => {
+  const { exec, calls } = fakeGh({ view: pullView() });
+  await assert.rejects(runFlow(flaky(exec, readsChecks, MAX_READ_FAILURES + 1)), /HTTP 502/);
+  assert.ok(!hasCall(calls, "pr", "merge"));
 });

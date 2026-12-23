@@ -180,7 +180,6 @@ fn alerts_vectors() {
             direction: direction(last["direction"].as_str().expect("direction")),
             rate_at_alert: last["rate"].as_f64().expect("rate"),
             change_percent: 0.0,
-            sent_at: None,
         });
         let send = should_send(&candidate, last.as_ref(), &candidate.period);
         assert_eq!(send, case["send"].as_bool().expect("send"), "{name}");

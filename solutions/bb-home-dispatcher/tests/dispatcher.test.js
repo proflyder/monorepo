@@ -4,7 +4,11 @@ import test from "node:test";
 
 import plugin from "../server.js";
 import { parseClients } from "../lib/clients.js";
-import { createDispatcher } from "../lib/dispatcher.js";
+import {
+  cleanMarkdown,
+  createDispatcher,
+  DEFAULT_DISPATCHER_REMINDER,
+} from "../lib/dispatcher.js";
 import { sign } from "../lib/hmac.js";
 
 const ANSWERS = JSON.parse(
@@ -1833,4 +1837,221 @@ test("validate_spawn reloads a cached model list before it refuses", async () =>
 
 test("contract: the gateway fixture is what the plugin answers", async () => {
   assert.deepEqual(await contractAnswers(), ANSWERS);
+});
+
+async function dispatcherThread({ settings = {}, ...options } = {}) {
+  const made = await makePlugin({
+    settings: { workerLimit: 20, dispatcherReminder: "ROLE REMINDER", ...settings },
+    ...options,
+  });
+  const spawned = await callRoute(made.route, { method: "spawn", params: spawnParams() });
+  const threadId = spawned.body.result.threadId;
+  made.world.setThreadStatus(threadId, "idle");
+  const send = (text, idempotencyKey = text) =>
+    callRoute(made.route, { method: "send", params: { threadId, text, idempotencyKey } });
+  const compact = () =>
+    callRoute(made.route, { method: "compact", params: { threadId, atContextPercent: 70 } });
+  return { ...made, threadId, send, compact };
+}
+
+test("send is refused before delivery when the event cursor cannot be read", async () => {
+  const { world, threadId, send } = await dispatcherThread();
+  world.pushEvent(threadId, "client/turn/requested", { requestId: "old" });
+  const list = world.sdk.threads.events.list;
+  world.sdk.threads.events.list = async () => {
+    throw new Error("events unavailable");
+  };
+  const refused = await send("hello");
+  assert.equal(refused.body.code, "send_failed");
+  assert.equal(world.countCalls("threads.send"), 0);
+  world.sdk.threads.events.list = list;
+  const sent = await send("hello");
+  assert.equal(sent.body.result.afterSeq, 1);
+});
+
+test("a storage or event failure after delivery does not deliver twice", async () => {
+  const { world, kv, send } = await dispatcherThread();
+  const list = world.sdk.threads.events.list;
+  const set = kv.set;
+  const deliver = world.sdk.threads.send;
+  world.sdk.threads.send = async (args) => {
+    const answer = await deliver(args);
+    kv.set = async (key, value) => {
+      if (key.startsWith("compact:")) throw new Error("disk full");
+      return set(key, value);
+    };
+    let failures = 1;
+    world.sdk.threads.events.list = async (query) => {
+      if (failures > 0) {
+        failures -= 1;
+        throw new Error("events unavailable");
+      }
+      return list(query);
+    };
+    return answer;
+  };
+  const first = await send("hello");
+  assert.equal(first.body.ok, true);
+  assert.equal(first.body.result.requestSeq, 1);
+  const again = await send("hello");
+  assert.equal(again.body.result.idempotent, true);
+  assert.equal(again.body.result.requestSeq, 1);
+  assert.equal(world.countCalls("threads.send"), 1);
+});
+
+test("spawn finds the thread by its metadata when no record was stored", async () => {
+  const { route, world, kv } = await makePlugin();
+  const set = kv.set;
+  kv.set = async () => {
+    throw new Error("disk full");
+  };
+  const first = await callRoute(route, { method: "spawn", params: spawnParams() });
+  assert.equal(first.body.ok, true);
+  kv.set = set;
+  world.sdk.threads.experimental_listPluginMetadata = async ({ pluginId, threadIds }) => {
+    assert.equal(pluginId, PLUGIN_ID);
+    const metadata = world.callsTo("threads.spawn").map((call) => call.args.pluginMetadata);
+    return { threads: threadIds.map((threadId, index) => ({ threadId, metadata: metadata[index] })) };
+  };
+  const again = await callRoute(route, { method: "spawn", params: spawnParams() });
+  assert.equal(again.body.result.idempotent, true);
+  assert.equal(again.body.result.threadId, first.body.result.threadId);
+  const other = await callRoute(route, {
+    method: "spawn",
+    params: spawnParams({ title: "Another" }),
+  });
+  assert.equal(other.body.code, "idempotency_conflict");
+  assert.equal(world.countCalls("threads.spawn"), 1);
+});
+
+test("parallel spawns with different keys stay within the limit", async () => {
+  const { route, world } = await makePlugin({ settings: { workerLimit: 1 } });
+  const answers = await Promise.all(
+    ["a", "b", "c"].map((idempotencyKey) =>
+      callRoute(route, { method: "spawn", params: spawnParams({ idempotencyKey }) }),
+    ),
+  );
+  assert.equal(answers.filter((answer) => answer.body.ok).length, 1);
+  assert.equal(world.countCalls("threads.spawn"), 1);
+});
+
+test("a message during a requested compaction is queued with one reminder", async () => {
+  const { world, threadId, send, compact } = await dispatcherThread();
+  world.contextUsage.set(threadId, { usedTokens: 90, modelContextWindow: 100 });
+  assert.equal((await compact()).body.result.reason, "requested");
+  assert.equal((await compact()).body.result.reason, "pending");
+  await send("during");
+  world.pushEvent(threadId, "thread/compacted");
+  world.setThreadStatus(threadId, "idle");
+  await send("after");
+  const [during, after] = world.callsTo("threads.send").map((call) => call.args);
+  assert.equal(during.mode, "queue");
+  assert.match(during.input[0].text, /ROLE REMINDER$/u);
+  assert.equal(after.mode, "auto");
+  assert.equal(after.input[0].text, "after");
+});
+
+test("after a requested compaction the reminder, counter and cooldown apply", async () => {
+  const { world, kv, threadId, send, compact } = await dispatcherThread();
+  await send("before");
+  world.setThreadStatus(threadId, "idle");
+  world.contextUsage.set(threadId, { usedTokens: 90, modelContextWindow: 100 });
+  await compact();
+  world.pushEvent(threadId, "thread/compacted");
+  world.setThreadStatus(threadId, "idle");
+  assert.equal((await compact()).body.result.reason, "cooldown");
+  assert.equal(world.countCalls("threads.compact"), 1);
+  await send("after");
+  const sent = world.callsTo("threads.send")[1].args;
+  assert.equal(sent.compactFirst, undefined);
+  assert.match(sent.input[0].text, /^after\n\nROLE REMINDER$/u);
+  assert.equal((await kv.get(`compact:${threadId}`)).turns, 1);
+});
+
+test("status fails when a profile filter needs the missing profiles plugin", async () => {
+  const { route, world } = await makePlugin();
+  await callRoute(route, { method: "spawn", params: spawnParams() });
+  world.sdk.plugins.callRpc = async () => {
+    throw new Error("plugin is not running");
+  };
+  const status = (params) => callRoute(route, { method: "status", params });
+  assert.equal((await status({ limit: 10, profile: "work" })).body.code, "profiles_unavailable");
+  assert.equal((await status({ limit: 10 })).body.result.threads.length, 1);
+});
+
+test("status and stop read every page of threads", async () => {
+  const { route, world } = await makePlugin();
+  const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
+  const root = spawned.body.result.threadId;
+  const add = (id, fields) =>
+    world.threads.set(id, {
+      id,
+      projectId: "proj_alpha",
+      status: "idle",
+      createdAt: 1,
+      updatedAt: 10,
+      ...fields,
+    });
+  for (let index = 0; index < 250; index += 1) add(`thr_idle_${index}`, {});
+  add("thr_child", { status: "active", parentThreadId: root, updatedAt: 1 });
+  const status = await callRoute(route, { method: "status", params: { limit: 2 } });
+  assert.deepEqual(status.body.result.threads.map((row) => row.threadId).sort(), [root, "thr_child"].sort());
+  world.sdk.threads.stop = async () => {};
+  const stopped = await callRoute(route, {
+    method: "stop",
+    params: { threadId: root, children: true },
+  });
+  assert.deepEqual(stopped.body.result.children, ["thr_child"]);
+});
+
+test("records hold no message text and old ones are removed", async () => {
+  const { route, world, kv } = await makePlugin();
+  const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
+  await kv.set("idem:old", { fingerprint: "send:{}", createdAt: old });
+  await kv.set("idem:recent", { fingerprint: "send:{}", createdAt: Date.now() });
+  await kv.set("thread:thr_gone", { threadId: "thr_gone" });
+  await kv.set("compact:thr_gone", { turns: 1 });
+  await kv.set("thread:thr_unknown", { threadId: "thr_unknown" });
+  const get = world.sdk.threads.get;
+  world.sdk.threads.get = async (args) => {
+    if (args.threadId === "thr_gone") {
+      throw Object.assign(new Error("Thread not found"), { status: 404 });
+    }
+    return get(args);
+  };
+  await callRoute(route, { method: "spawn", params: spawnParams() });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const keys = [...kv.map.keys()];
+  assert.equal(keys.includes("idem:old"), false);
+  assert.equal(keys.includes("thread:thr_gone"), false);
+  assert.equal(keys.includes("compact:thr_gone"), false);
+  assert.equal(keys.includes("idem:recent"), true);
+  assert.equal(keys.includes("thread:thr_unknown"), true);
+  assert.equal(JSON.stringify([...kv.map]).includes(spawnParams().prompt), false);
+});
+
+test("a record written with the full parameters still answers a retry", async () => {
+  const { world, kv, threadId, send } = await dispatcherThread();
+  const params = { threadId, text: "hello", idempotencyKey: "legacy" };
+  await kv.set("idem:legacy", {
+    fingerprint: `send:${JSON.stringify(params)}`,
+    threadId,
+    afterSeq: 4,
+    createdAt: Date.now(),
+  });
+  assert.equal((await send("hello", "legacy")).body.result.afterSeq, 4);
+  assert.equal((await send("changed", "legacy")).body.code, "idempotency_conflict");
+  assert.equal(world.countCalls("threads.send"), 0);
+});
+
+test("cleanMarkdown keeps underscores inside identifiers", () => {
+  assert.equal(
+    cleanMarkdown("_Done_: __max_turn_count__ in `read_file_now` and snake_case_name, *ok*, **bold**"),
+    "Done: max_turn_count in read_file_now and snake_case_name, ok, bold",
+  );
+});
+
+test("the reminder setting and the library share one default", async () => {
+  const { descriptors } = await makePlugin();
+  assert.equal(descriptors.dispatcherReminder.default, DEFAULT_DISPATCHER_REMINDER);
 });

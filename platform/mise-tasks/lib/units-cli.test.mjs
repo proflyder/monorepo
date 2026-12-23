@@ -7,11 +7,13 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { normalizeConfig } from "../../ci/affected.mjs";
+import ciConfig from "../../ci/units.mjs";
 import {
   ROOT,
   buildCommands,
   findUnit,
   formatTable,
+  hermeticCommands,
   isDeployable,
   runCommands,
   foreignTestsQuery,
@@ -260,6 +262,19 @@ test("testCommands without a unit runs the hermetic suite", () => {
   assert.equal(command.command, path.join(ROOT, "platform/quality/run-tests.sh"));
 });
 
+test("the hermetic suite runs every Python and JS unit CI runs", () => {
+  const all = normalizeConfig(ciConfig).units;
+  const args = hermeticCommands(all).map(({ command, args: list }) => [command, ...list].join(" "));
+  for (const suite of all.flatMap((unit) => unit.suites)) {
+    assert.ok(args.some((line) => line.includes(`discover -s ${suite} `)), suite);
+  }
+  for (const directory of all.flatMap((unit) => unit.jsTests)) {
+    assert.ok(args.some((line) => line.startsWith("node --test") && line.includes(`${directory}/`)), directory);
+  }
+  assert.ok(args.some((line) => line.includes("platform/mise-tasks/lib/ops.test.mjs")));
+  assert.ok(args.some((line) => line.includes("test_static.py")));
+});
+
 test("testCommands mirrors the quality workflow gates", () => {
   const commands = testCommands(byId("repository"));
   const commandsSeen = commands.map(({ command, args }) => [command, args[0]]);
@@ -268,11 +283,10 @@ test("testCommands mirrors the quality workflow gates", () => {
     ["python3", "-m"],
     ["node", "platform/ci/check_units.mjs"],
     ["node", "--test"],
-    ["shellcheck", "-S"],
-    ["actionlint", "-color"],
+    ["platform/mise-tasks/lint/shell.sh", undefined],
+    ["platform/mise-tasks/lint/actions.sh", undefined],
     ["gitleaks", "dir"],
   ]);
-  assert.ok(commands[4].args.includes("platform/workstation/run.sh"));
   assert.equal(commands[6].args.at(-1), "--config=.gitleaks.toml");
 });
 

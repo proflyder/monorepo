@@ -64,7 +64,7 @@ rust_test(
     name = "unit_tests",
     size = "small",
     crate = ":currency_bot_lib",
-    data = [
+    data = glob(["src/**/*.rs"]) + [
         "//solutions/currency-bot/testdata:contract",
         "//solutions/currency-bot/testdata:rates_html",
         "//solutions/currency-bot/testdata:store_schema",

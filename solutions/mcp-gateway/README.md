@@ -61,13 +61,13 @@ check incomplete.
 
 | Tool | What it does |
 |---|---|
-| `infra_status()` | One aggregated call: active alerts, catalog signals, workload availability, pod restarts in the last hour. Parallel requests within `MCP_STATUS_TIMEOUT` (8 s). |
+| `infra_status()` | One aggregated call: active alerts, catalog signals, workload availability, pod restarts in the last hour. Parallel requests within `MCP_STATUS_TIMEOUT` (8 s); what did not answer in time is listed in `errors` and `partial` is true. |
 | `infra_service(name)` | Resolves a spoken name (case and ё/е insensitive, light fuzziness) and returns workload, pods, restarts, events, signals and related alerts. |
 | `infra_alert(ref)` | Explains one active alert by Alertmanager fingerprint (full or a prefix of 6+) or by name, with the related catalog service, so a follow-up question about "this alert" can be answered. |
-| `infra_logs(name, since, grep, limit)` | Loki when the service is there, otherwise `pods/log` (at most three pods). Secrets are redacted; size is capped by `MCP_LOG_BYTE_CAP`. |
-| `infra_query(promql)` | One read-only instant PromQL query, result capped. |
+| `infra_logs(name, since, grep, limit)` | Loki when the service is there, otherwise `pods/log` (at most three pods). `grep` is applied by Loki over the whole period; for pods it covers the last 5000 lines (4 MB) of each container, and the answer says so when that limit was reached. Secrets are redacted; size is capped by `MCP_LOG_BYTE_CAP`. |
+| `infra_query(promql)` | One read-only instant PromQL query (vector or scalar), result capped. A range vector is refused with a hint, and a wrong query returns the reason from Prometheus. |
 | `infra_overview()`, resource `infra://catalog` | Topology and catalog for model context. |
-| `infra_report(verbose)` | Full report of all catalog services for Telegram (at most 3500 chars, problems first). See below. |
+| `infra_report(verbose)` | Full report of all catalog services for Telegram (at most 3500 chars, problems first), within `MCP_REPORT_TIMEOUT`. See below. |
 
 `infra_report` notes:
 
@@ -177,9 +177,13 @@ templates left: phrases go to the assistant, which calls these tools.
   (keeps repeat and label; `expectedRevision` guards the race),
   `alarm_snooze` (9 min) / `alarm_stop` (without id they find the ringing
   alarm).
-- `timer_set(seconds)` takes 1 to 604800; `timer_list`, `timer_cancel`,
-  `timer_pause`, `timer_resume` work without id when exactly one is active.
-- `reminder_set(at, text)`, `reminder_list`: one-shot reminders.
+- `timer_set(seconds)` takes 1 to 604800. Without an id `timer_cancel` needs
+  exactly one active timer, `timer_pause` exactly one running and
+  `timer_resume` exactly one paused.
+- `alarm_cancel`, `alarm_delete` and `timer_cancel` with `all=true` say how many
+  were done and name the ones left when the scheduler refused some.
+- `reminder_set(at, text)`, `reminder_list`: one-shot reminders. Texts and
+  labels are limited to 200 bytes, the limit of the scheduler.
 
 Answers always include the resulting local time or duration as speakable
 text; scheduler errors become a short phrase without technical detail.
@@ -332,8 +336,8 @@ The HUD (`/v1/system/hud`) is one call for the
 ### Chat (`/v1/chat/*`, module `chat`)
 
 For an assistant instance with an agent-host upstream, the gateway stores no
-chat: `/v1/chat/*` is proxied to agent-host with the instance key
-(`src/shared_chat/proxy.rs`), SSE and attachments are streamed. Chats,
+chat: the chat routes are proxied to agent-host with the instance key
+(`src/shared_chat/proxy.rs`; a new route must be added to its list), SSE and attachments are streamed. Chats,
 messages, attachments and STT live in the instance (`packages/rust/home-chat`,
 decision 74); the goldens there are the contract. An unreachable instance is
 `503 chat_upstream_unavailable`. Alert messages (`kind=alert`) are served only
@@ -345,8 +349,10 @@ Two supervised background jobs:
   instance) is opened read only and sessions, messages and media go to
   `/v1/import/chat/*`. On success `<file>.migrated` is written; on error it
   retries in 30 s. The old store is never deleted or written again;
-- push: subscribes to the instance's `/v1/chat/events` and pushes each
-  finished assistant answer (title = instance name).
+- push: subscribes to the instance's `/v1/chat/events` and pushes each message
+  whose `notifyVersion` is new since the relay started (title = instance name;
+  for an alert, its icon and name). A later edit of the message keeps the old
+  `notifyVersion`, so it is not pushed again.
 
 Contract points the goldens do not show:
 
@@ -368,9 +374,12 @@ Contract points the goldens do not show:
   repeated group adds no card, `resolved` updates the same card, a re-fire
   after resolve is a new card. A reply to an alert card is a normal `replyTo`;
   the assistant reads the fingerprint and uses `infra_alert`, as in Telegram.
-- Push (`phone-push`, deep link `home://chat/message/<id>`): once per new
-  firing alert (module `alerts`) and once per finished answer (module
-  `chat`). Resolves and user messages are not pushed.
+- Push (`phone-push`, deep link
+  `home://chat/session/<id>/message/<id>?instance=<instance id>`): once per new
+  firing alert (module `alerts`) and once per finished answer or announced
+  post (module `chat`). Resolves, user messages and posts with `notify = false`
+  are not pushed. An app that does not know `instance` opens the chat but does
+  not scroll to the message.
 
 ### Assistant panel (`/v1/assistant/*`)
 
@@ -414,7 +423,8 @@ An instance with an unreadable key is skipped with a warning.
 
 Required: `MCP_AUTH_TOKEN_FILE`. Each group needs its backend:
 `MCP_INFRA_CATALOG_FILE` (infra), `TELEGRAM_*_FILE` (report),
-`MCP_BB_SSH_ADDR`/`_KEY_FILE`/`_KNOWN_HOSTS_FILE` (bb and voice),
+`MCP_BB_SSH_ADDR`, `MCP_BB_SSH_KEY_FILE` and `MCP_BB_KNOWN_HOSTS_FILE` (bb and
+voice),
 `MCP_BB_TARGETS_FILE` (`bb.act`), `MCP_SCHEDULER_URL` +
 `MCP_SCHEDULER_SERVICE_TOKEN_FILE` (time and app APIs), `MCP_PUSH_URL` +
 `MCP_PUSH_SERVICE_TOKEN_FILE` (phone), `MCP_CURRENCY_URL` +
@@ -446,8 +456,8 @@ obvious from it:
   `infra_service` still show them.
 - `checks:` declare external probes (`tcp`, `http` with `auth: none|ha`,
   `ha_state`, `ha_template`, `ha_unavailable_summary`); hosts and URLs come
-  from the catalog (rendered at deploy). They run in parallel within
-  `MCP_QUERY_TIMEOUT`; without `MCP_HA_URL` and token the `ha_*` checks are
+  from the catalog (rendered at deploy). They run eight at a
+  time, 3 s each, and end with the timeout of the calling tool; without `MCP_HA_URL` and token the `ha_*` checks are
   `skipped`, not failed. `http` never returns the body.
 - Validation: unique `id`, at least one alias; `k8s` needs namespace and a
   supported workload kind; `external` forbids workload, restart and pod logs;

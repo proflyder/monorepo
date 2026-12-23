@@ -13,6 +13,7 @@ use super::ApiState;
 use super::error::write_error;
 use crate::domain::model::{ExchangeRate, Rates, Record};
 use crate::domain::time::{parse_date, parse_rfc3339, rfc3339_nano};
+use crate::pipeline::Run;
 use crate::store::StoreError;
 
 const HISTORY_SERVICE: &str = "CurrencyHistoryController.getHistory";
@@ -151,8 +152,8 @@ pub async fn history(
     };
 
     let records = match range {
-        Some((from, to)) => state.store.records_by_date_range(from, to),
-        None => state.store.all_records(),
+        Some((from, to)) => state.store.records_by_date_range(from, to).await,
+        None => state.store.all_records().await,
     };
     let records = match records {
         Ok(records) => records,
@@ -178,7 +179,7 @@ pub async fn history(
 }
 
 pub async fn latest(State(state): State<Arc<ApiState>>) -> Response {
-    match state.store.latest_record() {
+    match state.store.latest_record().await {
         Ok(record) => Json(LatestResponse {
             timestamp: rfc3339_nano(record.timestamp),
             rates: rates_dto(&record.rates),
@@ -208,7 +209,7 @@ pub async fn latest(State(state): State<Arc<ApiState>>) -> Response {
 }
 
 pub async fn delete_history(State(state): State<Arc<ApiState>>) -> Response {
-    match state.store.delete_all() {
+    match state.store.delete_all().await {
         Ok(deleted) => Json(DeleteResponse {
             deleted_count: deleted,
             message: format!("Successfully deleted {deleted} currency history records"),
@@ -227,7 +228,7 @@ pub async fn delete_history(State(state): State<Arc<ApiState>>) -> Response {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct TriggerRequest {
     #[serde(rename = "chatId", default)]
     chat_id: Option<String>,
@@ -264,10 +265,22 @@ pub async fn render(State(state): State<Arc<ApiState>>) -> Response {
 }
 
 pub async fn trigger(State(state): State<Arc<ApiState>>, body: Bytes) -> Response {
-    let request: TriggerRequest = if body.len() > 64 * 1024 {
-        TriggerRequest { chat_id: None }
+    let request = if body.is_empty() {
+        Ok(TriggerRequest::default())
     } else {
-        serde_json::from_slice(&body).unwrap_or(TriggerRequest { chat_id: None })
+        serde_json::from_slice(&body)
+    };
+    let Ok(request) = request else {
+        return write_error(
+            &state,
+            "/api/trigger",
+            StatusCode::BAD_REQUEST,
+            "Bad Request",
+            "Invalid body: expected a JSON object with an optional chatId",
+            "BAD_REQUEST",
+            TRIGGER_SERVICE,
+            None,
+        );
     };
     let chat_id = request
         .chat_id
@@ -275,7 +288,7 @@ pub async fn trigger(State(state): State<Arc<ApiState>>, body: Bytes) -> Respons
         .unwrap_or_else(|| state.default_chat.clone());
 
     let started = Instant::now();
-    let result = state.pipeline.run("trigger", &chat_id, true, false).await;
+    let result = state.pipeline.run(Run::Manual, &chat_id).await;
     let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     match result {
         Ok(html) => Json(TriggerResponse {

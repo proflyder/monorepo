@@ -6,7 +6,6 @@ pub const MARKER_OPEN: &str = "[[suggest:";
 pub const MARKER_CLOSE: &str = "]]";
 pub const MARKER_SEPARATOR: char = '|';
 pub const LABEL_SEPARATOR: &str = "=>";
-const HOLD_FROM: &str = "[[";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,8 +90,11 @@ pub fn strip(reply: &str) -> Stripped {
 
 #[must_use]
 pub fn visible_prefix(streamed: &str) -> &str {
-    if let Some(start) = streamed.rfind(HOLD_FROM) {
+    if let Some(start) = streamed.rfind(MARKER_OPEN) {
         return &streamed[..start];
     }
-    streamed.strip_suffix('[').unwrap_or(streamed)
+    (1..MARKER_OPEN.len())
+        .rev()
+        .find_map(|length| streamed.strip_suffix(&MARKER_OPEN[..length]))
+        .unwrap_or(streamed)
 }

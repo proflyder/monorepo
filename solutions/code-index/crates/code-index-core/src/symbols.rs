@@ -153,7 +153,8 @@ impl<'a> Symbols<'a> {
         let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
         let mut closest = Closest::new(stem);
         for known in self.paths() {
-            let (other, kind) = file_name(known).rsplit_once('.').unwrap_or((known, ""));
+            let known_name = file_name(known);
+            let (other, kind) = known_name.rsplit_once('.').unwrap_or((known_name, ""));
             if kind == extension {
                 closest.offer(other, known);
             }

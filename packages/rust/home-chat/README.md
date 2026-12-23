@@ -3,7 +3,9 @@
 The app chat as a library: sessions, messages, attachments, voice messages with
 transcription (Wyoming), alerts, statuses, retry/stop, idempotency by
 `clientId`, and versioned SSE on `/v1/chat/events`. A pluggable `TurnApi` runs
-turns (agent-host provides its own `Host`); push goes through `ChatPush`.
+turns (agent-host provides its own `Host`). A message that deserves a push is
+marked for the gateway relay and, when `Options::push` is set, also sent through
+`ChatPush`.
 
 ## Code notes
 
@@ -11,8 +13,25 @@ turns (agent-host provides its own `Host`); push goes through `ChatPush`.
   the session list preview); for a card the body is `card_preview` (title or
   first line). Android also cleans `PushPayloads` with the shared `PlainText`
   from `packages/kotlin/core`.
+- `notifyVersion` in a `message` event is the version at which the message was
+  announced: a finished answer, a new firing alert, a post with `notify = true`.
+  Later edits raise `version` and keep `notifyVersion`, so a consumer pushes
+  each value once.
+- Versions come from `chat_version` and never go down, also after a chat is
+  deleted: clients reconnect with the highest version they saw.
+- Module `alerts` applies to messages, events and session previews alike: a
+  session without a visible last message has no `preview`.
+- The alert webhook answers `503` when a card was not stored, so Alertmanager
+  sends the group again; cards are keyed, so the stored ones are not repeated.
+  Cards after the first 50 of a group are dropped with a warning in the log.
+- Uploads live next to the database as files. At start `Chat` removes the ones
+  that are older than a day and are not mentioned by any message.
+- Alert times use `Notify::zone`; the default is the zone of the process (`TZ`).
 - Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
   session are sequential, turns of different sessions run in parallel.
+- `begin_external` mirrors a turn that another component runs, so its reply
+  starts as `streaming`. After a restart it is marked interrupted, while a
+  `pending` reply is queued and run.
 - Stopping a turn calls `TurnApi::cancel` and waits for it while holding the
   lane; otherwise a cancel from the stopped turn could hit the next one.
 - A `kind = speaker` session comes from `Options::speaker`; it is always
