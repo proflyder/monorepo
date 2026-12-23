@@ -135,7 +135,7 @@ class InstallScriptTests(unittest.TestCase):
             pattern = re.search(rf"\${variable} -notmatch '([^']+)'", self.text).group(1)
             return re.match(pattern.replace(r"\z", r"\Z"), value) is not None
 
-        for value in ("jane", "Jane.Doe", "Стас"):
+        for value in ("jane", "Jane.Doe", "J\u00f6rg"):
             self.assertTrue(accepted("UserName", value), value)
         for value in ("", "Jane Doe", "a\tb", "home\\jane", 'ja"ne', "jane@home", "jane\n"):
             self.assertFalse(accepted("UserName", value), value)

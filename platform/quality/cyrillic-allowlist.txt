@@ -332,7 +332,6 @@ solutions/currency-bot/crates/currency-bot/src/pipeline.rs  Telegram currency me
 solutions/currency-bot/testdata/contract/api_render.json  fixtures of the Russian Telegram currency message
 solutions/currency-bot/testdata/contract/api_trigger_success.json  fixtures of the Russian Telegram currency message
 solutions/currency-bot/testdata/vectors/format.json  fixtures of the Russian Telegram currency message
-solutions/ha-bridge/crates/ha-bridge/src/bridge.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog/light.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog/mod.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog_api.rs  HA entity/area names and spoken text in Russian
