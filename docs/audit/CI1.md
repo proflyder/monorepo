@@ -18,14 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-22. VPN steps are copied between two workflows
-
-- P3, workaround, size M
-- Where: `.github/workflows/_android-release.yml:75`, `.github/workflows/_android-release.yml:180`, `.github/workflows/_cleanup.yml:65`, `.github/workflows/_cleanup.yml:156`
-- Problem: Installing the client, writing credentials, connecting and disconnecting are repeated, and `_android-release.yml` contains the teardown twice. AGENTS.md puts shared steps in `.github/actions/<name>/`. The teardown first kills by pid file, but `openconnect` writes that file only with `--background`, which is not used, so `sudo pkill -f` does the work.
-- Evidence: confirmed for the duplication; plausible for the pid file, which needs a check against the installed `openconnect` version.
-- Fix: M. Make one composite action for connect and one for disconnect.
-
 ## CI1-25. Two mise versions are pinned across the workflows
 
 - P3, design, size S
