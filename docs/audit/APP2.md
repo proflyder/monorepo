@@ -4,28 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 "Run" in the evidence means the real `lib/dispatcher.js` was called with a small fake SDK, or the installed `code-index` 0.2.47 was used. Everything else is confirmed by reading the code and its callers.
 
-## APP2-01. `send` can return an old answer as the answer to a new message
-
-- P2, bug, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:1191-1202`, `:986`, `:1012`, `:1058-1084`
-- Problem: `lastEventSeq` turns any `events.list` error into 0. `send` then returns and stores `afterSeq: 0`, takes the first turn request of the whole thread as its own, and `turn_result` reads that turn. One short SDK failure in a thread with history makes voice or agent-host report the first old answer as the new one. The README promises that earlier turns never leak in.
-- Fix: let the error fail `send` before delivery; return 0 only for an empty event list. Add a test. S.
-
-## APP2-02. A failure after delivery makes a retry with the same key send the message twice
-
-- P2, bug, size M
-- Where: `bb-home-dispatcher/lib/dispatcher.js:989-1034`, `:1042-1056`, `:865-910`
-- Problem: `send` delivers the message, then writes the compaction state and polls events, and only then stores the idempotency record. An error in between returns HTTP 500 although the agent already has the message, and a retry with the same key delivers it again. `spawn` has a smaller gap of the same kind: if `kv.set` fails after the thread was created, a retry creates a second thread.
-- Fix: store the idempotency record right after `threads.send`, add `requestSeq` later, and treat a polling error as "request not seen yet". For `spawn`, look up `pluginMetadata.idempotencyKey` before creating. M.
-
-## APP2-03. `compact` leaves no state, so the documented queueing, reminder and cooldown do not work after it
-
-- P2, bug, size M
-- Where: `bb-home-dispatcher/lib/dispatcher.js:568-590`, `:145-178`, `:982`, `:1005`; `bb-home-dispatcher/README.md:225-231`; caller `agent-host/crates/agent-host/src/tracks/worker.rs:552-555`
-- Problem: nothing ever sets `pending`; the only write is `null`. The code that waits for `thread/compacted`, mode `queue`, the 15-minute timeout and `compactionPending` therefore cannot run. After method `compact`, the next `send` uses mode `auto`, which steers into the live compaction turn, the role reminder is not added and the turn counter is not reset. `compact` also has no cooldown, while agent-host calls it for idle workers on every monitor tick (60 s by default), so a stale context measurement can compact the same thread again.
-- Evidence: confirmed, run: the message during compaction went out with mode `auto`, the next one had no reminder and `turns` was 2. Two `compact` calls at the same 90% both reached the SDK. How long bb keeps a stale measurement was not checked, so repeated compaction in real use is plausible; the README names stale measurements as the reason for the cooldown in `send`.
-- Fix: write `pending` and `lastCompactionAt` in `compactThread`, and apply the cooldown there. Add tests for `compact` followed by `send` during and after compaction. Or delete the pending branch and correct the README. M.
-
 ## APP2-04. The HOUR alert often compares with a rate from two hours ago
 
 - P2, bug, size S
@@ -68,55 +46,12 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Problem: the new project always gets the machine of the first existing project with a local source. The form offers no choice and the profile's machine allowlist is not checked. With several machines the path may not exist there, or the dispatch hook rejects every message of the new project.
 - Fix: add a machine field, default to the only allowed machine, and refuse a machine outside the profile's allowlist. M.
 
-## APP2-10. `status` says nothing is running when the profiles plugin is down
-
-- P2, bug, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:653-662`, `:667-669`, `:722-725`
-- Problem: the error from the profiles RPC is swallowed and the profile map stays empty. With a `profile` filter, or for a client with a limited scope, every thread is filtered out and the answer is «Работающих тредов нет.» ("No threads are running"). Other methods return `profiles_unavailable`.
-- Fix: rethrow the error when a filter or a client scope is used. S.
-
 ## APP2-11. Most of `bb-profiles` is never type-checked, built or tested in CI
 
 - P2, tests, size M
 - Where: `platform/ci/units.mjs:1214-1222`; `bb-profiles/server.ts`; `bb-profiles/app.tsx`
 - Problem: the CI unit runs only `tests/policy.test.js`. The 730 lines of `server.ts` (env isolation, dispatch hook, CLI) and all of `app.tsx` can break and still pass. APP2-07, 08 and 09 are all in the untested file.
 - Fix: add `tsc --noEmit` to the unit and a test that registers the plugin with a fake `bb` object. M.
-
-## APP2-12. `status` and `stop` with children see only one page of 200 threads
-
-- P3, bug, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:548-554`, `:649`, `:681-713`
-- Problem: both read one page and filter afterwards. With more than 200 threads, a running child can be left running and a thread can be missing from `status`, although the README says filters apply before `limit`. `status` also reads events and kv one row at a time.
-- Evidence: plausible. The SDK documents paging and `countActiveThreads` in the same file already pages, but the thread count of the live server and the sort order of the list were not checked.
-- Fix: page through `threads.list`; pass `parentThreadId` for children and add a lookup by lifecycle owner; read rows in parallel. S.
-
-## APP2-13. Dispatcher records are never deleted and contain whole prompts
-
-- P3, design, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:1275-1277`, `:1388-1390`, `:894-910`, `:141-143`
-- Problem: every `send` and `spawn` adds an `idem:*` record whose fingerprint is the full JSON of the parameters, including the message text. `idem:*`, `thread:*` and `compact:*` keys are never removed, so storage grows with each message and keeps old texts for good.
-- Fix: store a SHA-256 fingerprint, delete `idem:*` records after a few days, and drop `thread:*` and `compact:*` for deleted threads. S.
-
-## APP2-14. Parallel spawns can exceed `workerLimit`
-
-- P3, bug, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:809-815`, `:851-862`
-- Problem: the count and the spawn run under a lock per idempotency key. Two requests with different keys can both count one active thread with a limit of 2 and both start.
-- Fix: use one lock for all spawns around the count and the creation. S.
-
-## APP2-15. Short answers lose underscores in identifiers
-
-- P3, bug, size S
-- Where: `bb-home-dispatcher/lib/dispatcher.js:1361-1362`
-- Problem: `cleanMarkdown` treats any pair of underscores as emphasis, also inside words. Names in `text` come out wrong.
-- Fix: treat `_` as emphasis only at word boundaries. S.
-
-## APP2-16. Two different default reminders, one for a retired role
-
-- P3, docs, size S
-- Where: `bb-home-dispatcher/server.js:74-76`; `bb-home-dispatcher/lib/dispatcher.js:41-44`; `bb-home-dispatcher/README.md:44`
-- Problem: the plugin setting tells threads they are «рабочий голосовой диспетчер» (the work voice dispatcher), a role removed by decision 83. The library default says "voice agent", as the README does, but production uses the setting.
-- Fix: export one default from the library and use it in `server.js`. S.
 
 ## APP2-17. A failed currency fetch or Telegram send is not retried
 
