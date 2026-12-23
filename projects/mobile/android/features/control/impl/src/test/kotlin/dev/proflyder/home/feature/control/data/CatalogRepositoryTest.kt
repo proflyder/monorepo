@@ -9,6 +9,8 @@ import dev.proflyder.home.core.model.ControlAction
 import dev.proflyder.home.core.model.ControlCatalog
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.ControlKind
+import dev.proflyder.home.core.model.LightAdjust
+import dev.proflyder.home.core.model.LightControls
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.PowerState
 import dev.proflyder.home.core.model.RemoteFailure
@@ -137,6 +139,20 @@ class CatalogRepositoryTest {
         val fetchesWhenSettled = catalog.fetches
         advanceTimeBy(ControlRefreshPolicy().powerSettle.first().inWholeMilliseconds * 2)
         assertEquals("no more settle polls once the server agrees", fetchesWhenSettled, catalog.fetches)
+    }
+
+    @Test
+    fun aBrightnessChangeStaysShownUntilTheLampReportsIt() = runTest {
+        val controls = LightControls(brightness = true, colorTemp = false, color = false, brightnessPct = 10)
+        val on = lamp.copy(power = PowerState.ON, light = controls)
+        val catalog = FakeCatalog(listOf(on))
+        val repository = repository(catalog)
+        backgroundScope.launch { repository.catalog.collect {} }
+        runCurrent()
+        repository.adjust(on.id, LightAdjust(brightnessPct = 70))
+        advanceTimeBy(ControlRefreshPolicy().powerSettle.first().inWholeMilliseconds + 1)
+        assertTrue(catalog.fetches >= 2)
+        assertEquals(70, repository.catalog.value.entries.single().light?.brightnessPct)
     }
 
     @Test

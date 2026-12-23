@@ -3,8 +3,10 @@ package dev.proflyder.home.feature.control.data
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.LightAdjust
+import dev.proflyder.home.core.model.LightControls
 import dev.proflyder.home.core.model.PowerState
 import dev.proflyder.home.core.model.VolumeControls
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,12 +18,33 @@ internal data class Expectation(
     val adjust: LightAdjust? = null,
 ) {
     fun satisfiedBy(entry: ControlEntry): Boolean =
-        (power == null || entry.power == power) && (volume == null || entry.volume == volume)
+        (power == null || entry.power == power) && (volume == null || entry.volume == volume) &&
+            (adjust == null || entry.light?.shows(adjust) != false)
 
     fun applyTo(entry: ControlEntry): ControlEntry {
         val adjusted = adjust?.let(entry::withAdjust) ?: entry
         return adjusted.copy(power = power ?: adjusted.power, volume = volume ?: adjusted.volume)
     }
+}
+
+private const val PERCENT_TOLERANCE = 2
+private const val KELVIN_TOLERANCE = 100
+private const val HUE_TOLERANCE = 3
+private const val FULL_CIRCLE = 360
+
+private fun LightControls.shows(adjust: LightAdjust): Boolean =
+    near(adjust.brightnessPct, brightnessPct, PERCENT_TOLERANCE) &&
+        near(adjust.kelvin, kelvin, KELVIN_TOLERANCE) &&
+        near(adjust.saturation, saturation, PERCENT_TOLERANCE) &&
+        (adjust.saturation == 0 || nearHue(adjust.hue, hue))
+
+private fun near(expected: Int?, actual: Int, tolerance: Int): Boolean =
+    expected == null || abs(expected - actual) <= tolerance
+
+private fun nearHue(expected: Int?, actual: Int): Boolean {
+    expected ?: return true
+    val distance = abs(expected - actual) % FULL_CIRCLE
+    return minOf(distance, FULL_CIRCLE - distance) <= HUE_TOLERANCE
 }
 
 internal data class TimedExpectation(val expectation: Expectation, val deadlineNanos: Long)

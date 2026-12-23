@@ -18,13 +18,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: `nowUnix` is taken when the alarm list changes. If Home stays alive past midnight, an alarm for this morning still reads "tomorrow", and a missed push leaves an alarm "ringing" after its window ends. On the control hub the clock emits once unless a timer is running, so a reminder does not appear when it enters the 24 hour window. In the alarm list the minute tick redraws only the summary, so Snooze and Stop can stay after the window ends.
 - Fix: Derive rows from `combine(items, minute)` in both ViewModels and use a minute ticker in the hub when no timer runs; redraw the action buttons on the clock payload. M.
 
-## AND3-04. A light adjustment counts as done as soon as the lamp is on
-
-- P2, bug, size S
-- Where: `control/impl/…/control/data/OptimisticDeviceState.kt:18`, `control/impl/…/control/data/CatalogRepository.kt:134`
-- Problem: `Expectation.satisfiedBy` compares power and volume but ignores `adjust`. For a lamp that is already on, the first refresh after a brightness or colour change drops the expected value and ends the follow-up refreshes. If Home Assistant has not applied the change within 1.5 s, the old brightness comes back until the next 30 s poll.
-- Fix: Compare the adjusted light fields in `satisfiedBy`, with a tolerance for brightness and colour rounding, and add a test with a lamp that is on. S.
-
 ## AND3-05. A second action during a running request is dropped without a message
 
 - P2, bug, size M
