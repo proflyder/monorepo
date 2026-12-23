@@ -2,6 +2,7 @@ pub const COMMAND_TEXT: &str = "Треки: сводка и карточки о�
 pub const NONE_TEXT: &str = "Треки не настроены.";
 pub const SYNC_LABEL: &str = "Синхронизировать";
 pub const SYNC_STARTED_TEXT: &str = "Синхронизирую треки.";
+pub const SYNC_BUSY_TEXT: &str = "Синхронизация уже идёт.";
 pub const EMPTY_TEXT: &str = "Открытых треков нет.";
 pub const SUMMARY_HEADER: &str = "**Треки** · {count} открытых";
 pub const GROUP_HEADER: &str = "**{status} · {count}**";
@@ -33,6 +34,8 @@ pub const WORKER_COMMENT_PROMPT_TEXT: &str =
 pub const WORKER_ANSWER_PROMPT_TEXT: &str = "Напишите ответ воркеру ответом на это сообщение.";
 pub const WORKER_STARTED_TEXT: &str = "Воркер запущен: {thread}";
 pub const WORKER_FAILED_TEXT: &str = "Воркер не запущен: {reason}";
+pub const WORKER_INTERRUPTED_TEXT: &str =
+    "Запуск воркера прервал перезапуск. Проверьте в bb, не создан ли тред, и запустите снова.";
 pub const WORKER_BUSY_TEXT: &str = "У трека уже работает воркер.";
 pub const WORKER_UNAVAILABLE_TEXT: &str = "bb не настроен для этого экземпляра.";
 pub const WORKER_RUNNING_LINE: &str = "Воркер работает: {thread}";

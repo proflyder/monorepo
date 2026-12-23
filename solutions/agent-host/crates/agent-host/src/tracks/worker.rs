@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -205,6 +206,10 @@ fn result_text(result: &Value) -> String {
         .to_owned()
 }
 
+fn worker_key(press: &str) -> String {
+    format!("track-worker-{press}")
+}
+
 fn is_gone(error: &str) -> bool {
     error.starts_with("thread_not_found") || error.contains("not found")
 }
@@ -406,7 +411,7 @@ impl Tracks {
                 &target,
                 &super::title::worker_title(track, comment),
                 &prompt,
-                &format!("track-worker-{press}"),
+                &worker_key(press),
             )
             .await?;
         started["threadId"]
@@ -485,13 +490,46 @@ impl Tracks {
             .as_ref()
             .map(|bb| bb.worker_compaction.clone())
             .unwrap_or_default();
-        let mut changed = 0;
+        let mut changed = self.settle_interrupted(&tools).await;
         for worker in self.store.watched_workers().unwrap_or_default() {
             if self.watch_worker(&tools, worker, &compaction).await {
                 changed += 1;
             }
         }
         changed
+    }
+
+    async fn settle_interrupted(&self, tools: &BbTools) -> usize {
+        let interrupted = self
+            .interrupted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut settled = 0;
+        for worker in interrupted {
+            let Ok(thread) = tools.spawned_thread(&worker_key(&worker.press)).await else {
+                continue;
+            };
+            if self
+                .store
+                .finish_worker(&worker.press, thread.as_deref())
+                .is_err()
+            {
+                continue;
+            }
+            self.interrupted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|left| left.press != worker.press);
+            let note = thread.map_or_else(
+                || text::WORKER_INTERRUPTED_TEXT.to_owned(),
+                |thread| fill(text::WORKER_STARTED_TEXT, &[("thread", &thread)]),
+            );
+            self.note_track(&worker.track, note);
+            self.reshow(&worker.track).await;
+            settled += 1;
+        }
+        settled
     }
 
     async fn watch_worker(

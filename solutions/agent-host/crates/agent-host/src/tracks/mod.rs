@@ -362,9 +362,18 @@ pub struct Tracks {
     pub(crate) token: String,
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
-    syncing: AtomicBool,
+    syncing: Arc<AtomicBool>,
+    interrupted: Mutex<Vec<Worker>>,
     resolving: tokio::sync::Mutex<()>,
     github_run: Mutex<Option<github::ResolverRun>>,
+}
+
+struct Syncing(Arc<AtomicBool>);
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Tracks {
@@ -398,6 +407,7 @@ impl Tracks {
             home_chat::model::SessionKind::Watch,
         )
         .map_err(|key| anyhow::anyhow!("tracks: {}", key.as_str()))?;
+        let interrupted = store.starting_workers()?;
         Ok(Arc::new(Self {
             store,
             host,
@@ -405,7 +415,8 @@ impl Tracks {
             token,
             clock,
             delivery: Mutex::new(None),
-            syncing: AtomicBool::new(false),
+            syncing: Arc::default(),
+            interrupted: Mutex::new(interrupted),
             resolving: tokio::sync::Mutex::new(()),
             github_run: Mutex::new(None),
         }))
@@ -532,8 +543,27 @@ impl Tracks {
         self.chat.publish_header(self.header());
     }
 
-    pub async fn sync(&self) -> usize {
-        self.syncing.store(true, Ordering::SeqCst);
+    fn begin_sync(&self) -> Option<Syncing> {
+        let idle = !self.syncing.swap(true, Ordering::SeqCst);
+        idle.then(|| Syncing(Arc::clone(&self.syncing)))
+    }
+
+    pub async fn sync(&self) -> Option<usize> {
+        let syncing = self.begin_sync()?;
+        Some(self.sync_reserved(syncing).await)
+    }
+
+    #[must_use]
+    pub fn start_sync(self: &Arc<Self>) -> bool {
+        let Some(syncing) = self.begin_sync() else {
+            return false;
+        };
+        let tracks = Arc::clone(self);
+        tokio::spawn(async move { tracks.sync_reserved(syncing).await });
+        true
+    }
+
+    async fn sync_reserved(&self, syncing: Syncing) -> usize {
         self.publish_header();
         self.resolve_github().await;
         let notice = self
@@ -542,7 +572,7 @@ impl Tracks {
             .err()
             .map(|reason| fill(text::SOURCES_UNCHECKED_TEXT, &[("reason", reason.trim())]));
         let shown = self.sync_cards(notice).await;
-        self.syncing.store(false, Ordering::SeqCst);
+        drop(syncing);
         self.publish_header();
         shown
     }

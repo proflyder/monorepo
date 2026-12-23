@@ -309,7 +309,7 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
             )
             .await;
     }
-    assert_eq!(harness.tracks.sync().await, 3);
+    assert_eq!(harness.tracks.sync().await, Some(3));
     let all_cards = harness.cards();
     let summary = all_cards[0].text.clone();
     assert!(all_cards[0].actions.is_empty());
@@ -1093,6 +1093,7 @@ struct WorkerBridge {
     requests: Mutex<Vec<Value>>,
     offline: bool,
     result: Mutex<Value>,
+    threads: Mutex<Value>,
 }
 
 impl WorkerBridge {
@@ -1142,6 +1143,7 @@ impl agent_host::bb_tools::Bridge for WorkerBridge {
                     }
                 }
                 "send" => ok(json!({ "afterSeq": 40 })),
+                "status" => ok(json!({ "threads": self.threads.lock().unwrap().clone() })),
                 "stop" => ok(json!({ "stopped": true, "children": ["thr_c1"] })),
                 "compact" => ok(json!({ "compacted": false })),
                 _ => ok(json!({ "projects": [{
@@ -1404,6 +1406,70 @@ async fn without_a_bb_block_the_card_has_no_worker_button() {
         &card_ids(&harness.chat, &message),
         tracks::WORKER_ACTION
     ));
+}
+
+#[tokio::test]
+async fn a_launch_cut_by_a_restart_is_settled_from_bb() {
+    for known in [true, false] {
+        let (harness, bridge) = worker_harness(false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracks.db");
+        let store = TrackStore::open(&path).unwrap();
+        let track = store
+            .upsert(
+                tracks::Upsert {
+                    title: Some("Release blocker".to_owned()),
+                    ..tracks::Upsert::default()
+                },
+                1,
+            )
+            .unwrap()
+            .track;
+        store.offer_worker(&track.id).unwrap().unwrap();
+        let press = store.claim_worker(&track.id).unwrap().unwrap();
+        drop(store);
+        let tracks = Tracks::with_store(
+            Arc::clone(&harness.host),
+            Arc::clone(&harness.chat),
+            TrackStore::open(&path).unwrap(),
+            TOKEN.to_owned(),
+            Arc::new(|| 1_800_000_000_000),
+        )
+        .unwrap();
+        assert_eq!(tracks.store.offer_worker(&track.id).unwrap(), None);
+        if known {
+            *bridge.threads.lock().unwrap() = json!([
+                { "threadId": "thr_other", "idempotencyKey": "track-worker-other" },
+                { "threadId": "thr_w9", "idempotencyKey": format!("track-worker-{press}") },
+            ]);
+        }
+        assert_eq!(tracks.watch_workers().await, 1);
+        if known {
+            let worker = tracks.store.active_worker(&track.id).unwrap();
+            assert_eq!(worker.thread, "thr_w9");
+        } else {
+            assert!(tracks.store.offer_worker(&track.id).unwrap().is_some());
+        }
+        assert!(bridge.spawns().is_empty());
+        assert_eq!(tracks.watch_workers().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_second_sync_is_refused_and_a_cancelled_one_frees_the_slot() {
+    let harness = Harness::start_refreshing();
+    harness.runner.script(FakeReply::Hang);
+    let tracks = Arc::clone(&harness.tracks);
+    let sync = tokio::spawn(async move { tracks.sync().await });
+    while harness.runner.prompts().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(harness.tracks.sync().await, None);
+    assert!(!harness.tracks.start_sync());
+    sync.abort();
+    let _aborted = sync.await;
+    assert!(!harness.tracks.header().running);
+    assert!(harness.tracks.start_sync());
 }
 
 #[tokio::test]
@@ -1748,7 +1814,7 @@ async fn sync_runs_the_refresh_watch_before_posting_the_cards() {
         )
         .await;
     harness.runner.script(refreshed_report());
-    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.tracks.sync().await, Some(1));
     assert_eq!(harness.runner.prompts().len(), 1);
     assert_eq!(harness.runner.unclaimed_replies(), 0);
     let cards = harness.cards();
@@ -1774,7 +1840,7 @@ async fn sync_awaits_a_refresh_run_already_in_progress_instead_of_starting_anoth
     while !harness.tracks.header().running {
         tokio::task::yield_now().await;
     }
-    assert_eq!(sync.await.unwrap(), 0);
+    assert_eq!(sync.await.unwrap(), Some(0));
     assert_eq!(harness.runner.prompts().len(), 1);
     assert_eq!(harness.runner.unclaimed_replies(), 1);
     assert!(!harness.tracks.header().running);
@@ -1794,7 +1860,7 @@ async fn a_failed_refresh_still_posts_the_cards_with_one_notice_line() {
     harness
         .runner
         .script(FakeReply::FailBeforeInit("source offline".to_owned()));
-    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.tracks.sync().await, Some(1));
     let summary = harness.cards()[0].text.clone();
     assert_eq!(
         summary.matches("Источники не проверены").count(),
@@ -1813,7 +1879,7 @@ async fn sync_without_a_refresh_watch_runs_nothing() {
             json!({ "title": "Budget", "status": "waiting_me" }),
         )
         .await;
-    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.tracks.sync().await, Some(1));
     assert!(harness.runner.prompts().is_empty());
     assert!(!harness.cards()[0].text.contains("Источники не проверены"));
 }
@@ -1861,7 +1927,7 @@ async fn an_overlay_refresh_watch_defined_by_the_overlay_drives_sync() {
         )
         .await;
     harness.runner.script(refreshed_report());
-    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.tracks.sync().await, Some(1));
     assert_eq!(harness.runner.prompts().len(), 1);
     assert!(!harness.cards()[0].text.contains("Источники не проверены"));
 }
@@ -2115,7 +2181,7 @@ async fn sync_resolves_github_before_posting_the_cards() {
     );
     let harness = github_harness(&github).await;
     pr_track(&harness, 8, "waiting_others").await;
-    assert_eq!(harness.tracks.sync().await, 0);
+    assert_eq!(harness.tracks.sync().await, Some(0));
     assert!(harness.tracks.store.list(false).unwrap().is_empty());
 }
 

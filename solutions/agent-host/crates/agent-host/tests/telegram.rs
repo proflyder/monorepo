@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +28,8 @@ struct FakeApi {
     updates: Mutex<VecDeque<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     next_message: Mutex<i64>,
+    limited: AtomicBool,
+    no_edits: AtomicBool,
     changed: tokio::sync::Notify,
 }
 
@@ -78,6 +81,19 @@ async fn handle(
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         return Json(json!({ "ok": true, "result": ready }));
+    }
+    if method == "sendMessage" && api.limited.swap(false, Ordering::SeqCst) {
+        return Json(json!({
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests: retry after 1",
+            "parameters": { "retry_after": 1 },
+        }));
+    }
+    if method == "editMessageText" && api.no_edits.load(Ordering::SeqCst) {
+        return Json(
+            json!({ "ok": false, "error_code": 400, "description": "Bad Request: message can't be edited" }),
+        );
     }
     let refused = method == "deleteMyCommands" && body["scope"]["type"] == "all_group_chats";
     api.calls.lock().unwrap().push((method.clone(), body));
@@ -713,6 +729,7 @@ const CHANNEL_HTML: &str = "💱 <b>Курсы валют на kurs.kz</b>\n\n�
 #[derive(Default)]
 struct FakeMcp {
     calls: Mutex<Vec<Value>>,
+    held: tokio::sync::Mutex<()>,
 }
 
 async fn mcp(
@@ -729,6 +746,7 @@ async fn mcp(
             .into_response(),
         "tools/call" => {
             fake.calls.lock().unwrap().push(body["params"].clone());
+            drop(fake.held.lock().await);
             let tool = body["params"]["name"].as_str().unwrap_or_default();
             if tool == "broken" {
                 return Json(json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32000, "message": "down"}})).into_response();
@@ -772,15 +790,17 @@ fn commands_config(url: &str) -> String {
 async fn local_commands_call_the_tool_without_a_model_turn() {
     let (fake, url) = fake_mcp().await;
     let harness = Harness::start_full(Some(commands_config(&url)), None).await;
-    harness.owner_text("/rates");
-    harness.owner_text("/rates week");
-    harness.owner_text("/currency_check");
-    harness.owner_text("/broken");
-    harness
-        .signalled("four command replies", || {
-            harness.api.calls("sendMessage").len() >= 4
-        })
-        .await;
+    for (index, command) in ["/rates", "/rates week", "/currency_check", "/broken"]
+        .into_iter()
+        .enumerate()
+    {
+        harness.owner_text(command);
+        harness
+            .signalled("a command reply", || {
+                harness.api.calls("sendMessage").len() > index
+            })
+            .await;
+    }
     let calls = fake.calls.lock().unwrap().clone();
     assert_eq!(
         calls[0],
@@ -847,4 +867,78 @@ async fn local_commands_are_in_the_menu_and_answer_in_the_app() {
         None
     );
     assert_eq!(fake.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_reply_arrives_after_the_wait() {
+    let harness = Harness::start().await;
+    harness.api.limited.store(true, Ordering::SeqCst);
+    harness.owner_text("hello");
+    harness.wait_text("new: hello").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_cannot_be_edited_in_is_sent_as_a_new_message() {
+    let harness = Harness::start().await;
+    harness.api.no_edits.store(true, Ordering::SeqCst);
+    harness.owner_text("hello");
+    harness.wait_text("new: hello").await;
+    let sent = harness.api.calls("sendMessage");
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1]["text"], "new: hello");
+    assert!(harness.store.message_session(2).unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quoted_reply_continues_the_chat_of_the_quoted_message() {
+    let harness = Harness::start().await;
+    harness.owner_text("first");
+    harness.wait_text("new: first").await;
+    let session = harness.store.message_session(1).unwrap().unwrap();
+    harness.owner_text("/new");
+    harness.wait_text(NEW_TEXT).await;
+    harness.message(json!({
+        "message_id": 300,
+        "chat": { "id": OWNER, "type": "private" },
+        "from": { "id": OWNER },
+        "text": "and then?",
+        "reply_to_message": { "message_id": 1, "chat": { "id": OWNER, "type": "private" }, "text": "new: first" },
+    }));
+    harness
+        .wait_until("the quoted chat got the question", || {
+            harness
+                .chat
+                .recent(&session, 10)
+                .unwrap()
+                .iter()
+                .any(|message| message.text.contains("and then?"))
+        })
+        .await;
+    harness.owner_text("second");
+    harness.wait_text("new: second").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_command_does_not_hold_other_messages() {
+    let (fake, url) = fake_mcp().await;
+    let harness = Harness::start_full(Some(commands_config(&url)), None).await;
+    let held = fake.held.lock().await;
+    harness.owner_text("/currency_check");
+    harness
+        .wait_until("the command started", || {
+            !fake.calls.lock().unwrap().is_empty()
+        })
+        .await;
+    harness.owner_text("hello");
+    harness.wait_text("new: hello").await;
+    drop(held);
+    harness
+        .wait_until("the command answered", || {
+            harness
+                .api
+                .texts()
+                .iter()
+                .any(|text| text.contains("USD/KZT"))
+        })
+        .await;
 }

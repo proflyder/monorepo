@@ -39,10 +39,12 @@ pub fn sync_command(host: &Host, text: &str) -> Option<String> {
     let Some(tracks) = host.tracks.get().cloned() else {
         return Some(crate::tracks::text::NONE_TEXT.to_owned());
     };
-    tokio::spawn(async move {
-        tracks.sync().await;
-    });
-    Some(crate::tracks::text::SYNC_STARTED_TEXT.to_owned())
+    let reply = if tracks.start_sync() {
+        crate::tracks::text::SYNC_STARTED_TEXT
+    } else {
+        crate::tracks::text::SYNC_BUSY_TEXT
+    };
+    Some(reply.to_owned())
 }
 
 #[derive(Clone, Debug)]

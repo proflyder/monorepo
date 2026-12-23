@@ -39,9 +39,15 @@ CREATE TABLE IF NOT EXISTS queued_turns (
     channel TEXT,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_messages (
+    message INTEGER PRIMARY KEY,
+    session TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 ";
 const PREVIEW_CHARS: usize = 80;
 const QUEUED_TURN_SECONDS: f64 = 30.0 * 24.0 * 3600.0;
+const BOT_MESSAGE_SECONDS: f64 = 90.0 * 24.0 * 3600.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -306,6 +312,32 @@ impl Store {
                         channel: row.get(1)?,
                     })
                 },
+            )
+            .optional()?)
+    }
+
+    pub fn link_message(&self, message: i64, session: &str) -> Result<(), StoreError> {
+        let stamp = now();
+        let connection = self.lock();
+        connection.execute(
+            "DELETE FROM bot_messages WHERE created_at < ?1",
+            params![stamp - BOT_MESSAGE_SECONDS],
+        )?;
+        connection.execute(
+            "INSERT OR REPLACE INTO bot_messages (message, session, created_at) VALUES (?1, ?2, ?3)",
+            params![message, session, stamp],
+        )?;
+        drop(connection);
+        Ok(())
+    }
+
+    pub fn message_session(&self, message: i64) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT session FROM bot_messages WHERE message = ?1",
+                params![message],
+                |row| row.get(0),
             )
             .optional()?)
     }

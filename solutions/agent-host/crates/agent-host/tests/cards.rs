@@ -1363,3 +1363,49 @@ async fn buttons_on_a_follow_up_card_run_its_item() {
         harness.runner.prompts()
     );
 }
+
+#[tokio::test]
+async fn a_summary_button_answers_in_the_session_of_the_watch() {
+    let harness = Harness::start().await;
+    harness.runner.script(FakeReply::Text(
+        json!({ "items": [reply_item("a")] }).to_string(),
+    ));
+    harness.api.push(json!({
+        "update_id": 1001,
+        "message": {
+            "message_id": 900,
+            "chat": { "id": OWNER, "type": "private" },
+            "from": { "id": OWNER },
+            "text": "/run inbox",
+        },
+    }));
+    let summary = || {
+        harness.api.calls("sendMessage").iter().position(|body| {
+            body["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                .as_str()
+                .is_some_and(|data| !data.starts_with("watch:"))
+        })
+    };
+    eventually(|| summary().is_some()).await;
+    let index = summary().unwrap();
+    let data =
+        harness.api.calls("sendMessage")[index]["reply_markup"]["inline_keyboard"][0][0]
+            ["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let message = i64::try_from(index).unwrap() + 1;
+    eventually(|| {
+        harness
+            .host
+            .store
+            .message_session(message)
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let prompts = harness.runner.prompts().len();
+    harness.api.push(press("s1", message, &data));
+    harness.wait_prompts(prompts + 1).await;
+    assert_eq!(harness.runner.channels().last().unwrap(), "watch-inbox");
+}

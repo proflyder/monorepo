@@ -319,7 +319,13 @@ a Telegram channel; without it agent-host sends no alerts to Telegram.
 - Formatting, splitting and plain-text fallback as for watch cards. No
   buttons; the runbook is a link.
 - Channel unavailable: the head goes to the owner plus one error message,
-  repeated only after the error clears and comes back (flag in SQLite).
+  repeated only after a post to the channel succeeds and it fails again (flag
+  in SQLite). The channel is checked again before a new head, at most once a
+  minute.
+- An update counts as delivered when the head edit or the comment succeeds.
+  At start, after lost events and every minute the relay compares the last 50
+  alerts of the past 24 h with what was delivered and sends what is missing.
+  An alert that fired and was resolved before any delivery is not sent.
 - Fingerprint → head and post → copy mappings live in SQLite on the PVC.
   Changing `telegram_chat` applies on config reload without restart.
 - Code: `src/alert_relay.rs`, `src/threads.rs`; tests: `tests/alert_chat.rs`.
@@ -360,8 +366,18 @@ Block `telegram`: `token_env`, `owner_id_env` (exactly one numeric id),
   the server; `/chats` lists chats as buttons, `/new` creates one (visible in
   the app at once), `/cancel` stops the current answer. Messages sent during a
   turn queue up.
+- Every bot message with an answer or a `/run` summary is linked to its chat
+  for 90 days (`bot_messages`). A quoted reply to it and its suggestion
+  buttons continue that chat; the active chat does not change. Text without a
+  quote goes to the active chat.
 - The answer starts as `…` and is edited as deltas arrive (at most every
   `edit_interval_ms`); long answers split at 4000 chars.
+  If the last edit fails twice, the answer is sent as new messages.
+- On a 429 the client waits `retry_after` and tries again, up to three times;
+  a wait over 30 s counts as a failure.
+- `/sync`, local commands and worker buttons run beside the poll loop, so
+  other messages are answered meanwhile. A second `/sync` is refused while one
+  is running.
 - Voice, audio and video notes get a polite refusal.
 - The bot registers its menu at start: `deleteMyCommands` for `default`,
   `all_private_chats`, `all_group_chats` (removes menus left by earlier token
@@ -799,7 +815,10 @@ worker's console (`src/tracks/worker.rs`).
 - One root worker per track: each press creates a `track_workers` row
   (`offered`); start claims it atomically (`starting`) and refuses while the
   track has an active worker. The plugin idempotency key is
-  `track-worker-<press>`, so a double press spawns one thread.
+  `track-worker-<press>`, so a double press spawns one thread. A launch cut by
+  a restart is settled on the next monitor tick: `status` of the plugin is
+  searched for that key; without a match the launch is marked failed and the
+  track asks the owner to check bb for a stray thread.
 - While active, the button becomes stop (`stop` with `children: true`).
 - Children: the prompt lets the root spawn children for very large tasks with
   a command built from config
