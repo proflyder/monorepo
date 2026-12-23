@@ -6,12 +6,15 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse as _;
 use axum::routing::any;
+use home_app_auth::Module;
 use home_chat::model::{Kind, Message, Role, Status};
 use tower::ServiceExt as _;
 
 use super::proxy::{ChatProxy, alerts_router, router};
-use super::relay::notice;
+use super::relay::{PushRelay, notice};
 use crate::assistants::Upstream;
+use crate::push::{Delivery, Device, PushApi};
+use crate::tools::BoxFuture;
 
 type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
 
@@ -146,12 +149,16 @@ fn reply(status: Status, text: &str) -> Message {
 
 #[test]
 fn only_finished_replies_become_pushes() {
-    let pushed = notice("Рабочий", &reply(Status::Done, " Готово ")).expect("notice");
+    let pushed = notice("work", "Рабочий", &reply(Status::Done, " **Готово** ")).expect("notice");
+    assert_eq!(pushed.module, Module::Chat);
     assert_eq!(pushed.title, "Рабочий");
     assert_eq!(pushed.body, "Готово");
-    assert_eq!(pushed.link, "home://chat/session/app_1/message/m2");
-    assert!(notice("Рабочий", &reply(Status::Streaming, "Гот")).is_none());
-    assert!(notice("Рабочий", &reply(Status::Done, "  ")).is_none());
+    assert_eq!(
+        pushed.link,
+        "home://chat/session/app_1/message/m2?instance=work"
+    );
+    assert!(notice("work", "Рабочий", &reply(Status::Streaming, "Гот")).is_none());
+    assert!(notice("work", "Рабочий", &reply(Status::Done, "  ")).is_none());
 }
 
 #[tokio::test]
@@ -290,4 +297,216 @@ async fn every_app_chat_endpoint_reaches_the_instance_through_the_gateway() {
         let (status, _, _) = send(&app, Method::GET, path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+#[tokio::test]
+async fn paths_outside_the_chat_routes_are_not_forwarded() {
+    let seen: Seen = Arc::default();
+    let proxy = ChatProxy::new(&Upstream {
+        url: fake_upstream(Arc::clone(&seen)).await,
+        token: "work-key".to_owned(),
+    })
+    .expect("proxy");
+    let app = router(Arc::new(proxy));
+    for path in [
+        "/v1/chat/../../api/watches",
+        "/v1/chat/%2e%2e/%2e%2e/api/watches",
+        "/v1/chat/sessions/%2E%2e",
+        "/v1/chat/sessions/../header",
+        "/v1/chat/attachments/a%2Fb",
+        "/v1/chat/attachments/a%5cb",
+        "/v1/chat/completions",
+    ] {
+        let (status, _, _) = send(&app, Method::GET, path).await;
+        assert_ne!(status, StatusCode::OK, "{path}");
+        let (status, _, _) = send(&app, Method::DELETE, path).await;
+        assert_ne!(status, StatusCode::OK, "{path}");
+    }
+    assert!(seen.lock().expect("seen").is_empty());
+}
+
+struct NoTurns;
+
+impl home_chat::turn::TurnApi for NoTurns {
+    fn run<'a>(
+        &'a self,
+        _turn: home_chat::turn::Turn<'a>,
+        _sink: tokio::sync::mpsc::Sender<home_chat::turn::TurnEvent>,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn title<'a>(&'a self, _session: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    fn patch<'a>(
+        &'a self,
+        _session: &'a str,
+        _fields: serde_json::Value,
+    ) -> BoxFuture<'a, Result<(), home_chat::model::ErrorKey>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(
+        &'a self,
+        _session: &'a str,
+    ) -> BoxFuture<'a, Result<(), home_chat::model::ErrorKey>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Default)]
+struct RecordingPush(Mutex<Vec<(Module, String, String, String)>>);
+
+impl PushApi for RecordingPush {
+    fn devices<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Device>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn find<'a>(
+        &'a self,
+        _reason: &'a str,
+        _device_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Delivery, String>> {
+        Box::pin(async { Ok(Delivery::default()) })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        _title: &'a str,
+        _body: &'a str,
+        _deep_link: Option<&'a str>,
+        _device_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Delivery, String>> {
+        Box::pin(async { Ok(Delivery::default()) })
+    }
+
+    fn notify_module<'a>(
+        &'a self,
+        module: Module,
+        title: &'a str,
+        body: &'a str,
+        deep_link: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Delivery, String>> {
+        self.0.lock().expect("pushes").push((
+            module,
+            title.to_owned(),
+            body.to_owned(),
+            deep_link.unwrap_or_default().to_owned(),
+        ));
+        Box::pin(async { Ok(Delivery::default()) })
+    }
+}
+
+fn alert(name: &str, status: &str) -> home_chat::alerts::Webhook {
+    serde_json::from_value(serde_json::json!({"alerts": [{
+        "status": status,
+        "labels": {"alertname": name, "severity": "critical"},
+        "annotations": {"summary": "**Диск** заполнен"},
+        "startsAt": "2026-11-20T08:00:00Z",
+        "endsAt": "2026-11-20T08:30:00Z",
+        "fingerprint": name,
+    }]}))
+    .expect("webhook")
+}
+
+fn instance_chat() -> Arc<home_chat::Chat> {
+    let ids = std::sync::atomic::AtomicUsize::new(0);
+    home_chat::Chat::start(home_chat::Options {
+        default_session: "main".to_owned(),
+        store: Arc::new(home_chat::store::Store::in_memory().expect("store")),
+        turns: Arc::new(NoTurns),
+        media: None,
+        stt: None,
+        push: None,
+        notify: home_chat::Notify::default(),
+        speaker: None,
+        alerts: None,
+        now: Arc::new(|| 1),
+        new_id: Arc::new(move || {
+            format!("m{}", ids.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+        }),
+    })
+    .expect("chat")
+}
+
+#[tokio::test]
+async fn the_relay_pushes_firing_alerts_and_announced_messages_once() {
+    let chat = instance_chat();
+    let card = home_chat::cards::Card {
+        title: "**Сборка** готова".to_owned(),
+        ..home_chat::cards::Card::default()
+    };
+    let old = chat.post_card("main", "old", &card, true).expect("old");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let app: Router = home_chat::router(Arc::clone(&chat));
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    let push = Arc::new(RecordingPush::default());
+    let relay = PushRelay::new(
+        &Upstream {
+            url,
+            token: "work-key".to_owned(),
+        },
+        "work".to_owned(),
+        "Рабочий".to_owned(),
+        Arc::clone(&push) as Arc<dyn PushApi>,
+    )
+    .expect("relay");
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let running = tokio::spawn(relay.run(cancel.clone()));
+    while chat.listeners() == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    chat.update_card(&old.id, None, &card).expect("old pressed");
+    chat.post_card("main", "quiet", &card, false)
+        .expect("quiet");
+    let loud = chat.post_card("main", "loud", &card, true).expect("loud");
+    chat.update_card(&loud.id, None, &card).expect("pressed");
+    chat.ingest(&alert("DiskFull", "firing"));
+    chat.ingest(&alert("DiskFull", "firing"));
+    chat.ingest(&alert("DiskFull", "resolved"));
+    chat.ingest(&alert("Late", "resolved"));
+    let last = chat.post_notified("main", "конец").expect("last");
+
+    let pushes = || push.0.lock().expect("pushes").clone();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !pushes().iter().any(|sent| sent.2 == "конец") {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the last message is pushed");
+    cancel.cancel();
+    running.await.expect("relay stops");
+    let sent = pushes();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    let of = |body: &str| {
+        sent.iter()
+            .find(|push| push.2 == body)
+            .cloned()
+            .expect("push")
+    };
+    assert_eq!(
+        of("Сборка готова"),
+        (
+            Module::Chat,
+            "Рабочий".to_owned(),
+            "Сборка готова".to_owned(),
+            format!("home://chat/session/main/message/{}?instance=work", loud.id)
+        )
+    );
+    let alerted = of("Диск заполнен");
+    assert_eq!(
+        (alerted.0, alerted.1.as_str()),
+        (Module::Alerts, "🔴 DiskFull")
+    );
+    assert_eq!(
+        of("конец").3,
+        format!("home://chat/session/main/message/{}?instance=work", last.id)
+    );
 }

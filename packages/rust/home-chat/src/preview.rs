@@ -1,4 +1,18 @@
 use crate::cards::Card;
+use crate::model::Message;
+use crate::store::truncate;
+
+pub const PUSH_BODY_CHARS: usize = 300;
+
+#[must_use]
+pub fn push_body(message: &Message) -> String {
+    let text = match (&message.alert, &message.card) {
+        (Some(alert), _) => plain_text(alert.headline()),
+        (None, Some(card)) => card_preview(card),
+        (None, None) => plain_text(&message.text),
+    };
+    truncate(&text, PUSH_BODY_CHARS)
+}
 
 #[must_use]
 pub fn card_preview(card: &Card) -> String {

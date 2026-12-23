@@ -4,26 +4,12 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/src/`.
 
-## SRV4-01. Firing alerts never reach the phone as a push
+## SRV4-02. The in-process push path of home-chat has no production user
 
-- P2, bug, size S
-- Where: `gw/shared_chat/relay.rs:31` (`notice`), `packages/rust/home-chat/src/store.rs:503` (`upsert_alert`), `solutions/agent-host/crates/agent-host/src/conversations.rs:569`
-- Problem: The gateway README promises one push per new firing alert for tokens with module `alerts`. Alert messages are stored with role `system`, and the relay accepts only role `assistant`. The other path, `Chat::push_alert`, does nothing because agent-host starts the chat with `push: None`. An alert is visible in the app chat and in Telegram, but the phone gets no notification. It would be P1 if the owner relies on this push.
-- Fix: in the relay, push `kind = alert` with status firing through `Module::Alerts`, once per message id. Add a relay test with an alert event. S.
-
-## SRV4-02. The push relay ignores "do not notify" and pushes the same message again on every update
-
-- P2, bug, size M
-- Where: `gw/shared_chat/relay.rs` (`on_event`, `notice`), `packages/rust/home-chat/src/lib.rs` (`post_card`, `update_card`, `post_suggested`), `solutions/agent-host/crates/agent-host/src/cards.rs:272`
-- Problem: The relay pushes every `message` event that carries a finished assistant message. A card posted with `notify = false` is still pushed, because the flag only controls the unused in-process pusher. Pressing a card button calls `update_card`, which publishes the finished message again, so the phone gets a second push for the same card. The body is raw Markdown, although the home-chat README says pushes go through `preview`.
-- Fix: put a `notify` decision and the cleaned preview into the event, push once per message id, then remove the unused push path from home-chat or use it instead of the relay. M.
-
-## SRV4-03. Deleting a chat makes the event cursor go backwards, so clients miss messages
-
-- P2, bug, size S
-- Where: `packages/rust/home-chat/src/store.rs:1014` (`next_version`), `store.rs:468` (`delete_session`), `projects/mobile/android/features/chat/impl/src/main/kotlin/dev/proflyder/home/feature/chat/data/ChatRepository.kt:206`
-- Problem: The next version is `MAX(version) + 1` over the remaining rows. Deleting the chat with the newest messages lowers the maximum, and old numbers are used again. A client that reconnects with its higher cursor is not sent the new messages until the counter passes it. Android does not reload a chat that is already loaded, and the push relay uses the same cursor, so its pushes are lost too.
-- Fix: keep the counter in its own table, or in `AUTOINCREMENT` form, and never lower it. Test delete, then reconnect. S.
+- P3, dead-code, size S
+- Where: `packages/rust/home-chat/src/turn.rs` (`ChatPush`), `packages/rust/home-chat/src/lib.rs` (`Options::push`, `push_message`), `gw/push.rs` (`ChatPushAdapter`), `solutions/agent-host/crates/agent-host/src/conversations.rs` (`start`)
+- Problem: agent-host passes `push: None`, and the gateway relay sends every push.
+- Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
 ## SRV4-04. Log search looks only at the last N lines, not at the requested period
 
@@ -45,13 +31,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Where: `gw/tools/time.rs:896`, `solutions/scheduler/crates/scheduler/src/domain/validation.rs:92`
 - Problem: Reminder text and labels are capped at 80 bytes, and a Cyrillic letter takes two. A normal phrase of 41 or more letters is refused as "too long, up to 80 bytes". The scheduler itself allows 200 bytes. The tool schema does not tell the model about the limit, so the first call fails.
 - Fix: use the scheduler limit, count what the scheduler counts, and state it in the schema. S.
-
-## SRV4-07. Alert cards and their Telegram copies show UTC time
-
-- P2, bug, size S
-- Where: `packages/rust/home-chat/src/lib.rs:108`, `lib.rs:714`, `solutions/agent-host/crates/agent-host/src/conversations.rs:570`
-- Problem: Alert text is built with `Notify::zone`, which defaults to UTC, and agent-host passes the default. "Since" and "resolved" times are therefore UTC with no zone label, while the rest of the home uses the local zone. The "updated" line that agent-host adds uses the system zone, so one card may mix two zones.
-- Fix: pass the configured zone from agent-host and remove the `Default` for `Notify`. S.
 
 ## SRV4-08. `infra_query` returns zeros for range queries and an unclear error for scalars
 

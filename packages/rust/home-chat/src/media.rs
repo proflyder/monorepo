@@ -57,6 +57,7 @@ impl MediaStore {
         name: &str,
         bytes: &[u8],
     ) -> Result<Attachment, ErrorKey> {
+        valid_id(id)?;
         let attachment = classify(id, mime, name, bytes)?;
         let meta = serde_json::to_vec(&attachment).map_err(|_| ErrorKey::ChatStorageFailed)?;
         std::fs::write(self.blob(id), bytes).map_err(|_| ErrorKey::ChatStorageFailed)?;

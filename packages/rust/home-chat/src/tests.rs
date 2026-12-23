@@ -1911,7 +1911,7 @@ async fn session_headers_reach_only_their_session_stream() {
     let event = Event::Header(header);
     assert!(mine.admits(&event));
     assert!(!other.admits(&event));
-    assert!(super::sse_event(&event, false).is_some());
+    assert!(chat.sse_event(event.clone(), false).is_some());
     let encoded = serde_json::to_value(match &event {
         Event::Header(header) => header.as_ref(),
         _ => unreachable!(),
@@ -2059,4 +2059,94 @@ async fn alerts_follow_the_caller_grant() {
     assert_eq!(alert_count(&chat_only, false).await, 0);
     let alerting = app.layer(axum::Extension(principal_with(&["chat", "alerts"])));
     assert_eq!(alert_count(&alerting, true).await, 1);
+}
+
+#[tokio::test]
+async fn a_client_that_reconnects_after_a_deleted_chat_gets_the_new_messages() {
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let doomed = chat
+        .create_session(&super::model::CreateSession::default())
+        .expect("session");
+    for index in 0..3 {
+        chat.post(&doomed.id, &format!("note {index}"))
+            .expect("note");
+    }
+    let cursor = chat.page(None, None).expect("page").cursor;
+    chat.delete_session(&doomed.id).expect("deleted");
+    assert_eq!(chat.page(None, None).expect("page").cursor, cursor);
+    let fresh = chat.post(DEFAULT_SESSION, "after").expect("note");
+    let missed = chat.snapshot(cursor).expect("snapshot");
+    assert_eq!(missed, vec![fresh]);
+}
+
+#[test]
+fn a_database_without_the_counter_continues_from_its_newest_message() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.sqlite");
+    let store = Store::open(&path).expect("store");
+    store.adopt_legacy("s", NOW).expect("session");
+    store.insert_note("s", "m1", "one", NOW).expect("note");
+    store.insert_note("s", "m2", "two", NOW).expect("note");
+    drop(store);
+    rusqlite::Connection::open(&path)
+        .expect("raw")
+        .execute_batch("DROP TABLE chat_version")
+        .expect("old schema");
+    let store = Store::open(&path).expect("reopened");
+    assert_eq!(store.cursor().expect("cursor"), 2);
+    let next = store.insert_note("s", "m3", "three", NOW).expect("note");
+    assert_eq!(next.version, 3);
+}
+
+#[tokio::test]
+async fn only_announced_messages_carry_a_notify_version() {
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let card = crate::cards::Card {
+        title: "Build".to_owned(),
+        ..crate::cards::Card::default()
+    };
+    let quiet = chat
+        .post_card(DEFAULT_SESSION, "Build", &card, false)
+        .expect("quiet");
+    let loud = chat
+        .post_card(DEFAULT_SESSION, "Build", &card, true)
+        .expect("loud");
+    let pressed = chat.update_card(&loud.id, None, &card).expect("pressed");
+    let notified = |id: &str| chat.store.notify_version(id).expect("read");
+    assert_eq!(notified(&quiet.id), None);
+    assert_eq!(notified(&loud.id), Some(loud.version));
+    assert!(pressed.version > loud.version);
+}
+
+#[tokio::test]
+async fn an_imported_attachment_needs_a_plain_id() {
+    let (dir, media) = media_dir();
+    let chat = chat_with_media(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+        Some(media),
+    );
+    for id in ["f_a/b", "../f_a", "note", "f_a.b"] {
+        assert_eq!(
+            chat.import_attachment(id, "text/plain", "a.txt", b"text"),
+            Err(ErrorKey::ChatAttachmentNotFound),
+            "{id}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
+    assert!(
+        chat.import_attachment("f_note", "text/plain", "a.txt", b"text")
+            .is_ok()
+    );
+}
+
+#[test]
+fn alert_times_use_the_system_zone_by_default() {
+    assert_eq!(super::Notify::default().zone, jiff::tz::TimeZone::system());
 }

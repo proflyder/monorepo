@@ -1,8 +1,10 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use home_app_auth::Module;
-use home_chat::model::{Message, Role, Status};
+use home_chat::alerts::AlertStatus;
+use home_chat::model::{Message, MessageEvent, Role, Status};
 use tokio_util::sync::CancellationToken;
 
 use super::sse::SseParser;
@@ -10,54 +12,102 @@ use crate::assistants::Upstream;
 use crate::push::PushApi;
 
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
-pub const PUSH_BODY_CHARS: usize = 300;
+pub const REMEMBERED_PUSHES: usize = 512;
 
 pub struct PushRelay {
     http: reqwest::Client,
     base: String,
     token: String,
+    instance: String,
     title: String,
     push: Arc<dyn PushApi>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    pub module: Module,
     pub title: String,
     pub body: String,
     pub link: String,
 }
 
 #[must_use]
-pub fn notice(title: &str, message: &Message) -> Option<Notice> {
-    let finished = message.role == Role::Assistant && message.status == Status::Done;
-    let body = home_chat::store::truncate(message.text.trim(), PUSH_BODY_CHARS);
-    (finished && !body.is_empty()).then(|| Notice {
-        title: title.to_owned(),
+pub fn notice(instance: &str, title: &str, message: &Message) -> Option<Notice> {
+    let (module, title) = match &message.alert {
+        Some(alert) if alert.status == AlertStatus::Firing => (Module::Alerts, alert.push_title()),
+        None if message.role == Role::Assistant && message.status == Status::Done => {
+            (Module::Chat, title.to_owned())
+        }
+        _ => return None,
+    };
+    let body = home_chat::preview::push_body(message);
+    (!body.is_empty()).then(|| Notice {
+        module,
+        title,
         body,
         link: format!(
-            "home://chat/session/{}/message/{}",
+            "home://chat/session/{}/message/{}?instance={instance}",
             message.session_id, message.id
         ),
     })
 }
 
+#[derive(Debug, Default)]
+pub struct Progress {
+    start: i64,
+    pub cursor: i64,
+    pushed: VecDeque<i64>,
+}
+
+impl Progress {
+    #[must_use]
+    pub fn starting_at(cursor: i64) -> Self {
+        Self {
+            start: cursor,
+            cursor,
+            pushed: VecDeque::new(),
+        }
+    }
+
+    pub fn accept(&mut self, event: &MessageEvent) -> bool {
+        self.cursor = self.cursor.max(event.message.version);
+        let Some(version) = event.notify_version else {
+            return false;
+        };
+        if version <= self.start || self.pushed.contains(&version) {
+            return false;
+        }
+        if self.pushed.len() == REMEMBERED_PUSHES {
+            self.start = self.pushed.pop_front().unwrap_or_default().max(self.start);
+        }
+        self.pushed.push_back(version);
+        true
+    }
+}
+
 impl PushRelay {
-    pub fn new(upstream: &Upstream, title: String, push: Arc<dyn PushApi>) -> Result<Self, String> {
+    pub fn new(
+        upstream: &Upstream,
+        instance: String,
+        title: String,
+        push: Arc<dyn PushApi>,
+    ) -> Result<Self, String> {
         Ok(Self {
             http: super::http_client()?,
             base: super::base_url(&upstream.url),
             token: upstream.token.clone(),
+            instance,
             title,
             push,
         })
     }
 
     pub async fn run(self, cancel: CancellationToken) {
-        let mut cursor = None;
+        let mut progress = None;
         loop {
             let outcome = tokio::select! {
                 () = cancel.cancelled() => return,
-                outcome = self.follow(&mut cursor) => outcome,
+                outcome = self.follow(&mut progress) => outcome,
             };
             if let Err(reason) = outcome {
                 tracing::warn!(
@@ -89,12 +139,12 @@ impl PushRelay {
             .ok_or_else(|| "cursor: missing".to_owned())
     }
 
-    async fn follow(&self, cursor: &mut Option<i64>) -> Result<(), String> {
-        let after = match *cursor {
-            Some(after) => after,
-            None => self.current_cursor().await?,
+    async fn follow(&self, progress: &mut Option<Progress>) -> Result<(), String> {
+        let progress = match progress {
+            Some(progress) => progress,
+            None => progress.insert(Progress::starting_at(self.current_cursor().await?)),
         };
-        *cursor = Some(after);
+        let after = progress.cursor;
         let mut response = self
             .http
             .get(format!("{}/v1/chat/events?after={after}", self.base))
@@ -109,28 +159,30 @@ impl PushRelay {
             .map_err(|error| format!("events: {}", error.without_url()))?
         {
             for (name, data) in parser.push(&String::from_utf8_lossy(&chunk)) {
-                self.on_event(&name, &data, cursor);
+                self.on_event(&name, &data, progress);
             }
         }
         Ok(())
     }
 
-    fn on_event(&self, name: &str, data: &str, cursor: &mut Option<i64>) {
+    fn on_event(&self, name: &str, data: &str, progress: &mut Progress) {
         if name != "message" {
             return;
         }
-        let Ok(message) = serde_json::from_str::<Message>(data) else {
+        let Ok(event) = serde_json::from_str::<MessageEvent>(data) else {
             return;
         };
-        *cursor = Some(cursor.map_or(message.version, |seen| seen.max(message.version)));
-        let Some(notice) = notice(&self.title, &message) else {
+        if !progress.accept(&event) {
+            return;
+        }
+        let Some(notice) = notice(&self.instance, &self.title, &event.message) else {
             return;
         };
         let push = Arc::clone(&self.push);
         tokio::spawn(async move {
             if let Err(error) = push
                 .notify_module(
-                    Module::Chat,
+                    notice.module,
                     &notice.title,
                     &notice.body,
                     Some(&notice.link),

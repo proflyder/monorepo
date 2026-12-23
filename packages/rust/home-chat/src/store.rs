@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_version (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    value INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO chat_version (id, value) VALUES (1, 0);
 ";
 
 const ALERT_INDEX: &str =
@@ -53,7 +58,7 @@ CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(session_id, se
 const COLUMNS: &str = "m.seq, m.id, m.version, m.client_id, m.role, m.kind, m.text, m.status, \
      m.error, m.created_at, m.updated_at, q.id, q.role, q.text, m.attachments, m.transcript, m.alert, m.session_id, m.card, m.suggestions";
 
-const ADDED_COLUMNS: [(&str, &str); 7] = [
+const ADDED_COLUMNS: [(&str, &str); 8] = [
     ("attachments", "TEXT"),
     ("transcript", "TEXT"),
     ("alert", "TEXT"),
@@ -61,6 +66,7 @@ const ADDED_COLUMNS: [(&str, &str); 7] = [
     ("session_id", "TEXT"),
     ("card", "TEXT"),
     ("suggestions", "TEXT"),
+    ("notify_version", "INTEGER"),
 ];
 
 const SESSION_COLUMNS: &str = "s.id, s.title, s.pinned, s.archived, s.created_at, s.updated_at, \
@@ -203,10 +209,33 @@ impl Store {
     pub fn cursor(&self) -> Result<i64, StoreError> {
         self.with(|connection| {
             Ok(connection.query_row(
-                "SELECT COALESCE(MAX(version), 0) FROM chat_messages",
+                &format!("SELECT MAX(value, {STORED_VERSION}) FROM chat_version"),
                 [],
                 |row| row.get(0),
             )?)
+        })
+    }
+
+    pub fn mark_notified(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|connection| {
+            connection.execute(
+                "UPDATE chat_messages SET notify_version = version WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn notify_version(&self, id: &str) -> Result<Option<i64>, StoreError> {
+        self.with(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT notify_version FROM chat_messages WHERE id = ?1",
+                    params![id],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .flatten())
         })
     }
 
@@ -799,6 +828,7 @@ fn insert_turn(
         return Err(StoreError::ReplyNotFound);
     }
     let version = next_version(&transaction)?;
+    let reply_version = next_version(&transaction)?;
     transaction.execute(
         "INSERT INTO chat_messages (id, version, client_id, role, kind, text, reply_to, \
          request_id, status, error, created_at, updated_at, attachments, session_id) \
@@ -821,7 +851,7 @@ fn insert_turn(
          VALUES (?1, ?2, NULL, 'assistant', 'text', '', NULL, ?3, 'pending', NULL, ?4, ?4, ?5)",
         params![
             turn.reply_id,
-            version + 1,
+            reply_version,
             turn.user_id,
             turn.now,
             turn.session_id
@@ -1011,9 +1041,13 @@ fn encode_attachments(attachments: &[Attachment]) -> Option<String> {
     (!attachments.is_empty()).then(|| serde_json::to_string(attachments).unwrap_or_default())
 }
 
+const STORED_VERSION: &str = "(SELECT COALESCE(MAX(version), 0) FROM chat_messages)";
+
 fn next_version(connection: &Connection) -> Result<i64, rusqlite::Error> {
     connection.query_row(
-        "SELECT COALESCE(MAX(version), 0) + 1 FROM chat_messages",
+        &format!(
+            "UPDATE chat_version SET value = MAX(value, {STORED_VERSION}) + 1 RETURNING value"
+        ),
         [],
         |row| row.get(0),
     )

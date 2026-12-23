@@ -3,8 +3,8 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderName, Response, StatusCode, header};
-use axum::routing::{any, post};
+use axum::http::{HeaderName, Response, StatusCode, Uri, header};
+use axum::routing::{get, patch, post};
 use home_app_auth::{Module, Principal};
 use serde_json::json;
 
@@ -35,13 +35,28 @@ impl ChatProxy {
         })
     }
 
+    fn target(&self, uri: &Uri) -> Option<reqwest::Url> {
+        let base = reqwest::Url::parse(&self.base).ok()?;
+        let mut target = base.clone();
+        target.set_path(&format!(
+            "{}{}",
+            base.path().trim_end_matches('/'),
+            uri.path()
+        ));
+        target.set_query(uri.query());
+        let forwarded = target
+            .path()
+            .strip_prefix(base.path().trim_end_matches('/'));
+        let lowered = uri.path().to_ascii_lowercase();
+        let separators = ["%2f", "%5c"].iter().any(|code| lowered.contains(code));
+        (forwarded == Some(uri.path()) && !separators).then_some(target)
+    }
+
     async fn forward(&self, request: Request) -> Result<Response<Body>, String> {
         let (parts, body) = request.into_parts();
-        let target = format!(
-            "{}{}",
-            self.base,
-            parts.uri.path_and_query().map_or("/", |path| path.as_str())
-        );
+        let Some(target) = self.target(&parts.uri) else {
+            return Ok(unknown_route());
+        };
         let bytes = axum::body::to_bytes(body, MAX_FORWARDED_BODY)
             .await
             .map_err(|error| format!("request body: {error}"))?;
@@ -91,6 +106,14 @@ fn relay_response(upstream: reqwest::Response) -> Response<Body> {
         .unwrap_or_else(|_| unavailable())
 }
 
+fn unknown_route() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"code": "chat_not_found"}).to_string()))
+        .unwrap_or_default()
+}
+
 fn unavailable() -> Response<Body> {
     Response::builder()
         .status(StatusCode::SERVICE_UNAVAILABLE)
@@ -103,7 +126,18 @@ fn unavailable() -> Response<Body> {
 
 pub fn router(proxy: Arc<ChatProxy>) -> Router {
     Router::new()
-        .route("/v1/chat/{*rest}", any(forward))
+        .route("/v1/chat/messages", get(forward).post(forward))
+        .route("/v1/chat/messages/{id}/retry", post(forward))
+        .route("/v1/chat/messages/{id}/stop", post(forward))
+        .route("/v1/chat/messages/{id}/actions/{action}", post(forward))
+        .route("/v1/chat/sessions", get(forward).post(forward))
+        .route("/v1/chat/sessions/{id}", patch(forward).delete(forward))
+        .route("/v1/chat/sessions/{id}/commands", get(forward))
+        .route("/v1/chat/sessions/{id}/header", get(forward))
+        .route("/v1/chat/sessions/{id}/run", post(forward))
+        .route("/v1/chat/events", get(forward))
+        .route("/v1/chat/attachments", post(forward))
+        .route("/v1/chat/attachments/{id}", get(forward))
         .with_state(proxy)
 }
 

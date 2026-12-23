@@ -3,7 +3,9 @@
 The app chat as a library: sessions, messages, attachments, voice messages with
 transcription (Wyoming), alerts, statuses, retry/stop, idempotency by
 `clientId`, and versioned SSE on `/v1/chat/events`. A pluggable `TurnApi` runs
-turns (agent-host provides its own `Host`); push goes through `ChatPush`.
+turns (agent-host provides its own `Host`). A message that deserves a push is
+marked for the gateway relay and, when `Options::push` is set, also sent through
+`ChatPush`.
 
 ## Code notes
 
@@ -11,6 +13,13 @@ turns (agent-host provides its own `Host`); push goes through `ChatPush`.
   the session list preview); for a card the body is `card_preview` (title or
   first line). Android also cleans `PushPayloads` with the shared `PlainText`
   from `packages/kotlin/core`.
+- `notifyVersion` in a `message` event is the version at which the message was
+  announced: a finished answer, a new firing alert, a post with `notify = true`.
+  Later edits raise `version` and keep `notifyVersion`, so a consumer pushes
+  each value once.
+- Versions come from `chat_version` and never go down, also after a chat is
+  deleted: clients reconnect with the highest version they saw.
+- Alert times use `Notify::zone`; the default is the zone of the process (`TZ`).
 - Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
   session are sequential, turns of different sessions run in parallel.
 - Stopping a turn calls `TurnApi::cancel` and waits for it while holding the

@@ -332,8 +332,8 @@ The HUD (`/v1/system/hud`) is one call for the
 ### Chat (`/v1/chat/*`, module `chat`)
 
 For an assistant instance with an agent-host upstream, the gateway stores no
-chat: `/v1/chat/*` is proxied to agent-host with the instance key
-(`src/shared_chat/proxy.rs`), SSE and attachments are streamed. Chats,
+chat: the chat routes are proxied to agent-host with the instance key
+(`src/shared_chat/proxy.rs`; a new route must be added to its list), SSE and attachments are streamed. Chats,
 messages, attachments and STT live in the instance (`packages/rust/home-chat`,
 decision 74); the goldens there are the contract. An unreachable instance is
 `503 chat_upstream_unavailable`. Alert messages (`kind=alert`) are served only
@@ -345,8 +345,10 @@ Two supervised background jobs:
   instance) is opened read only and sessions, messages and media go to
   `/v1/import/chat/*`. On success `<file>.migrated` is written; on error it
   retries in 30 s. The old store is never deleted or written again;
-- push: subscribes to the instance's `/v1/chat/events` and pushes each
-  finished assistant answer (title = instance name).
+- push: subscribes to the instance's `/v1/chat/events` and pushes each message
+  whose `notifyVersion` is new since the relay started (title = instance name;
+  for an alert, its icon and name). A later edit of the message keeps the old
+  `notifyVersion`, so it is not pushed again.
 
 Contract points the goldens do not show:
 
@@ -368,9 +370,12 @@ Contract points the goldens do not show:
   repeated group adds no card, `resolved` updates the same card, a re-fire
   after resolve is a new card. A reply to an alert card is a normal `replyTo`;
   the assistant reads the fingerprint and uses `infra_alert`, as in Telegram.
-- Push (`phone-push`, deep link `home://chat/message/<id>`): once per new
-  firing alert (module `alerts`) and once per finished answer (module
-  `chat`). Resolves and user messages are not pushed.
+- Push (`phone-push`, deep link
+  `home://chat/session/<id>/message/<id>?instance=<instance id>`): once per new
+  firing alert (module `alerts`) and once per finished answer or announced
+  post (module `chat`). Resolves, user messages and posts with `notify = false`
+  are not pushed. An app that does not know `instance` opens the chat but does
+  not scroll to the message.
 
 ### Assistant panel (`/v1/assistant/*`)
 

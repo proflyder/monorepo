@@ -483,8 +483,13 @@ fn shared_chat_jobs(
         }),
     )];
     if let Some(push) = deps.push.clone() {
-        let relay = crate::shared_chat::relay::PushRelay::new(upstream, entry.title.clone(), push)
-            .map_err(anyhow::Error::msg)?;
+        let relay = crate::shared_chat::relay::PushRelay::new(
+            upstream,
+            entry.id.clone(),
+            entry.title.clone(),
+            push,
+        )
+        .map_err(anyhow::Error::msg)?;
         jobs.push((
             "chat-push-relay",
             Box::new(move |cancel| Box::pin(relay.run(cancel))),
