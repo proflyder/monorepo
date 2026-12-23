@@ -17,6 +17,7 @@ SCHEDULE_ID = "input_text.scheduler_active_schedule_id"
 EVENT_ID = "input_text.scheduler_active_event_id"
 PC = "binary_sensor.komp_v_seti"
 OFF_AT = "input_datetime.komp_off_requested"
+LIGHT = "binary_sensor.komp_podsvetka"
 
 
 def automation(name: str) -> dict:
@@ -213,6 +214,58 @@ class KompTests(unittest.TestCase):
             home = self.home(True, off_age)
             self.assertEqual(home.intent(INTENTS["KompOn"]), "Комп уже включён.")
             self.assertEqual(home.calls, [])
+
+
+class KompLightTests(unittest.TestCase):
+    def home(self, online: bool = True, returncode: int | None = 0, **states: str) -> Home:
+        home = Home(SCRIPTS, {PC: "on" if online else "off", "input_text.komp_ssh_target": "user@host", **states})
+        if returncode is not None:
+            for power in ("on", "off"):
+                home.responses[f"shell_command.komp_light_{power}"] = {"returncode": returncode}
+        return home
+
+    def test_the_command_is_followed_by_a_state_refresh(self):
+        for intent, power, text in (
+            ("KompLightOn", "on", "Включил подсветку компа."),
+            ("KompLightOff", "off", "Выключил подсветку компа."),
+        ):
+            with self.subTest(intent=intent):
+                home = self.home()
+                self.assertEqual(home.intent(INTENTS[intent]), text)
+                self.assertEqual(
+                    home.calls,
+                    [
+                        ("script.komp_light", {"power": power}),
+                        (f"shell_command.komp_light_{power}", {}),
+                        ("homeassistant.update_entity", {"entity_id": LIGHT}),
+                    ],
+                )
+
+    def test_a_failed_command_is_not_reported_as_done(self):
+        for returncode in (1, 255, None):
+            with self.subTest(returncode=returncode):
+                home = self.home(returncode=returncode)
+                self.assertEqual(home.intent(INTENTS["KompLightOn"]), "Не удалось включить подсветку компа.")
+                self.assertEqual(home.intent(INTENTS["KompLightOff"]), "Не удалось выключить подсветку компа.")
+                self.assertEqual(home.services().count("homeassistant.update_entity"), 2)
+
+    def test_a_pc_that_is_off_gets_no_ssh(self):
+        for intent in ("KompLightOn", "KompLightOff"):
+            home = self.home(online=False)
+            self.assertEqual(home.intent(INTENTS[intent]), "Комп выключен.")
+            self.assertEqual(home.services(), ["script.komp_light"])
+
+    def test_the_state_question_is_honest_about_an_unknown_state(self):
+        for online, state, text in (
+            (True, "on", "Подсветка компа включена."),
+            (True, "off", "Подсветка компа выключена."),
+            (True, "unknown", "Не удалось узнать состояние подсветки компа."),
+            (False, "on", "Комп выключен."),
+        ):
+            with self.subTest(online=online, state=state):
+                home = self.home(online=online, **{LIGHT: state})
+                self.assertEqual(home.intent(INTENTS["KompLightStatus"]), text)
+                self.assertEqual(home.calls, [])
 
 
 class NoteDeleteTests(unittest.TestCase):

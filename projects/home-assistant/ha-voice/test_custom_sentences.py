@@ -255,6 +255,36 @@ class TimeRouteTests(unittest.TestCase):
         self.assertEqual(match.intent, BUILTIN_PLAY["intent"])
 
 
+class KompLightSentenceTests(unittest.TestCase):
+    def test_light_and_power_phrases_reach_their_own_intents(self) -> None:
+        for phrase, intent in {
+            "включи подсветку компа": "KompLightOn",
+            "включи подсветку компьютера": "KompLightOn",
+            "включи подсветку моего компа": "KompLightOn",
+            "включи подсветку на компе": "KompLightOn",
+            "выключи подсветку компа": "KompLightOff",
+            "выключи подсветку компьютера": "KompLightOff",
+            "горит подсветка компа": "KompLightStatus",
+            "подсветка компьютера включена": "KompLightStatus",
+            "включена ли подсветка компа?": "KompLightStatus",
+            "включи комп": "KompOn",
+            "выключи компьютер": "KompOff",
+            "комп включён": "KompStatus",
+            "включи лампу": "StationLightOn",
+            "выключи светильник": "StationLightOff",
+        }.items():
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                assert match is not None
+                self.assertEqual(match.intent, intent)
+
+    def test_other_backlights_are_not_taken(self) -> None:
+        for phrase in ("включи подсветку", "выключи подсветку", "выключи подсветку телевизора"):
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                self.assertFalse(match is not None and match.intent.startswith("Komp"))
+
+
 BUILTIN_COLLISIONS: dict[str, tuple[str, dict[str, str]]] = {
     "поставь музыку на паузу": ("StationMusicPause", {}),
     "поставь песню на паузу": ("StationMusicPause", {}),

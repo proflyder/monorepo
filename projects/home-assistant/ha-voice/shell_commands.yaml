@@ -24,3 +24,21 @@ komp_lock: >-
   -o StrictHostKeyChecking=accept-new
   {{ states('input_text.komp_ssh_target') }}
   lock
+
+komp_light_on: >-
+  ssh -i /config/.ssh/komp_ed25519
+  -o BatchMode=yes
+  -o ConnectTimeout=5
+  -o UserKnownHostsFile=/config/.ssh/komp_known_hosts
+  -o StrictHostKeyChecking=accept-new
+  {{ states('input_text.komp_ssh_target') }}
+  light-on
+
+komp_light_off: >-
+  ssh -i /config/.ssh/komp_ed25519
+  -o BatchMode=yes
+  -o ConnectTimeout=5
+  -o UserKnownHostsFile=/config/.ssh/komp_known_hosts
+  -o StrictHostKeyChecking=accept-new
+  {{ states('input_text.komp_ssh_target') }}
+  light-off
