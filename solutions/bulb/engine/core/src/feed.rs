@@ -194,11 +194,6 @@ impl Feed {
         };
         now - last
     }
-
-    #[must_use]
-    pub fn buffered(&self) -> usize {
-        self.queue.len()
-    }
 }
 
 pub struct Clock {
@@ -289,9 +284,9 @@ mod tests {
         for _ in 0..=LIMIT {
             feed.accept(Input::Features([0.1; CONTROLS]), 0.);
         }
-        assert_eq!(feed.buffered(), PREFILL);
+        assert_eq!(feed.queue.len(), PREFILL);
         feed.accept(Input::Reset, 0.);
-        assert_eq!(feed.buffered(), 0);
+        assert_eq!(feed.queue.len(), 0);
         assert!(!drive(&mut feed, &mut scene(), 0.));
     }
 

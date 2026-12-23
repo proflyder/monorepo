@@ -4,7 +4,6 @@ pub const HOLD_TICKS: u32 = 50;
 pub const FADE_TICKS: u32 = 140;
 pub const IMPACT: usize = 7;
 pub const ACCENT: usize = 8;
-pub const SECTION: usize = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {

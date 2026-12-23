@@ -76,12 +76,6 @@ pub enum Op {
         color: Rgba,
         radius: f32,
     },
-    Line {
-        a: (f32, f32),
-        b: (f32, f32),
-        width: f32,
-        color: Rgba,
-    },
     Disc {
         c: (f32, f32),
         r: f32,
@@ -1172,12 +1166,6 @@ fn shift(op: Op, dx: f32, dy: f32) -> Op {
             rect: r(rect),
             color,
             radius,
-        },
-        Op::Line { a, b, width, color } => Op::Line {
-            a: (a.0 + dx, a.1 + dy),
-            b: (b.0 + dx, b.1 + dy),
-            width,
-            color,
         },
         Op::Disc {
             c,

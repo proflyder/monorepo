@@ -96,12 +96,8 @@ pub struct WaveUniform {
 }
 
 #[must_use]
-pub fn bar_count(span: f32, live: bool) -> usize {
-    if live {
-        ((span / 6.2).round() as usize).clamp(64, MAX_BARS)
-    } else {
-        ((span / 5.4).round() as usize).clamp(90, MAX_BARS)
-    }
+pub fn bar_count(span: f32) -> usize {
+    ((span / 6.2).round() as usize).clamp(64, MAX_BARS)
 }
 
 #[must_use]
@@ -115,7 +111,7 @@ pub fn wave_uniform(
     let width = rect.w / dpr;
     let height = rect.h / dpr;
     let span = width - 6.;
-    let bars = bar_count(span, true);
+    let bars = bar_count(span);
     let max_half = height * 0.62 * 0.48;
     let mut halves = [[0f32; 4]; MAX_BARS / 4];
     for i in 0..bars {
@@ -196,7 +192,7 @@ mod tests {
         loud[32] = 1.;
         let u = wave_uniform(rect, 1., &loud, [0.5; 9], None);
         assert!(u.halves[20][0] > 1.);
-        assert_eq!(bar_count(500., false), 93);
+        assert_eq!(bar_count(500.), 81);
         assert!((u.progress[0] + 1.).abs() < 1e-6);
         let u = wave_uniform(rect, 1., &loud, [0.5; 9], Some(1.7));
         assert!((u.progress[0] - 1.).abs() < 1e-6);

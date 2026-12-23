@@ -240,11 +240,6 @@ impl Fonts {
     }
 
     #[must_use]
-    pub fn has_faces(&self) -> bool {
-        self.system.db().faces().next().is_some()
-    }
-
-    #[must_use]
     pub fn families(&self) -> (Option<&str>, Option<&str>) {
         (self.mono.as_deref(), self.display.as_deref())
     }

@@ -154,7 +154,6 @@ pub struct Render {
     pub fps: u32,
     pub idle_fps: u32,
     pub idle_after_secs: u32,
-    pub max_scale: f32,
 }
 
 impl Default for Render {
@@ -163,7 +162,6 @@ impl Default for Render {
             fps: 30,
             idle_fps: 10,
             idle_after_secs: 5,
-            max_scale: 2.,
         }
     }
 }
@@ -272,7 +270,6 @@ impl Config {
         self.hud.opacity = self.hud.opacity.clamp(20., 100.);
         self.render.fps = self.render.fps.clamp(1, 240);
         self.render.idle_fps = self.render.idle_fps.clamp(1, self.render.fps);
-        self.render.max_scale = self.render.max_scale.clamp(1., 4.);
         self.lockscreen.minutes = self.lockscreen.minutes.clamp(1, 24 * 60);
         self.update.hours = self.update.hours.clamp(1, 24 * 7);
     }
