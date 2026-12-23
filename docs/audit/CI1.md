@@ -18,20 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-15. The fast path of `pr:merge` ignores several global inputs
-
-- P3, design, size S
-- Where: `platform/ci/safe-merge.mjs:21`, `platform/ci/units.mjs` (invalidations)
-- Problem: `CI_GLOBAL_PATHS` decides whether `develop` moved in a way that needs a new CI run, but it is a second list. It lacks `Cargo.toml`, `crate-universe.lock`, `rust-toolchain.toml`, `mise.lock`, `BUILD.bazel`, `requirements-test.txt` and `platform/mise-tasks/**`. A PR can merge on an old green run after a toolchain bump landed in `develop`.
-- Fix: S. Derive the list from the `units.mjs` invalidations.
-
-## CI1-16. One failed `gh` call ends a long merge wait
-
-- P3, bug, size S
-- Where: `platform/ci/safe-merge.mjs:451`, `platform/ci/safe-merge.mjs:1113`
-- Problem: `waitForCi` polls for up to 90 minutes, and any single network error or 5xx from `gh` throws and ends the wait. In queue mode the PR is marked as skipped, although CI is still running.
-- Fix: S. Tolerate a few consecutive read failures inside the polling loops.
-
 ## CI1-17. A second `mise run kubectl` dies when the first one finishes
 
 - P3, bug, size S

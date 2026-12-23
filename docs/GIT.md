@@ -45,7 +45,10 @@ Merge into `develop` only with `mise run pr:merge <N>`
 - skips the refresh (a CI run costs 15 to 30 minutes) when the current head has
   a green `ci-ok`, the PR is `MERGEABLE`, the PR files and the new `develop`
   commits do not overlap (renames included), and the new commits do not touch
-  `CI_GLOBAL_PATHS`; `--always-refresh` disables the shortcut;
+  `CI_GLOBAL_PATHS` (the invalidation paths of `units.mjs` plus lock files and
+  CI scripts); `--always-refresh` disables the shortcut;
+- tolerates up to five failed `gh` reads in a row while it waits; a red
+  `ci-ok` still ends the wait at once;
 - checks the base again right before merging (up to three refreshes) and runs
   `gh pr merge <N> --squash --admin --delete-branch --match-head-commit <head>`,
   so GitHub rejects a moved head;

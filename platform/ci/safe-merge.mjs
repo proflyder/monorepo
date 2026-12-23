@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { allowedEmail, messageProblems } from "../quality/commit_identity.mjs";
+import { pathMatches } from "./affected.mjs";
+import { config } from "./units.mjs";
 
 export const BASE_BRANCH = "develop";
 export const REQUIRED_CHECK = "ci-ok";
@@ -18,52 +20,27 @@ export const DEFAULT_DEPLOY_POLL_MS = 5_000;
 export const DEPLOY_WORKFLOW = "deploy-home.yml";
 export const MAX_COMPARE_FILES = 300;
 
-export const CI_GLOBAL_PATHS = [
-  ".github/**",
-  "platform/ci/**",
-  ".bazelrc",
-  ".bazelversion",
-  "MODULE.bazel*",
-  "platform/android/android.bazelrc",
-  "mise.toml",
-  "Cargo.lock",
-  "**/maven_install.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "platform/bazel/**",
-];
+export const MAX_READ_FAILURES = 5;
 
-const CI_GLOBAL_MATCHERS = CI_GLOBAL_PATHS.map((glob) => globToRegExp(glob));
+export const CI_GLOBAL_PATHS = [
+  ...new Set([
+    ...config.invalidations.flatMap((rule) => rule.paths).filter((path) => !path.includes("#")),
+    ".github/**",
+    "platform/ci/**",
+    "platform/mise-tasks/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "crate-universe.lock",
+    "**/maven_install.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+  ]),
+];
 
 const COMMIT = /^[0-9a-f]{40}$/;
 
-function globToRegExp(glob) {
-  let pattern = "^";
-  for (let index = 0; index < glob.length; index += 1) {
-    const char = glob[index];
-    if (char === "*") {
-      if (glob[index + 1] === "*") {
-        index += 1;
-        if (glob[index + 1] === "/") {
-          index += 1;
-          pattern += "(?:.*/)?";
-        } else {
-          pattern += ".*";
-        }
-      } else {
-        pattern += "[^/]*";
-      }
-    } else if (char === "?") {
-      pattern += "[^/]";
-    } else {
-      pattern += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`${pattern}$`);
-}
-
 export function isCiGlobalPath(path) {
-  return CI_GLOBAL_MATCHERS.some((matcher) => matcher.test(path));
+  return pathMatches(path, CI_GLOBAL_PATHS);
 }
 
 export function changedFiles(compare) {
@@ -355,6 +332,24 @@ function ghJson(exec, args, what) {
   }
 }
 
+function tolerantReader(log) {
+  let failures = 0;
+  return (read) => {
+    try {
+      const value = read();
+      failures = 0;
+      return value;
+    } catch (error) {
+      failures += 1;
+      if (failures > MAX_READ_FAILURES) {
+        throw error;
+      }
+      log(`read failed (${failures} of ${MAX_READ_FAILURES} tolerated): ${error.message}`);
+      return null;
+    }
+  };
+}
+
 function prView(exec, pr) {
   return ghJson(
     exec,
@@ -428,9 +423,17 @@ export async function waitForCompareSettled({
   log = () => {},
 }) {
   const deadline = now() + timeoutMs;
+  const attempt = tolerantReader(log);
   for (;;) {
-    const behind = behindBy(exec, repository, head);
-    const developSha = readDevelopSha(exec, repository);
+    const state = attempt(() => ({
+      behind: behindBy(exec, repository, head),
+      developSha: readDevelopSha(exec, repository),
+    }));
+    if (state === null) {
+      await sleep(pollMs);
+      continue;
+    }
+    const { behind, developSha } = state;
     if (behind === 0) {
       return { behindBy: 0, developSha, timedOut: false };
     }
@@ -450,13 +453,13 @@ export async function waitForCompareSettled({
 
 async function waitForCi({ exec, repository, head, timeoutMin, pollMs, now, sleep, log }) {
   const deadline = now() + timeoutMin * 60_000;
+  const attempt = tolerantReader(log);
   for (;;) {
-    const response = ghJson(
-      exec,
-      ["api", `repos/${repository}/commits/${head}/check-runs?per_page=100`],
-      `check runs of ${head}`,
-    );
-    const decision = decideChecks(checkRunsOf(response));
+    const decision = attempt(() => readChecks(exec, repository, head));
+    if (decision === null) {
+      await sleep(pollMs);
+      continue;
+    }
     if (decision.state === "pass") {
       log(`${decision.reason} on ${head.slice(0, 12)}`);
       return decision;
@@ -476,8 +479,13 @@ async function waitForCi({ exec, repository, head, timeoutMin, pollMs, now, slee
 
 async function waitForNewHead({ exec, pr, oldHead, waitMs, pollMs, now, sleep, log }) {
   const deadline = now() + waitMs;
+  const attempt = tolerantReader(log);
   for (;;) {
-    const view = prView(exec, pr);
+    const view = attempt(() => prView(exec, pr));
+    if (view === null) {
+      await sleep(pollMs);
+      continue;
+    }
     if (view.headRefOid !== oldHead) {
       log(`branch updated: ${oldHead.slice(0, 12)} -> ${String(view.headRefOid).slice(0, 12)}`);
       return view.headRefOid;
@@ -489,10 +497,15 @@ async function waitForNewHead({ exec, pr, oldHead, waitMs, pollMs, now, sleep, l
   }
 }
 
-async function waitForMergeSha({ exec, pr, waitMs, pollMs, now, sleep }) {
+async function waitForMergeSha({ exec, pr, waitMs, pollMs, now, sleep, log }) {
   const deadline = now() + waitMs;
+  const attempt = tolerantReader(log);
   for (;;) {
-    const view = prView(exec, pr);
+    const view = attempt(() => prView(exec, pr));
+    if (view === null) {
+      await sleep(pollMs);
+      continue;
+    }
     const sha = view.mergeCommit?.oid;
     if (String(view.state || "").toUpperCase() === "MERGED" && COMMIT.test(String(sha || ""))) {
       return sha;
@@ -870,6 +883,7 @@ export async function runSafeMerge(options) {
       pollMs,
       now,
       sleep,
+      log,
     });
     log(`merged as ${sha}`);
     if (!lookupDeploy) {
@@ -897,14 +911,21 @@ export async function runSafeMerge(options) {
   }
 }
 
-async function waitForDeployConclusion({ exec, run, timeoutMs, pollMs, now, sleep }) {
+async function waitForDeployConclusion({ exec, run, timeoutMs, pollMs, now, sleep, log }) {
   const deadline = now() + timeoutMs;
+  const attempt = tolerantReader(log);
   for (;;) {
-    const view = ghJson(
-      exec,
-      ["run", "view", String(run.databaseId), "--json", "status,conclusion,url"],
-      `deploy-home run ${run.databaseId}`,
+    const view = attempt(() =>
+      ghJson(
+        exec,
+        ["run", "view", String(run.databaseId), "--json", "status,conclusion,url"],
+        `deploy-home run ${run.databaseId}`,
+      ),
     );
+    if (view === null) {
+      await sleep(pollMs);
+      continue;
+    }
     if (String(view.status || "").toLowerCase() === "completed") {
       return view.conclusion || "unknown";
     }
@@ -1094,6 +1115,7 @@ export async function runQueue(options) {
         pollMs,
         now,
         sleep,
+        log: (line) => say(entry.pr, line),
       });
       say(entry.pr, `deploy-home ${entry.deployRun.url}: ${entry.deployConclusion}`);
     }
