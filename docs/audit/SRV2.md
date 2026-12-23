@@ -18,13 +18,6 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - Problem: A command whose HA call times out is retried after 300 s, up to the scheduler's five attempts, although HA may have applied it. Commands have no expiry and are not checked against newer ones. Example: "lamp on" times out but works, the user turns the lamp off, and five minutes later it turns on by itself. Button presses and spoken phrases repeat the same way.
 - Fix: Give commands a short expiry, skip a retry when a newer command exists for the same entry, and do not retry non-idempotent actions after an ambiguous timeout. M; do it together with SRV2-01.
 
-## SRV2-03. Time-triggered scenarios are closed after 15 minutes, so their retry never happens and long runs are recorded as skipped
-
-- P2, bug, size S
-- Where: `sched/store/tick.rs:333-336`, `sched/store/tick.rs:134-162`, `sched/store/schedule.rs:720`, `k8s/manifests/scenario.yaml:73`
-- Problem: `advance_schedule` gives every kind except Task a 900 s ring window. When it ends, the scenario's leased FIRE becomes `SKIPPED ring_window_expired`. The scenario lease is 3600 s, so the documented retry before the first step cannot be delivered. A run with more than 15 minutes of delays executes, but its final ack is ignored and history shows it as skipped.
-- Fix: Treat `ScheduleKind::Scenario` like Task in `advance_schedule` (no ring window) and test both cases. S.
-
 ## SRV2-04. A stale or partial catalog turns a temporary HA outage into a permanent failure
 
 - P2, bug, size M
@@ -47,27 +40,6 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - Problem: The script sets replicas to 0 and copies the SQLite files. Flux reconciles the same Deployments every minute and can restore `replicas: 1` during the copy, after the "no pods" check, giving an inconsistent database copy. `DEPS` also omits ha-scenario, although the README says the ledger volumes are copied.
 - Evidence: plausible for the Flux race: the manifests set `replicas` and the script never suspends the Kustomization, but it was not run against a cluster. The missing ha-scenario volume is confirmed.
 - Fix: Suspend and resume the Kustomization inside the script's trap, or use SQLite's online backup. Add ha-scenario. S-M.
-
-## SRV2-07. A scenario whose one-shot trigger has fired cannot be edited or enabled again
-
-- P2, bug, size S
-- Where: `sched/store/scenario.rs:66-91`, `sched/store/scenario.rs:179-200`, `sched/store/scenario.rs:400`
-- Problem: Every update recomputes the next run of all triggers and rejects a ONCE date in the past. After a one-shot scenario runs, even changing its name fails with "one-shot date is in the past or does not exist", as does turning it off and on. The user must first change or remove the old trigger. The Android editor offers this trigger type.
-- Fix: Accept an unchanged past ONCE trigger as exhausted, and validate the date only for new or changed triggers. S.
-
-## SRV2-08. Cancelling a timer that has fired does not cancel its undelivered announcement
-
-- P2, bug, size S
-- Where: `sched/store/timer.rs:248-301`, `bridge/domain/plan.rs`
-- Problem: Cancelling a fired timer adds a STOP but leaves its pending or leased FIRE. The bridge skips STOP for timers. If HA or the bridge was unavailable when the timer fired, the cancelled timer is still announced once delivery recovers.
-- Fix: Mark an undelivered FIRE as SKIPPED in the cancel transaction, as closing an alarm occurrence does. S.
-
-## SRV2-09. An alarm turned off during snooze still rings
-
-- P2, bug, size S
-- Where: `sched/store/schedule.rs:370-431`, `projects/mobile/android/features/alarms/impl/src/main` (`AlarmActions.kt`, `AlarmsViewModel.kt:141`)
-- Problem: `set_schedule_enabled(false)` clears the next run but keeps the active occurrence and its snooze. A user who snoozes an alarm and then turns it off still hears it when the snooze ends.
-- Fix: When disabling, clear the snooze and close a snoozed occurrence. S.
 
 ## SRV2-10. A dead worker task leaves the executor pod healthy, while a scheduler outage restarts healthy executors
 

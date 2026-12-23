@@ -142,7 +142,7 @@ pub fn skip_pending_fire_events(
     skip_events(tx, source_id, 0, now_unix, detail, false)
 }
 
-fn skip_events(
+pub fn skip_events(
     tx: &Transaction<'_>,
     source_id: &str,
     occurrence: i64,

@@ -5,7 +5,7 @@ use crate::domain::{
     resource_id, validate_duration, validate_id, validate_idempotency_key, validate_label,
 };
 
-use super::event::{EventInsert, insert_event};
+use super::event::{EventInsert, insert_event, skip_fire_events};
 use super::{Store, StoreError};
 
 pub const TIMER_COLS: &str = "id, label, duration_seconds, remaining_seconds, due_unix,
@@ -252,6 +252,7 @@ impl Store {
             match timer.state {
                 TimerState::Cancelled => return Ok(timer),
                 TimerState::Fired => {
+                    skip_fire_events(tx, &timer.id, 0, now_unix, "cancelled")?;
                     insert_event(
                         tx,
                         EventInsert {
@@ -298,5 +299,47 @@ impl Store {
             )?;
             Ok(timer)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::AckOutcome;
+    use crate::store::Config;
+
+    const BASE: i64 = 1_767_268_800;
+
+    #[test]
+    fn cancelling_a_fired_timer_drops_its_undelivered_announcement() {
+        for leased in [false, true] {
+            let store = Store::open_in_memory(Config::default()).expect("store");
+            let timer = store.start_timer("tea", 60, "", BASE).expect("start");
+            let fired = BASE + 60;
+            store.tick(fired).expect("tick");
+            let mut fire = None;
+            if leased {
+                fire = store
+                    .list_due_events("ha-bridge", 60, 10, "home", fired)
+                    .expect("lease")
+                    .pop();
+                assert!(fire.is_some());
+            }
+            store.cancel_timer(&timer.id, fired + 1).expect("cancel");
+
+            let later = store
+                .list_due_events("ha-bridge", 60, 10, "home", fired + 120)
+                .expect("lease after cancel");
+            assert!(
+                later.iter().all(|event| event.action == EventAction::Stop),
+                "leased={leased}: {later:?}"
+            );
+            if let Some(fire) = fire {
+                let acked = store
+                    .ack_event(&fire.id, "ha-bridge", AckOutcome::Delivered, "", fired + 2)
+                    .expect("a late ack is accepted");
+                assert_eq!(acked.state, EventState::Skipped);
+            }
+        }
     }
 }

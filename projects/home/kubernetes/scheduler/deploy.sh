@@ -74,8 +74,6 @@ case "$ONLY" in
     for group in "${groups[@]}"; do
       case "$group" in
         scheduler) WANT_SCHEDULER=true ;;
-        # The bridge unit owns ha-control and ha-scenario as well: they share
-        # the HA executor code and are rolled together.
         ha-bridge) WANT_BRIDGE=true; WANT_CONTROL=true; WANT_SCENARIO=true ;;
         ha-control) WANT_CONTROL=true ;;
         ha-scenario) WANT_SCENARIO=true ;;
@@ -102,8 +100,6 @@ env_value() {
   home_deploy env get "$PRIVATE_ENV" "$1"
 }
 
-# Not named `bazel`: a function of that name would shadow the binary and
-# `command -v bazel` would find the function itself.
 bazel_bin() {
   if [[ -n "${BAZELISK:-}" ]]; then echo "$BAZELISK"; return; fi
   if type -P bazel >/dev/null 2>&1; then type -P bazel; return; fi
@@ -116,8 +112,6 @@ if [[ -z "${IMAGE_TAG:-}" ]]; then
   IMAGE_TAG=$(cd "$ROOT" && git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 fi
 
-# Plain variables instead of an associative array: macOS ships bash 3.2 and the
-# manual flow must run there too.
 IMAGE_REF_SCHEDULER=
 IMAGE_REF_HA_BRIDGE=
 IMAGE_REF_HA_CONTROL=
@@ -182,8 +176,6 @@ push_tag() {
       echo "pushing ${repo}:${tag} failed" >&2
       return 1
     }
-  # crane prints `digest: sha256:…` for a new upload and `existing manifest:
-  # …@sha256:…` when the registry already has it; both end with `repo@sha256:…`.
   pushed=$(printf '%s\n' "$out" | grep -oE 'sha256:[0-9a-f]{64}' | tail -1)
   if [[ -z "$pushed" ]]; then
     printf '%s\n' "$out" >&2
@@ -219,10 +211,6 @@ resolve_image() {
 
   if [[ "$PUSH_IMAGES" == 1 ]]; then
     repo="${IMAGE_REGISTRY}/${name}"
-    # Push the exact OCI manifest we built with `rules_oci`/crane. A `docker
-    # push` rewrites the manifest into Docker media types (and can add an
-    # attestation index), so the registry digest would not be the digest we
-    # built. Crane stores the bytes as-is: the tag digest must equal $digest.
     push_tag "$name" "$digest" "$IMAGE_TAG" || exit 1
     if [[ "$IMAGE_TAG" != develop ]]; then
       push_tag "$name" "$digest" develop || exit 1
@@ -233,8 +221,6 @@ resolve_image() {
       --out "$TMP_IMAGES/${name}.tar" >/dev/null
     remote_scp -q "$TMP_IMAGES/${name}.tar" "$NODE_SSH:/tmp/${name}-${IMAGE_TAG}.tar"
     remote_ssh "sudo -n k3s ctr -n k8s.io images import '/tmp/${name}-${IMAGE_TAG}.tar' >/dev/null && rm -f '/tmp/${name}-${IMAGE_TAG}.tar'"
-    # The manifest references the digest, so the containerd image record must
-    # carry exactly that digest as a name (no registry pull is attempted).
     remote_ssh "sudo -n k3s ctr -n k8s.io images tag '${IMAGE_REGISTRY}/${name}:${IMAGE_TAG}' '${IMAGE_REGISTRY}/${name}@${digest}' >/dev/null"
     echo "== image ${name}: imported into the node as ${IMAGE_REGISTRY}/${name}@${digest}"
   else
@@ -246,12 +232,9 @@ resolve_image() {
 
 TMP_IMAGES=$(mktemp -d)
 trap 'rm -rf "$TMP_IMAGES"' EXIT
-# Every image is always resolved: the manifests are rendered as one set and a
-# skipped workload (or the preflight Job) still needs a valid reference.
 for image in scheduler ha-bridge ha-control ha-scenario home-deploy; do
   resolve_image "$image"
 done
-# The rendered Job references the resolved preflight image by digest.
 PREFLIGHT_IMAGE=$(get_image_ref home-deploy)
 
 if [[ "$PUSH_ONLY" == 1 ]]; then
@@ -279,12 +262,9 @@ home_deploy render --unit scheduler --env "$PRIVATE_ENV" --out "$RENDER_DIR" \
   "$DIR/manifests/scenario.yaml" \
   "$DIR/manifests/preflight-job.yaml"
 
-# --- rollback bookkeeping ---------------------------------------------------
 rm -rf "$DEPLOY_STATE_DIR"
 mkdir -p "$DEPLOY_STATE_DIR"
 
-# The marker contract (.before.json / .absent / .applied) is owned by
-# `home-deploy state`, so a mixed run with an older deploy.sh stays safe.
 record_before() {
   home_deploy state record --state-dir "$DEPLOY_STATE_DIR" \
     --namespace "$NS" --name "$1" --kubectl "$KUBECTL"
@@ -294,10 +274,6 @@ mark_applied() {
   home_deploy state mark --state-dir "$DEPLOY_STATE_DIR" --name "$1"
 }
 
-# Replace the live Deployment with the rendered object instead of patching it.
-# A patch never removes a volume/volumeMount that an earlier ad-hoc change added;
-# a full replace converges the live spec to the manifest and prunes that drift.
-# Runtime mode/scaling that the manifest does not own is carried over explicitly.
 converge_deployment() {
   local name=$1 file=$2
   shift 2
@@ -313,8 +289,6 @@ for s in scheduler-auth ha-bridge-ha; do
     echo "  projects/home/kubernetes/external-secrets/deploy.sh" >&2
     exit 1
   fi
-  # An ExternalSecret that exists but is not Ready will not repair a deleted or
-  # drifted Secret, so fail before touching live workloads.
   if $KUBECTL -n "$NS" get externalsecret "$s" >/dev/null 2>&1; then
     synced=$($KUBECTL -n "$NS" get externalsecret "$s" \
       -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
@@ -358,8 +332,6 @@ if $WANT_CONTROL; then
   $KUBECTL apply -f "$RENDER_DIR/control-service.yaml"
 
   control_queue_pending() {
-    # Fail closed: --control-execute refuses when the dedicated control queue
-    # has pending or leased events. GetStatus only reports queues with backlog.
     local status total
     status=$(get_status)
     if ! printf '%s' "$status" | jq -e 'type == "object"' >/dev/null 2>&1; then
@@ -372,8 +344,6 @@ if $WANT_CONTROL; then
     fi
     if ! printf '%s' "$status" | jq -e \
       '(.queues | type) == "array" and (.queues | length) > 0' >/dev/null 2>&1; then
-      # GetStatus always reports the default queues; an empty/absent list means
-      # a malformed or stale response, not an empty control queue.
       echo "control preflight refused: GetStatus has no queues array" >&2
       return 1
     fi
@@ -396,7 +366,6 @@ if $WANT_CONTROL; then
     fi
     echo "control queue empty"
   }
-
 
   if [[ "$CONTROL_MODE" == "catalog" ]]; then
     echo "== ha-control -> catalog only (execution disabled)"
@@ -449,8 +418,6 @@ if $WANT_BRIDGE; then
     echo "== first install: applying ha-bridge at 0 replicas"
     $KUBECTL apply -f "$RENDER_DIR/bridge.yaml"
   else
-    # Preserve mode and replicas. The rendered image/annotation replace rolls the
-    # pod onto the new immutable image and also prunes any drifted spec fields.
     echo "== existing ha-bridge: preserving mode/replicas, converging build $BUILD_ID"
     converge_deployment ha-bridge "$RENDER_DIR/bridge.yaml" --preserve-env --preserve-replicas
     if [[ "$($KUBECTL -n "$NS" get deployment ha-bridge -o jsonpath='{.spec.replicas}')" != "0" ]]; then

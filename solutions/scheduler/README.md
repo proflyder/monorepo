@@ -84,6 +84,7 @@ The active occurrence is stored on the schedule (`active_occurrence_unix`,
   without disabling it: the pending `FIRE` of the skipped occurrence becomes
   `SKIPPED` (`detail=skipped`) and the active occurrence closes; one-shot and
   disabled schedules are rejected;
+- `CancelTimer` on a fired timer cancels its undelivered `FIRE`;
 - a second `Stop` in the same window is idempotent (same STOP event);
 - `Snooze` after `Stop` is `FAILED_PRECONDITION`;
 - snoozing again during a snooze wait is allowed;
@@ -91,8 +92,9 @@ The active occurrence is stored on the schedule (`active_occurrence_unix`,
   (ringing or pending snooze) close it with a durable STOP
   (`detail=rule_changed`) carrying the old label/payload and cancel that
   occurrence's pending `FIRE`; a `Stop` right after the edit is idempotent;
-- `SetScheduleEnabled(false)` does not close the window: STOP comes when
-  `RingWindow` ends;
+- `SetScheduleEnabled(false)` cancels a pending snooze and closes its
+  occurrence. While the alarm is ringing it does not close the window: STOP
+  comes when `RingWindow` ends;
 - snooze and stop never shift the recurrence.
 
 `DueEvent.action`: `FIRE` starts an occurrence, `STOP` stops the sound.
@@ -117,6 +119,9 @@ lifecycle, so expiry closes the ring, not just the state:
 - The window and snooze clear and the revision grows.
 - Reminders and timers get no global STOP (they have no safe shared stop);
   their pending `FIRE` is cancelled too.
+- For a scenario the window limits only the start. A `FIRE` nobody has leased is
+  skipped; a leased one is left to its executor, so a long run keeps its
+  outcome and an expired lease is delivered again.
 - `StopSchedule` within `RingWindow` after expiry is idempotent (replays the
   same STOP); `SnoozeSchedule` stays `FAILED_PRECONDITION`.
 - The expired occurrence's STOP never touches the next occurrence of the same
@@ -146,7 +151,9 @@ payload `{"scenario_id":"…","trigger_index":n}`, reusing tick, DST, missed
 grace, dedupe and the outbox. The event goes to queue `scenario` with
 `task_type=scenario.fire`. Update, delete and enable rebuild these rows in the
 same transaction as the definition: the active occurrence closes as with
-`rule_changed` and pending FIREs are cancelled. A disabled scenario keeps its
+`rule_changed`, a run that is still leased gets a STOP, and pending FIREs are
+cancelled. A one-shot trigger that has already passed stays in the definition
+and never fires again; only a new or changed one-shot date must be in the future. A disabled scenario keeps its
 rows with `enabled=0` and `next_due=0`; deleting the scenario deletes them.
 `RunScenario` queues a manual event (`{"scenario_id":…,"trigger":"manual"}`)
 on the same queue; a non-empty `idempotency_key` returns the same event.
