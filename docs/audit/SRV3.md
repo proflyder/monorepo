@@ -67,14 +67,6 @@ Base: `develop` at `db64ffd4`. Short paths are relative to
 - Problem: `Store::delete` removes the session row but leaves up to three `compaction.*.<session>` settings, which adds rows for each watch run and smoke probe. `SessionTable` has no removal, so those entries stay in memory until restart. Old `speaker-g<N>` sessions, `chat_*` completion sessions and the CLI session files on the volume are kept forever. The compaction sweep then lists all of these sessions every 15 minutes, may spend a model call on a speaker generation that will never be used again, and retries failed compactions with no backoff.
 - Fix: Delete the settings with the session, add `Runner::forget`, delete the previous speaker generation after a successful rotation, and give completion sessions an age limit. M.
 
-## SRV3-12. Rewriting the CLI settings file is not atomic and discards a file it cannot parse
-
-- P3, bug, size S
-- Where: `src/isolation.rs:225`, `src/isolation.rs:231`, `src/isolation.rs:234`, `src/login.rs:164`, `src/cli.rs:43`
-- Problem: `prepare` reads `.claude.json`, merges a few keys and overwrites it in place. It runs at start and also on every `/login` and `agent-host cli`, while live CLI processes use the same file. A change the CLI makes between the read and the write is lost. If the read catches a half-written file, parsing fails and the file is replaced with only the merged keys.
-- Evidence: plausible: the code path is confirmed and work has this file in `cli_config_files`. I did not reproduce the race or check how the CLI writes the file.
-- Fix: Skip the write when the merge changes nothing (the usual case), write to a temporary file and rename it, and return an error for an unparsable file. S.
-
 ## SRV3-13. Dead code and settings that do nothing
 
 - P3, dead-code, size S
