@@ -60,6 +60,7 @@ rust_test(
         "CARGO_BIN_EXE_code-index": "$(rootpath :code-index)",
     },
     lint_config = ":workspace_lints",
+    rustc_env_files = [":version_env"],
     deps = [
         "@crates//:serde_json",
         "@crates//:tempfile",
@@ -77,6 +78,7 @@ rust_test(
         "CARGO_BIN_EXE_code-index": "$(rootpath :code-index-linux-x86_64)",
     },
     lint_config = ":workspace_lints",
+    rustc_env_files = [":version_env"],
     tags = ["manual"],
     target_compatible_with = [
         "@platforms//cpu:x86_64",

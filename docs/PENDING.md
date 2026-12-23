@@ -83,9 +83,6 @@ improvements; P3 is acceptance and new work.
       shows listening during the 250 ms arbitration, but `want_duck` ignores it
       (`controller/logic.rs`, `voice.rs`), so music ducks only after the claim
       is won. Next: decide if ducking should start at the wake word, check live.
-- [ ] **`code-index doctor` prints the crate version.** It shows `0.1.0` while
-      `code-index --version` shows the release. Next: use `VERSION` from
-      `cli.rs` in `cli/checks.rs` with the next change of the tool.
 - [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
       "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
       стоп» in a wake word dialogue (goes to HA) and from the button (cancels
