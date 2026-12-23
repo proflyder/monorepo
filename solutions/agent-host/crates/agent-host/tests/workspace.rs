@@ -976,7 +976,7 @@ async fn overlay_restart_does_not_wait_forever_for_busy_turns() {
     );
     runtime.workspace().unwrap().sync().await.unwrap();
     let restart = runtime.restart_token();
-    let stop = tokio_util::sync::CancellationToken::new();
+    let stop = CancellationToken::new();
     let policy = runtime::RestartPolicy {
         poll: std::time::Duration::from_millis(10),
         wait_limit: std::time::Duration::from_millis(300),
@@ -1014,11 +1014,7 @@ async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
         poll: std::time::Duration::from_millis(10),
         wait_limit: std::time::Duration::from_secs(600),
     };
-    tokio::spawn(Arc::clone(&runtime).run(
-        || 0,
-        policy,
-        tokio_util::sync::CancellationToken::new(),
-    ));
+    tokio::spawn(Arc::clone(&runtime).run(|| 0, policy, CancellationToken::new()));
     tokio::time::timeout(std::time::Duration::from_secs(5), restart.cancelled())
         .await
         .expect("idle restart");

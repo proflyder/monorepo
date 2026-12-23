@@ -672,7 +672,7 @@ async fn delivery_with(api: &Arc<FakeApi>) -> TelegramDelivery {
 }
 
 fn digest_card(summary: &str) -> Card {
-    let item: agent_host::watch::Item = serde_json::from_value(json!({
+    let item: watch::Item = serde_json::from_value(json!({
         "key": "rm",
         "title": "Release <train> & builds",
         "verdict": "Needs review",
@@ -686,7 +686,7 @@ fn digest_card(summary: &str) -> Card {
     Card {
         watch: "digest".to_owned(),
         key: "rm".to_owned(),
-        text: agent_host::watch::card_text(&item, None),
+        text: watch::card_text(&item, None),
         actions: vec![("draft".to_owned(), "Draft a reply".to_owned())],
         reply_to: Some(7),
         view: home_chat::model::Card::default(),

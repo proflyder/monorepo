@@ -1184,10 +1184,10 @@ impl Watches {
             self.publish_header(id, false);
             return outcome;
         };
-        let mut cut = false;
-        if let Some(report) = &report {
-            cut = self.apply(watch, report, now, &mut outcome).await;
-        }
+        let cut = match &report {
+            Some(report) => self.apply(watch, report, now, &mut outcome).await,
+            None => false,
+        };
         if cut {
             failures.push(Failure::new(
                 FailureCode::Other,
