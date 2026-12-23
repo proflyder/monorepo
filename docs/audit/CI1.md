@@ -10,6 +10,7 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Where: `projects/station/pulsar/publish-oci.sh:119`, `projects/station/pulsar/publish-oci.sh:139`
 - Problem: `deploy-services.yml` rebuilds a native unit under its released version and passes `--replace`, but this script honours `--replace` only for `--tag`, not for `--version`. A Pulsar rebuild therefore stops with "already exists". This breaks the recovery path of decision 61.
 - Fix: S. Honour `--replace` for version tags. The change is under the Pulsar paths, so its merge is a Pulsar release.
+- Left open: the workflow half is fixed; the script is changed together with other Pulsar work, so that it costs one release.
 
 ## CI1-07. The no-comments check stops reading a file after a here-string or an indented YAML heredoc
 
@@ -17,3 +18,4 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Where: `platform/quality/no_comments.mjs:533`, `platform/quality/no_comments.mjs:597`, `platform/quality/no_comments.mjs:760`
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
+- Left open: the corrected check reports 83 comments in four deploy and publish scripts of other modules. It goes in after they are removed.
