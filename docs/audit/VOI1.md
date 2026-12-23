@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-12. «Удали заметку» deletes every match and reports success even when nothing matched
-
-- P2, bug, size S
-- Where: `HV/scripts.yaml:3333-3361`, `HV/intent_scripts.yaml` (`StationNoteDelete`)
-- Problem: The script removes all notes that contain the phrase, including completed ones it finds, with no confirmation or count. «Удали заметку про молоко» with three such notes deletes three. The answer is a fixed «Заметка удалена.», also when no note matched.
-- Fix: Return `ok`, `not_found` or `ambiguous` as `schedule_reminder_delete` does, delete only a single match, and speak the result. S
-
 ## VOI1-13. About 1,080 lines of schedule scripts have no caller
 
 - P2, dead-code, size M

@@ -481,11 +481,14 @@ StationNoteSearch:
 
 StationNoteDelete:
   speech:
-    text: "Заметка удалена."
+    text: "{{ action_response.text if action_response is mapping else 'Не удалось удалить заметку.' }}"
   action:
     - service: script.schedule_note_delete
       data:
         query: "{{ query }}"
+      response_variable: note_result
+    - stop: "station_note_delete"
+      response_variable: note_result
 
 KompOn:
   speech:

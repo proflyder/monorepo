@@ -359,13 +359,8 @@ Voice operations:
   active. With no ring and "not found" from the scheduler it stops only the
   music and says so. Speech distinguishes success, local stop, "no longer
   active" and API error.
-- Update: data from `ListSchedules`, then `UpdateSchedule` with
-  `expectedRevision`; on `ABORTED` it asks to repeat and never overwrites
-  blindly.
-- Idempotency: `CreateSchedule`/`StartTimer` get a key fixed once in
-  `variables` (`ha:alarm|timer|reminder:<timestamp with microseconds>-<random>`)
-  and reuse it only for the same request. HA does not expose `context` in
-  script `variables`, so the key cannot come from `context.id`.
+- Delete a note: an exact text wins, several matches delete nothing and are read
+  out; completed notes are ignored.
 
 The `/assistant-schedules` dashboard («Помощник», "Assistant") has no forms or
 editors for alarms, timers and reminders: they would be parallel writers. Those

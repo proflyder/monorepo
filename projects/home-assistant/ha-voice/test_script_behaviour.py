@@ -214,6 +214,42 @@ class KompTests(unittest.TestCase):
             self.assertEqual(home.calls, [])
 
 
+class NoteDeleteTests(unittest.TestCase):
+    def delete(self, query: str, *summaries: str) -> tuple[str, list[str]]:
+        home = Home(SCRIPTS, {})
+        home.responses["todo.get_items"] = {
+            "todo.notes": {
+                "items": [
+                    {"uid": f"uid-{index}", "summary": summary, "description": "note"}
+                    for index, summary in enumerate(summaries)
+                ]
+            }
+        }
+        text = home.intent(INTENTS["StationNoteDelete"], {"query": query})
+        listed = next(data for service, data in home.calls if service == "todo.get_items")
+        self.assertEqual(listed["status"], "needs_action")
+        return text, [data["item"] for service, data in home.calls if service == "todo.remove_item"]
+
+    def test_a_single_match_is_deleted_and_named(self):
+        self.assertEqual(
+            self.delete("молоко", "Купить молоко", "Позвонить"), ("Заметка «Купить молоко» удалена.", ["uid-0"])
+        )
+
+    def test_nothing_is_reported_as_deleted_without_a_match(self):
+        self.assertEqual(self.delete("хлеб", "Купить молоко"), ("Такой заметки нет.", []))
+
+    def test_several_matches_delete_nothing(self):
+        text, removed = self.delete("молоко", "Купить молоко", "Вернуть молоко")
+        self.assertEqual(removed, [])
+        self.assertEqual(
+            text,
+            "Подходят несколько заметок: Купить молоко; Вернуть молоко. Скажите точнее, какую удалить.",
+        )
+
+    def test_an_exact_text_wins_over_partial_matches(self):
+        self.assertEqual(self.delete("молоко", "Купить молоко", "Молоко")[1], ["uid-1"])
+
+
 class WatchdogTests(unittest.TestCase):
     def test_the_watchdog_outlasts_the_longest_allowed_speech(self):
         trigger = automation("assist_satellite_responding_watchdog")["trigger"][0]

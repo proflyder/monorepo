@@ -3346,6 +3346,7 @@ schedule_note_search:
 
 schedule_note_delete:
   alias: "Schedules: delete note"
+  description: "Deletes one open note. An exact text wins; several matches delete nothing."
   mode: single
   fields:
     query:
@@ -3354,22 +3355,98 @@ schedule_note_delete:
     - service: todo.get_items
       target:
         entity_id: todo.notes
+      data:
+        status: needs_action
       response_variable: note_data
     - variables:
-        rows: >-
-          {% set q = query | string | lower %}
-          {% set ns = namespace(rows=[]) %}
-          {% for item in note_data.get('todo.notes', {}).get('items', []) %}
-            {% if q in item.summary | lower or q in (item.description | default('')) | lower %}
-              {% set ns.rows = ns.rows + [item.uid] %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.rows }}
-    - repeat:
-        for_each: "{{ rows }}"
-        sequence:
-          - service: todo.remove_item
-            target:
-              entity_id: todo.notes
-            data:
-              item: "{{ repeat.item }}"
+        note_rows: >-
+          {%- set q = query | string | trim | lower -%}
+          {%- set ns = namespace(exact=[], loose=[]) -%}
+          {%- for item in note_data.get('todo.notes', {}).get('items', []) -%}
+            {%- if q != '' and item.summary | trim | lower == q -%}
+              {%- set ns.exact = ns.exact + [item] -%}
+            {%- elif q != '' and (q in item.summary | lower or q in (item.description | default('', true)) | lower) -%}
+              {%- set ns.loose = ns.loose + [item] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.exact if ns.exact | length > 0 else ns.loose }}
+    - if:
+        - condition: template
+          value_template: "{{ note_rows | length == 1 }}"
+      then:
+        - service: todo.remove_item
+          target:
+            entity_id: todo.notes
+          data:
+            item: "{{ note_rows[0].uid }}"
+    - variables:
+        note_result: >-
+          {{ {'status': 'ok', 'text': 'Заметка «' ~ note_rows[0].summary ~ '» удалена.'}
+             if note_rows | length == 1
+             else ({'status': 'not_found', 'text': 'Такой заметки нет.'}
+                   if note_rows | length == 0
+                   else {'status': 'ambiguous',
+                         'text': 'Подходят несколько заметок: ' ~ (note_rows[:3] | map(attribute='summary') | join('; ')) ~ '. Скажите точнее, какую удалить.'}) }}
+    - stop: "schedule_note_delete"
+      response_variable: note_result
+
+assistant_time_route:
+  alias: "Assistant: hand over a time phrase"
+  description: >-
+    Sends the phrase to the assistant and returns its reply for the local intent.
+    A local intent cannot keep the microphone open, so a reply that expects an
+    answer is spoken by assistant_follow_up instead and the returned text is empty.
+  mode: parallel
+  max: 5
+  fields:
+    text:
+      required: true
+  sequence:
+    - service: conversation.process
+      data:
+        agent_id: conversation.assistant
+        language: ru
+        text: "{{ text | trim }}"
+      response_variable: route_reply
+    - variables:
+        route_speech: >-
+          {{ route_reply.get('response', {}).get('speech', {}).get('plain', {}).get('speech')
+             or 'Не удалось передать запрос агенту.' }}
+        route_asks: >-
+          {{ route_reply.get('continue_conversation', false)
+             and is_state('assist_satellite.iandeks_stantsiia_midi_assist_satellite', 'processing') }}
+    - if:
+        - condition: template
+          value_template: "{{ route_asks }}"
+      then:
+        - service: script.turn_on
+          target:
+            entity_id: script.assistant_follow_up
+          data:
+            variables:
+              question: "{{ route_speech }}"
+              request: "{{ text | trim }}"
+    - variables:
+        route_result: "{{ {'text': '' if route_asks else route_speech} }}"
+    - stop: "assistant_time_route"
+      response_variable: route_result
+
+assistant_follow_up:
+  alias: "Assistant: ask a question and listen"
+  mode: restart
+  fields:
+    question:
+      required: true
+    request:
+      required: true
+  sequence:
+    - wait_template: "{{ is_state('assist_satellite.iandeks_stantsiia_midi_assist_satellite', 'idle') }}"
+      timeout: "00:00:10"
+      continue_on_timeout: true
+    - service: assist_satellite.start_conversation
+      target:
+        entity_id: assist_satellite.iandeks_stantsiia_midi_assist_satellite
+      data:
+        start_message: "{{ question }}"
+        preannounce: false
+        extra_system_prompt: "Пользователь сказал: «{{ request }}». Ты спросил: «{{ question }}». Следующая фраза пользователя — ответ на этот вопрос."
