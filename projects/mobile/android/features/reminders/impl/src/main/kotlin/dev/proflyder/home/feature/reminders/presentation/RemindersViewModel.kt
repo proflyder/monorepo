@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.onEach
 internal data class RemindersUiState(
     val load: ListLoadState = ListLoadState(),
     val reminders: List<Schedule> = emptyList(),
-    val busyId: String? = null,
 )
 
 internal sealed interface RemindersIntent {
@@ -48,11 +47,7 @@ internal sealed interface RemindersEvent {
 internal class RemindersViewModel(
     private val repository: ReminderRepository,
 ) : StateViewModel<RemindersUiState, RemindersIntent, RemindersEvent>(RemindersUiState()) {
-    private val actions = ExclusiveActions(
-        scope = viewModelScope,
-        onBusy = { id -> updateState { copy(busyId = id) } },
-        onFailure = { emit(RemindersEvent.Failure(it)) },
-    )
+    private val actions = ExclusiveActions(viewModelScope) { emit(RemindersEvent.Failure(it)) }
 
     init {
         combine(repository.items, repository.load, ::onStore).launchIn(viewModelScope)

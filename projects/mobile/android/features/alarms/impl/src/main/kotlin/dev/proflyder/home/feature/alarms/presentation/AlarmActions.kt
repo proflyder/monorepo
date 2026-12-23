@@ -19,9 +19,9 @@ import dev.proflyder.home.feature.alarms.AlarmDisableChoice
 import dev.proflyder.home.feature.alarms.AlarmRepository
 import dev.proflyder.home.feature.alarms.alarmDisableChoice
 import dev.proflyder.home.feature.alarms.di.AlarmsFeatureScope
+import dev.proflyder.home.feature.alarms.domain.RestoreAlarm
 import dev.proflyder.home.feature.alarms.domain.SnoozeAlarm
 import dev.proflyder.home.feature.alarms.impl.R
-import dev.proflyder.home.feature.alarms.toAlarmDraft
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -35,6 +35,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 
 internal object AlarmsFlow : FlowKey("alarms")
 
@@ -56,17 +57,19 @@ internal sealed interface AlarmActionEvent {
     data class Scheduled(val now: Instant, val trigger: Instant) : AlarmActionEvent, DeliveredWhenStarted
 }
 
+internal data class DeletedAlarm(val alarm: Schedule, val restoreKey: String, val failure: RemoteFailure? = null)
+
 internal class AlarmActions(
     private val repository: AlarmRepository,
     private val snoozeAlarm: SnoozeAlarm,
-    scope: CoroutineScope,
+    private val restoreAlarm: RestoreAlarm,
+    private val scope: CoroutineScope,
     private val emit: (AlarmActionEvent) -> Unit,
-    onBusy: (Boolean) -> Unit,
-    private val undo: UndoWindow<Schedule>? = null,
+    private val undo: UndoWindow<DeletedAlarm>? = null,
     private val now: () -> Instant = Instant::now,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
-    private val runner = ExclusiveActions(scope, { key -> onBusy(key != null) }) { emit(AlarmActionEvent.Failure(it)) }
+    private val runner = ExclusiveActions(scope) { emit(AlarmActionEvent.Failure(it)) }
 
     fun handle(intent: AlarmActionIntent) {
         when (intent) {
@@ -74,7 +77,7 @@ internal class AlarmActions(
             is AlarmActionIntent.SkipOnce -> run(intent.id) { repository.skipNextOccurrence(it) }
             is AlarmActionIntent.TurnOff -> run(intent.id) { repository.setEnabled(it, false) }
             is AlarmActionIntent.Snooze -> run(intent.id) { snoozeAlarm(it) }
-            is AlarmActionIntent.Stop -> run(intent.id) { repository.stop(it) }
+            is AlarmActionIntent.Stop -> runner.run("${intent.id}/stop", { repository.stop(intent.id) }) { }
             is AlarmActionIntent.RequestDelete -> emit(AlarmActionEvent.ConfirmDelete(intent.id))
             is AlarmActionIntent.Delete -> delete(intent.id)
             AlarmActionIntent.Undo -> restore()
@@ -97,42 +100,39 @@ internal class AlarmActions(
 
     private fun delete(id: String) {
         val alarm = repository[id] ?: return
-        runner.run(id, { repository.delete(id) }) { undo?.open(alarm) }
+        runner.run(id, { repository.delete(id) }) { undo?.open(DeletedAlarm(alarm, UUID.randomUUID().toString())) }
     }
 
     private fun restore() {
-        val alarm = undo?.take() ?: return
-        runner.run(RESTORE, { repository.create(alarm.toAlarmDraft(), UUID.randomUUID().toString()) }) { }
+        val deleted = undo?.take() ?: return
+        scope.launch {
+            val result = restoreAlarm(deleted.alarm, deleted.restoreKey)
+            if (result is Outcome.Failure) undo.open(deleted.copy(failure = result.failure))
+        }
     }
 
     private fun run(id: String, action: suspend (String) -> Outcome<Schedule>) {
         runner.run(id, { action(id) }) { }
     }
-
-    private companion object {
-        const val RESTORE = "restore"
-    }
 }
 
 internal data class AlarmActionsState(
-    val busy: Boolean = false,
-    val undo: Schedule? = null,
+    val undo: DeletedAlarm? = null,
 )
 
 internal class AlarmsActionsViewModel(
     repository: AlarmRepository,
     snoozeAlarm: SnoozeAlarm,
+    restoreAlarm: RestoreAlarm,
 ) : StateViewModel<AlarmActionsState, AlarmActionIntent, AlarmActionEvent>(AlarmActionsState()) {
-    private val window = UndoWindow<Schedule>(viewModelScope)
-    private val actions = AlarmActions(repository, snoozeAlarm, viewModelScope, ::emit, ::onBusy, window)
+    private val window = UndoWindow<DeletedAlarm>(viewModelScope)
+    private val actions = AlarmActions(repository, snoozeAlarm, restoreAlarm, viewModelScope, ::emit, window)
 
     init {
         window.pending.onEach { updateState { copy(undo = it) } }.launchIn(viewModelScope)
     }
 
     override fun handle(intent: AlarmActionIntent) = actions.handle(intent)
-
-    private fun onBusy(busy: Boolean) = updateState { copy(busy = busy) }
 }
 
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModelSource>())
@@ -141,7 +141,7 @@ internal class AlarmsActionsViewModel(
 class AlarmsActionsViewModelSource internal constructor(
     private val scope: AlarmsFeatureScope,
 ) : ViewModelSource {
-    override fun create(): ViewModel = scope.viewModel { AlarmsActionsViewModel(it.repository, it.snoozeAlarm) }
+    override fun create(): ViewModel = scope.viewModel { AlarmsActionsViewModel(it.repository, it.snoozeAlarm, it.restoreAlarm) }
 }
 
 internal class AlarmPrompts(

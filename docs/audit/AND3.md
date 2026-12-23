@@ -11,20 +11,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: A new alarm opened at 23:30 defaults to 00:00 today, the "+60 min" button at 23:30 gives 00:30 today, and picking 07:00 at 22:00 stays on today. A new reminder defaults to 09:00 today, which is in the past for most of the day. Client validation compares only dates, so the server rejects the save and the user sees "The server rejected the request." with no hint about the date.
 - Fix: Make the helpers return a `LocalDateTime` and set the date with the time; move a past time to tomorrow unless the user picked the date; compare date and time in both validators and return `Field.DATE`. M.
 
-## AND3-05. A second action during a running request is dropped without a message
-
-- P2, bug, size M
-- Where: `projects/mobile/android/core/presentation/…/ExclusiveActions.kt` (`runAll`), `alarms/impl/…/alarms/presentation/AlarmActions.kt:69`, `reminders/impl/…/reminders/presentation/RemindersViewModel.kt:53`, `timers/impl/…/timers/presentation/TimersViewModel.kt:76`
-- Problem: Each ViewModel has one `ExclusiveActions` for all items, and `runAll` returns silently when busy. While a toggle of alarm A waits for the network, Stop or Snooze on alarm B does nothing and shows nothing. The route gate alone can hold a request for up to 20 s. The `busyId` and `busy` state meant to show this is written in reminders, timers and `AlarmActionsState` but never rendered.
-- Fix: Lock by item id instead of globally, always accept Stop, and either render the busy state or remove it. M.
-
-## AND3-06. Undo of a deleted alarm can lose the alarm
-
-- P2, bug, size M
-- Where: `alarms/impl/…/alarms/presentation/AlarmActions.kt:103`
-- Problem: `restore()` takes the alarm out of the undo window before it sends the create request. If the request fails, or another action is running and `ExclusiveActions` drops the call, the alarm is gone and Undo is no longer offered. Each attempt has a new idempotency key, so a create that timed out after it was applied cannot be retried safely. A restored alarm also loses its skipped occurrence.
-- Fix: Keep the alarm and one key until the create succeeds, and reopen the window on failure or when busy. S. Keeping the skip needs a server-side restore or a delayed delete. M.
-
 ## AND3-07. An editor restored after process death does not follow its item
 
 - P2, bug, size S

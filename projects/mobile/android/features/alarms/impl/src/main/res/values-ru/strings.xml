@@ -50,6 +50,7 @@
     <string name="alarms_tomorrow">завтра %1$s</string>
     <string name="alarms_saved">Будильник сохранён</string>
     <string name="alarms_deleted">Будильник удалён</string>
+    <string name="alarms_restore_failed">Будильник не восстановлен. %1$s</string>
     <string name="alarms_upcoming_today">сегодня</string>
     <string name="alarms_upcoming_tomorrow">завтра</string>
     <string name="alarms_upcoming_ringing">Звонит</string>

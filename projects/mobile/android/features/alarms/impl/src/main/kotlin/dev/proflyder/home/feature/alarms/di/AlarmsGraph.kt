@@ -8,6 +8,7 @@ import dev.proflyder.home.feature.alarms.data.AlarmRemote
 import dev.proflyder.home.feature.alarms.data.ConnectAlarmRemote
 import dev.proflyder.home.feature.alarms.data.StoreAlarmRepository
 import dev.proflyder.home.feature.alarms.domain.SaveAlarm
+import dev.proflyder.home.feature.alarms.domain.RestoreAlarm
 import dev.proflyder.home.feature.alarms.domain.SnoozeAlarm
 import dev.proflyder.home.feature.alarms.AlarmsScope
 import dev.zacsweers.metro.AppScope
@@ -24,6 +25,7 @@ interface AlarmsGraph {
     val repository: AlarmRepository
     val saveAlarm: SaveAlarm
     val snoozeAlarm: SnoozeAlarm
+    val restoreAlarm: RestoreAlarm
 
     @ContributesTo(AppScope::class)
     @GraphExtension.Factory
