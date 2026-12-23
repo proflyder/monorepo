@@ -373,6 +373,56 @@ export function planPackageCleanup(
   };
 }
 
+const MANIFEST_TYPES = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
+
+async function registryJson(fetchImpl, url, headers) {
+  const response = await fetchImpl(url, { headers });
+  if (!response.ok) {
+    throw new Error(`GET ${url}: HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function indexChildren({ fetchImpl, token, owner, packageName, digests }) {
+  const repository = `${owner}/${packageName}`;
+  const { token: bearer } = await registryJson(
+    fetchImpl,
+    `https://ghcr.io/token?service=ghcr.io&scope=repository:${repository}:pull`,
+    { Authorization: `Basic ${Buffer.from(`${owner}:${token}`).toString("base64")}` },
+  );
+  const children = [];
+  for (const digest of digests) {
+    const manifest = await registryJson(
+      fetchImpl,
+      `https://ghcr.io/v2/${repository}/manifests/${digest}`,
+      { Authorization: `Bearer ${bearer}`, Accept: MANIFEST_TYPES },
+    );
+    for (const child of manifest.manifests ?? []) {
+      children.push({ digest: child.digest, reason: `listed by kept index ${digest}` });
+    }
+  }
+  return children;
+}
+
+export async function planWithIndexes(versions, options, readChildren) {
+  const plan = planPackageCleanup(versions, options);
+  if (!plan.delete.some((item) => !item.tags.length)) {
+    return plan;
+  }
+  const digests = new Map(versions.map((version) => [version.id, digestOf(version)]));
+  const kept = plan.keep.filter((item) => item.tags.length).map((item) => digests.get(item.id));
+  const children = await readChildren(kept.filter(Boolean));
+  return planPackageCleanup(versions, {
+    ...options,
+    protectedDigests: [...(options.protectedDigests ?? []), ...children],
+  });
+}
+
 export function normalizeApiVersion(version) {
   return {
     id: version.id,
@@ -458,6 +508,7 @@ export async function runGithubScript({
   github,
   context,
   env = process.env,
+  fetchImpl = fetch,
   policiesText = fs.readFileSync(path.join(env.GITHUB_WORKSPACE || ".", IMAGE_POLICIES_PATH), "utf8"),
 }) {
   const dryRun = String(env.DRY_RUN || "false") === "true";
@@ -498,10 +549,15 @@ export async function runGithubScript({
       }
       throw error;
     }
-    const plan = planPackageCleanup(versions, {
-      protectedDigests: pins.get(packageName) || [],
-      policyPatterns: policies.get(packageName) || [],
-    });
+    const plan = await planWithIndexes(
+      versions,
+      {
+        protectedDigests: pins.get(packageName) || [],
+        policyPatterns: policies.get(packageName) || [],
+      },
+      (digests) =>
+        indexChildren({ fetchImpl, token: env.REGISTRY_TOKEN, owner, packageName, digests }),
+    );
     core.info(
       `${packageName}: ${versions.length} version(s), ${plan.delete.length} to delete, ` +
         `${plan.keep.length} to keep`,

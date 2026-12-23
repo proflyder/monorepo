@@ -37,6 +37,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          REGISTRY_TOKEN: ${{ secrets.GHCR_CLEANUP_TOKEN || github.token }}
           TOKEN_SOURCE: ${{ secrets.GHCR_CLEANUP_TOKEN != '' && 'GHCR_CLEANUP_TOKEN' || 'github.token' }}
         with:
           github-token: ${{ secrets.GHCR_CLEANUP_TOKEN || github.token }}

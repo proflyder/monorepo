@@ -381,6 +381,9 @@ the highest tag of each `ImagePolicy`
 `GHCR_CLEANUP_TOKEN` secret for deletion; `fad` needs the Firebase App
 Distribution Admin role on the service account and the OpenBao OIDC role
 `android-cleanup` (`configure.py`, applied by `mise run admin:openbao-bootstrap`).
+Attestations are untagged versions behind a `sha256-...` index, so the cleanup
+reads the kept indexes from the registry and keeps what they list; an unreadable
+index stops the run.
 
 ## Reboot
 
