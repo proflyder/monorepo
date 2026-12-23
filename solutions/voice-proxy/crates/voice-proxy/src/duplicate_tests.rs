@@ -126,9 +126,13 @@ fn proxy(upstream: &str, router: Option<Arc<VoiceRouter>>) -> Router {
 }
 
 async fn say(proxy: &str, stream: bool) -> reqwest::Response {
+    say_text(proxy, "turn on the light", stream).await
+}
+
+async fn say_text(proxy: &str, text: &str, stream: bool) -> reqwest::Response {
     let body = serde_json::json!({
         "stream": stream,
-        "messages": [{"role": "user", "content": "turn on the light"}],
+        "messages": [{"role": "user", "content": text}],
     });
     reqwest::Client::new()
         .post(format!("{proxy}/v1/chat/completions"))
@@ -147,6 +151,10 @@ struct Heard {
 }
 
 async fn say_with_fault(profile: &'static str, fault: Fault) -> Heard {
+    hear(profile, "turn on the light", fault).await
+}
+
+async fn hear(profile: &'static str, text: &str, fault: Fault) -> Heard {
     let assistant_hits = Hits::default();
     let counted = Arc::clone(&assistant_hits);
     let assistant = serve(Router::new().route(
@@ -182,7 +190,7 @@ async fn say_with_fault(profile: &'static str, fault: Fault) -> Heard {
         None,
     ));
     let proxy = serve(proxy(&assistant, Some(Arc::clone(&router)))).await;
-    let response = say(&proxy, false).await;
+    let response = say_text(&proxy, text, false).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[SHOULD_RETRY], "false");
     let body: serde_json::Value =
@@ -253,4 +261,17 @@ async fn the_client_may_repeat_a_phrase_only_when_the_assistant_was_never_reache
             assert_eq!(response.headers()[SHOULD_RETRY], retry, "stream={stream}");
         }
     }
+}
+
+#[tokio::test]
+async fn the_deploy_smoke_phrase_never_reaches_the_gateway() {
+    let heard = hear(
+        "personal",
+        crate::domain::probe::SMOKE_PHRASE,
+        Fault::WrongShape,
+    )
+    .await;
+    assert_eq!(heard.speech, "ok");
+    assert_eq!(heard.assistant_calls, 1);
+    assert_eq!(heard.gateway_calls, 0);
 }

@@ -133,13 +133,19 @@ StationVolumeDown:
                 volume_level: "{{ [current_pct - (step | default(10) | int(10)), 0] | max / 100 }}"
 StationVolumeSet:
   speech:
-    text: "Громкость {{ level if level is defined else ((percent | int(10)) / 10) | round | int }}"
+    text: >-
+      {% if level is defined %}Громкость {{ level }}
+      {% else %}
+      {% set value = percent | int(10) %}
+      {% set last = value % 10 %}
+      {% set ending = 'ов' if value % 100 in [11, 12, 13, 14] or last in [0, 5, 6, 7, 8, 9] else ('' if last == 1 else 'а') %}
+      Громкость {{ value }} процент{{ ending }}
+      {% endif %}
   action:
     - variables:
-        volume_raw: "{{ level | string | lower if level is defined else (((percent | int(10)) / 10) | round | int) | string }}"
-        volume_number: "{{ {'один': 1, 'одна': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8, 'девять': 9, 'десять': 10}.get(volume_raw, volume_raw | int(1)) | int(1) }}"
-        volume_level: "{{ ([([volume_number, 1] | max), 10] | min) / 10 }}"
-        spotify_percent: "{{ ([([volume_number, 1] | max), 10] | min) * 10 }}"
+        volume_percent: >-
+          {% if level is defined %}{{ ([([level | int(1), 1] | max), 10] | min) * 10 }}
+          {% else %}{{ [([percent | int(10), 0] | max), 100] | min }}{% endif %}
     - choose:
         - conditions:
             - condition: template
@@ -147,7 +153,7 @@ StationVolumeSet:
           sequence:
             - service: script.spotify_connect_set_volume
               data:
-                volume_percent: "{{ spotify_percent }}"
+                volume_percent: "{{ volume_percent }}"
         - conditions:
             - condition: template
               value_template: "{{ true }}"
@@ -156,7 +162,7 @@ StationVolumeSet:
               target:
                 entity_id: media_player.iandeks_stantsiia_midi
               data:
-                volume_level: "{{ volume_level }}"
+                volume_level: "{{ volume_percent / 100 }}"
 StationVolumeThreeAsr:
   speech:
     text: "Громкость 3"
@@ -257,22 +263,16 @@ StationMusicRouteMA:
 StationTimeRouteAlarm:
   speech: &time_route_speech
     text: >-
-      {% set result = action_response if action_response is mapping else {} %}
-      {% set response = result.get('response', result) if result is mapping else {} %}
-      {% set speech = response.get('speech', {}) if response is mapping else {} %}
-      {% set plain = speech.get('plain', {}) if speech is mapping else {} %}
-      {{ plain.get('speech') if plain is mapping and plain.get('speech') else 'Не удалось передать запрос агенту.' }}
+      {{ action_response.text if action_response is mapping else 'Не удалось передать запрос агенту.' }}
   action:
     - variables:
         route_text: "{{ command | default('') }} будильник {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteTimer:
   speech: *time_route_speech
@@ -280,56 +280,48 @@ StationTimeRouteTimer:
     - variables:
         route_text: >-
           {% if form | default('') == 'adjust' %}{{ command | default('') }} {{ time_phrase | default('') }} к таймеру {{ timer_target | default('') }}{% else %}{{ command | default('') }} таймер {{ time_phrase | default('') }}{% endif %}
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteReminder:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "{{ command | default('') }} напоминание {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteWake:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "разбуди меня {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteRemind:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "напомни мне {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationMusicPlayQuery:
   speech:
@@ -481,19 +473,22 @@ StationNoteSearch:
 
 StationNoteDelete:
   speech:
-    text: "Заметка удалена."
+    text: "{{ action_response.text if action_response is mapping else 'Не удалось удалить заметку.' }}"
   action:
     - service: script.schedule_note_delete
       data:
         query: "{{ query }}"
+      response_variable: note_result
+    - stop: "station_note_delete"
+      response_variable: note_result
 
 KompOn:
   speech:
     text: >-
-      {% set off_at = states('input_datetime.komp_off_requested') %}
-      {% set going_off = off_at not in ['', 'unknown', 'unavailable', 'None']
-         and (as_timestamp(now()) - as_timestamp(off_at)) < 300 %}
-      {% if is_state('binary_sensor.komp_v_seti', 'on') and not going_off %}
+      {% set result = action_response.get('result') if action_response is mapping else 'starting' %}
+      {% if result == 'cancelled' %}
+      Отменил выключение компа.
+      {% elif result == 'already_on' %}
       Комп уже включён.
       {% else %}
       Включаю комп. Он загрузится примерно за минуту.
@@ -501,45 +496,52 @@ KompOn:
   action:
     - variables:
         off_requested_at: "{{ states('input_datetime.komp_off_requested') }}"
-        komp_going_off: >-
-          {{ off_requested_at not in ['', 'unknown', 'unavailable', 'None']
-             and (as_timestamp(now()) - as_timestamp(off_requested_at)) < 300 }}
+        off_age: >-
+          {{ (as_timestamp(now()) - as_timestamp(off_requested_at))
+             if off_requested_at not in ['', 'unknown', 'unavailable', 'None'] else 86400 }}
+        komp_result: >-
+          {{ {'result': 'starting' if not is_state('binary_sensor.komp_v_seti', 'on')
+              else ('cancelled' if off_age < 60
+                    else ('starting' if off_age < 300 else 'already_on'))} }}
     - if:
         - condition: template
-          value_template: >-
-            {{ komp_going_off
-               or not is_state('binary_sensor.komp_v_seti', 'on') }}
+          value_template: "{{ komp_result.result != 'already_on' }}"
       then:
         - service: switch.turn_on
           target:
             entity_id: switch.komp
+    - stop: "komp_on"
+      response_variable: komp_result
 
 KompOff:
   speech:
     text: >-
-      {% set off_at = states('input_datetime.komp_off_requested') %}
-      {% set pending = off_at not in ['', 'unknown', 'unavailable', 'None']
-         and (as_timestamp(now()) - as_timestamp(off_at)) < 120 %}
-      {% if pending %}
+      {% set result = action_response.get('result') if action_response is mapping else '' %}
+      {% if result == 'pending' %}
       Комп уже выключается.
-      {% elif is_state('binary_sensor.komp_v_seti', 'on') %}
+      {% elif result == 'requested' %}
       Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.
-      {% else %}
+      {% elif result == 'already_off' %}
       Комп уже выключен.
+      {% else %}
+      Не удалось выключить комп.
       {% endif %}
   action:
     - variables:
         off_requested_at: "{{ states('input_datetime.komp_off_requested') }}"
-        komp_off_pending: >-
-          {{ off_requested_at not in ['', 'unknown', 'unavailable', 'None']
-             and (as_timestamp(now()) - as_timestamp(off_requested_at)) < 120 }}
+        off_age: >-
+          {{ (as_timestamp(now()) - as_timestamp(off_requested_at))
+             if off_requested_at not in ['', 'unknown', 'unavailable', 'None'] else 86400 }}
+        komp_result: >-
+          {{ {'result': 'pending' if off_age < 120
+              else ('requested' if is_state('binary_sensor.komp_v_seti', 'on') else 'already_off')} }}
     - if:
         - condition: template
-          value_template: >-
-            {{ not komp_off_pending
-               and is_state('binary_sensor.komp_v_seti', 'on') }}
+          value_template: "{{ komp_result.result == 'requested' }}"
       then:
         - service: script.komp_shutdown
+    - stop: "komp_off"
+      response_variable: komp_result
 
 KompCancelOff:
   speech:

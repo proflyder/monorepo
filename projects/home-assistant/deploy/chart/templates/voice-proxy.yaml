@@ -38,6 +38,10 @@ spec:
             - {name: VOICE_PROXY_PORT, value: {{ $voice.port | quote }}}
             - {name: VOICE_HA_URL, value: {{ required "voiceProxy.haUrl required" $voice.haUrl | quote }}}
             - {name: VOICE_HA_TOKEN_FILE, value: /run/secrets/ha/token}
+            - {name: VOICE_PROFILE_ENTITY, value: {{ $voice.entities.profile | quote }}}
+            - {name: VOICE_SATELLITE, value: {{ $voice.entities.satellite | quote }}}
+            - {name: VOICE_MEDIA_PLAYER, value: {{ $voice.entities.mediaPlayer | quote }}}
+            - {name: VOICE_ANNOUNCE_SCRIPT, value: {{ $voice.entities.announceScript | quote }}}
             - {name: VOICE_GATEWAY_URL, value: {{ $voice.gatewayUrl | quote }}}
             - {name: VOICE_GATEWAY_TOKEN_FILE, value: /run/secrets/voice-gateway/token}
             - {name: VOICE_SCHEDULER_URL, value: {{ $voice.schedulerUrl | quote }}}

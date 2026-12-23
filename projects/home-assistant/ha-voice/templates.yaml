@@ -29,17 +29,27 @@
             komp_going_off: >-
               {{ komp_off_at not in ['', 'unknown', 'unavailable', 'None']
                  and (as_timestamp(now()) - as_timestamp(komp_off_at)) < 300 }}
+            komp_off_cancellable: >-
+              {{ komp_going_off
+                 and is_state('binary_sensor.komp_v_seti', 'on')
+                 and (as_timestamp(now()) - as_timestamp(komp_off_at)) < 60 }}
         - if:
             - condition: template
-              value_template: >-
-                {{ komp_going_off
-                   or not is_state('binary_sensor.komp_v_seti', 'on') }}
+              value_template: "{{ komp_off_cancellable }}"
           then:
-            - service: rest_command.wakegrant_issue
-              continue_on_error: true
-        - service: wake_on_lan.send_magic_packet
-          data:
-            mac: !secret komp_mac
+            - service: script.komp_cancel_shutdown
+          else:
+            - if:
+                - condition: template
+                  value_template: >-
+                    {{ komp_going_off
+                       or not is_state('binary_sensor.komp_v_seti', 'on') }}
+              then:
+                - service: rest_command.wakegrant_issue
+                  continue_on_error: true
+            - service: wake_on_lan.send_magic_packet
+              data:
+                mac: !secret komp_mac
       turn_off:
         - service: script.komp_shutdown
 
