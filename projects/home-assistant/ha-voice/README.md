@@ -479,6 +479,6 @@ timezone and Connect responses are dictionaries. `test_custom_sentences.py`
 routes phrases through the real `custom_sentences/ru/*.yaml` (30+ time phrases
 go to `StationTimeRoute*`, never to the built-in media search; ring commands
 stay local). `test_scheduler_contract.py` covers the Connect JSON contract and
-truthful speech. Live check: `../e2e/live_scheduler_voice.py`. A manual
+truthful speech. A manual
 smoke is `conversation.process` in HA with one phrase per family from the
 table above.

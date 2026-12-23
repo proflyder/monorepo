@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-23. The live end-to-end checks can no longer pass
-
-- P3, tests, size S
-- Where: `projects/home-assistant/e2e/kubernetes_runtime.py:26-33`, `:52-60`, `projects/home-assistant/e2e/live_scheduler_voice.py:104-190`
-- Problem: The endpoint check expects 7 results and then a set of exactly 6 names, one per result, which cannot both be true. The workload check expects 5 Deployments in `home-assistant`, where the scheduler, bridge, gateway and others now run too. The scheduler voice test expects speech from the removed local time intents («установлен»), while the phrases now go to the assistant.
-- Fix: Compare with the exporter's 6 names, check workloads by name, and rewrite or delete the scheduler voice test. S
-
 ## VOI1-25. Dead code and leftovers
 
 - P3, dead-code, size S
