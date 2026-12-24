@@ -119,6 +119,7 @@ fn proxy(upstream: &str, router: Option<Arc<VoiceRouter>>) -> Router {
         reasoning_effort: "low".to_owned(),
         max_body: 1 << 20,
         cancel_phrases: Vec::new(),
+        repair: None,
         router,
         clock: Arc::new(SystemClock),
     }))

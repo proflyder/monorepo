@@ -5,6 +5,7 @@ pub mod instances;
 pub mod probe;
 pub mod profile;
 pub mod queue_payload;
+pub mod repair;
 pub mod routing;
 pub mod sanitize;
 

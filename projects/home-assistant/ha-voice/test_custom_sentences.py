@@ -315,6 +315,8 @@ BUILTIN_COLLISIONS: dict[str, tuple[str, dict[str, str]]] = {
     "громкость 30%": ("StationVolumeSet", {"percent": "30"}),
     "сделай уровень звука 5": ("StationVolumeSet", {"level": "5"}),
     "поменяй громкость на 7": ("StationVolumeSet", {"level": "7"}),
+    "громкость 25": ("StationVolumeSet", {"percent": "25"}),
+    "поставь громкость на 40": ("StationVolumeSet", {"percent": "40"}),
     "забей": ("StationCancel", {}),
     "проехали": ("StationCancel", {}),
     "сыграй песню белые розы": ("StationMusicPlayQuery", {"media_type": "track", "query": "белые розы"}),

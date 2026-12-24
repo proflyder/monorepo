@@ -1,0 +1,190 @@
+- heard: "кая сел работать"
+  intent: StationWorkMode
+  candidates:
+    - {text: "сел работать", kind: wake_word}
+- heard: "кардавыключи весь свет"
+  intent: StationBlackout
+  candidates:
+    - {text: "выключи весь свет", kind: wake_word}
+- heard: "карда выключи лампу"
+  intent: StationLightOff
+  candidates:
+    - {text: "выключи лампу", kind: wake_word}
+- heard: "Карда, выключи лампу."
+  intent: StationLightOff
+  candidates:
+    - {text: "выключи лампу", kind: wake_word}
+- heard: "ада выключи ленту"
+  intent: StationLightOff
+  candidates:
+    - {text: "выключи ленту", kind: wake_word}
+- heard: "дразблокируй комп"
+  intent: KompUnlock
+  candidates:
+    - {text: "разблокируй комп", kind: wake_word}
+- heard: "да горит подсветка компа"
+  intent: KompLightStatus
+  candidates:
+    - {text: "горит подсветка компа", kind: wake_word}
+- heard: "адком включен"
+  intent: KompStatus
+  candidates:
+    - {text: "ком включен", kind: wake_word}
+    - {text: "комп включен", kind: vocabulary}
+- heard: "рекарда отмена"
+  intent: StationCancel
+  candidates:
+    - {text: "отмена", kind: wake_word}
+- heard: "прикарда следующий трек"
+  intent: StationMusicNext
+  candidates:
+    - {text: "следующий трек", kind: wake_word}
+- heard: "трикавда начинаю работать"
+  intent: StationWorkMode
+  candidates:
+    - {text: "начинаю работать", kind: wake_word}
+- heard: "рикардо громкость двадцать пять"
+  intent: StationVolumeSet
+  candidates:
+    - {text: "громкость двадцать пять", kind: wake_word}
+- heard: "карда бэкаут"
+  intent: StationBlackout
+  candidates:
+    - {text: "бэкаут", kind: wake_word}
+    - {text: "карда блэкаут", kind: vocabulary}
+    - {text: "блэкаут", kind: vocabulary}
+- heard: "бэкаут"
+  intent: StationBlackout
+  candidates:
+    - {text: "блэкаут", kind: vocabulary}
+- heard: "рабочий профил"
+  intent: StationVoiceProfileWork
+  candidates:
+    - {text: "рабочий профиль", kind: vocabulary}
+- heard: "личный профил"
+  intent: StationVoiceProfilePersonal
+  candidates:
+    - {text: "личный профиль", kind: vocabulary}
+- heard: "одмена"
+  intent: StationCancel
+  candidates:
+    - {text: "отмена", kind: vocabulary}
+- heard: "грамче"
+  intent: StationVolumeUp
+  candidates:
+    - {text: "громче", kind: vocabulary}
+- heard: "сток"
+  intent: StationAlarmStop
+  candidates:
+    - {text: "стоп", kind: vocabulary}
+- heard: "карда стоп"
+  intent: StationAlarmStop
+  candidates:
+    - {text: "стоп", kind: wake_word}
+- heard: "подолже"
+  intent: StationMusicResume
+  candidates:
+    - {text: "продолжи", kind: vocabulary}
+- heard: "заблокируй камк"
+  intent: KompLock
+  candidates:
+    - {text: "заблокируй комп", kind: vocabulary}
+- heard: "горит подсветка кампа"
+  intent: KompLightStatus
+  candidates:
+    - {text: "горит подсветка компа", kind: vocabulary}
+- heard: "камп включен"
+  intent: KompStatus
+  candidates:
+    - {text: "комп включен", kind: vocabulary}
+- heard: "карда выключи комп"
+  intent: KompOff
+  candidates:
+    - {text: "выключи комп", kind: wake_word}
+- heard: "выключи камп"
+  intent: null
+  candidates:
+    - {text: "выключи комп", kind: vocabulary}
+- heard: "карда выключи том"
+  intent: null
+  candidates:
+    - {text: "выключи том", kind: wake_word}
+    - {text: "карда выключи комп", kind: vocabulary}
+    - {text: "выключи комп", kind: vocabulary}
+- heard: "разблокируй камп"
+  intent: null
+  candidates:
+    - {text: "разблокируй комп", kind: vocabulary}
+- heard: "дразблокируй том"
+  intent: null
+  candidates:
+    - {text: "разблокируй том", kind: wake_word}
+    - {text: "дразблокируй комп", kind: vocabulary}
+    - {text: "разблокируй комп", kind: vocabulary}
+- heard: "карда включи гейтвей"
+  intent: StationGatewayOn
+  candidates:
+    - {text: "включи гейтвей", kind: wake_word}
+- heard: "да"
+  intent: null
+  candidates: []
+- heard: "карда"
+  intent: null
+  candidates: []
+- heard: "Рикардо!"
+  intent: null
+  candidates: []
+- heard: "какая погода завтра"
+  intent: null
+  candidates: []
+- heard: "расскажи что такое блэкаут"
+  intent: null
+  candidates: []
+- heard: "что такое бэкаут"
+  intent: null
+  candidates:
+    - {text: "что такое блэкаут", kind: vocabulary}
+- heard: "да расскажи про погоду"
+  intent: null
+  candidates:
+    - {text: "расскажи про погоду", kind: wake_word}
+- heard: "добрый вечер"
+  intent: null
+  candidates:
+    - {text: "обрый вечер", kind: wake_word}
+- heard: "давай включи музыку"
+  intent: null
+  candidates:
+    - {text: "вай включи музыку", kind: wake_word}
+    - {text: "авай включи музыку", kind: wake_word}
+- heard: "да я вчера сел работать"
+  intent: null
+  candidates:
+    - {text: "я вчера сел работать", kind: wake_word}
+- heard: "карда когда я сел работать"
+  intent: null
+  candidates:
+    - {text: "когда я сел работать", kind: wake_word}
+- heard: "кто такой том сойер"
+  intent: null
+  candidates:
+    - {text: "кто такой комп сойер", kind: vocabulary}
+- heard: "карда скажи маме выключи лампу"
+  intent: null
+  candidates:
+    - {text: "скажи маме выключи лампу", kind: wake_word}
+- heard: "карда запомни выключи лампу"
+  intent: null
+  candidates:
+    - {text: "запомни выключи лампу", kind: wake_word}
+- heard: "карда поставь таймер на пять минут"
+  intent: null
+  candidates:
+    - {text: "поставь таймер на пять минут", kind: wake_word}
+- heard: "карда включи песню выключи свет"
+  intent: null
+  candidates:
+    - {text: "включи песню выключи свет", kind: wake_word}
+- heard: "карда нет я говорю что надо выключить лампу сейчас"
+  intent: null
+  candidates: []

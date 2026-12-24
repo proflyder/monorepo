@@ -62,6 +62,7 @@ rust_test(
     name = "unit_tests",
     size = "small",
     crate = ":voice_proxy_lib",
+    compile_data = ["//solutions/voice-proxy:repair_fixtures"],
     data = ["//solutions/voice-proxy:contract_fixtures"],
     edition = "2024",
     lint_config = ":workspace_lints",

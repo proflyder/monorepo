@@ -15,7 +15,7 @@ assistant or the internet:
 | Family | Example | Handled by |
 |---|---|---|
 | Station | «включи блютуз», «включи гейтвей» | `rest_command` to the station HTTP `:8099` |
-| Volume | «громче», «громкость 3», «громкость 25%» | `media_player.volume_set` (3 becomes 0.3, 25% becomes 0.25) |
+| Volume | «громче», «громкость 3», «громкость 25» | `media_player.volume_set` (1 to 10 is a scale, 3 becomes 0.3; from 11 it is percent, with or without the word) |
 | Playback | «пауза», «продолжи», «следующий трек» | MA player of Pulsar, local next/previous |
 | Lights | «включи лампу», «светильник», «ленту» | local `StationLightOn/Off` |
 | Scenarios | «я сел работать», «блэкаут» | `script.scenario_run` with label «Сел работать» / «Блэкаут» |
@@ -27,6 +27,11 @@ assistant or the internet:
 | Notes | «запомни …», «покажи заметки» | `todo.notes` |
 | Komp PC | «включи комп», «заблокируй комп», «комп включён», «включи подсветку компа» | `Komp*` intents, see below |
 | Cancel | «отмена», «отмени», «передумал» | local `StationCancel`, silent |
+
+A command that recognition got slightly wrong matches nothing here and goes to
+voice-proxy, which repairs it and asks HA again before the assistant
+([command repair](../../../solutions/voice-proxy/README.md#command-repair)). Add
+misheard words to its vocabulary, not to the sentences.
 
 HA never parses time. `StationTimeRoute*` (`custom_sentences/ru/station_time.yaml`)
 catches alarm, timer and reminder phrases before the built-in
@@ -207,7 +212,8 @@ not pick lights or write definitions: `script.scenario_run` calls
 queues one `RunScenario` with an idempotency key from `context.id`. The
 script returns `status` (`ok` or `error`) and an error `code`, because HA reports
 a finished script to the assistant as a success either way. `ok` means the run
-is queued, not that the lights have changed. Every error also logs a
+is queued, not that the lights have changed. Both intents speak this result, so a
+failed or unconfirmed run is not announced as done. Every error also logs a
 `system_log` warning; no guessed id, no HA actions.
 
 The sentences also accept what speech recognition makes of a quick «я сел»

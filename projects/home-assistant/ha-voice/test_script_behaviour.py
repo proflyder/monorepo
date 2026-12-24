@@ -62,6 +62,48 @@ class ScenarioRunResultTests(unittest.TestCase):
                 self.assertEqual(methods, expected)
 
 
+class ScenarioIntentSpeechTests(unittest.TestCase):
+    ROWS = [{"id": "scn-1", "label": "Сел работать"}, {"id": "scn-2", "label": "Блэкаут"}]
+
+    def speak(self, intent, listed="default", ran=None, endpoint="http://192.0.2.1:8080"):
+        home = Home(SCRIPTS, {"input_text.scheduler_endpoint": endpoint})
+        home.responses["rest_command.scenario_rpc"] = (
+            {"status": 200, "content": {"scenarios": self.ROWS}} if listed == "default" else listed
+        )
+
+        def next_answer(data: dict) -> None:
+            if data["method"] == "ListScenarios":
+                home.responses["rest_command.scenario_rpc"] = ran
+
+        home.effects["rest_command.scenario_rpc"] = next_answer
+        return home.intent(INTENTS[intent])
+
+    def test_an_accepted_run_is_announced(self):
+        accepted = {"status": 200, "content": {}}
+        self.assertEqual(self.speak("StationWorkMode", ran=accepted), "Включаю всё освещение в спальне.")
+        self.assertEqual(self.speak("StationBlackout", ran=accepted), "Выключаю всё освещение в спальне.")
+
+    def test_a_failed_run_is_never_announced_as_done(self):
+        empty = {"status": 200, "content": {"scenarios": []}}
+        for arguments, text in (
+            ({"endpoint": "unknown"}, "Планировщик не отвечает, свет не изменён."),
+            ({"listed": None}, "Планировщик не отвечает, свет не изменён."),
+            ({"listed": empty}, None),
+            ({"ran": {"status": 500, "content": {}}}, "Не удалось запустить сценарий."),
+            ({"ran": None}, "Планировщик не подтвердил запуск. Сценарий мог сработать, проверь свет."),
+        ):
+            for intent, label in (("StationWorkMode", "Сел работать"), ("StationBlackout", "Блэкаут")):
+                with self.subTest(intent=intent, arguments=arguments):
+                    self.assertEqual(
+                        self.speak(intent, **arguments), text or f"Сценарий «{label}» не найден."
+                    )
+
+    def test_a_script_without_an_answer_is_a_failure(self):
+        for intent in ("StationWorkMode", "StationBlackout"):
+            template = Home(SCRIPTS, {}).env.from_string(INTENTS[intent]["speech"]["text"])
+            self.assertEqual(template.render().strip(), "Не удалось запустить сценарий.")
+
+
 class AlarmRingTests(unittest.TestCase):
     def home(self, **states: str) -> Home:
         return Home(

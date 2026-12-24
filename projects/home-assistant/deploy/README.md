@@ -44,6 +44,7 @@ pushed byte for byte by `//solutions/voice-proxy:voice-proxy_push`.
 | Entity ids of the speaker and the voice profile | `voiceProxy.entities` in `chart/values.yaml` |
 | Scheduler token | `Secret/scheduler-auth#service_token` |
 | Profile to instance table | ConfigMap `assistant-routes` from `flux/assistant-routes.yaml` |
+| Command repair table | `chart/files/voice-repair.yaml`, ConfigMap `voice-repair`; a change restarts the pod |
 | Instance keys | `Secret/assistant-keys` (`work`, `personal`) |
 
 Tokens are mounted as files (`*_TOKEN_FILE`) and reread on every use, so
@@ -54,6 +55,25 @@ the previous holder of the port is gone.
 Profile `personal` and requests without a profile (`GET /v1/models`, health)
 go to `agent-host-personal`; `work` goes to `agent-host-work`. Voice lands in
 the instance's pinned session «Колонка» ("Speaker").
+
+### Which repaired commands may act
+
+[Command repair](../../../solutions/voice-proxy/README.md#command-repair) runs
+commands that speech recognition got slightly wrong. The wake word, the
+vocabulary and the permissions are in `chart/files/voice-repair.yaml`. Change
+`solutions/voice-proxy/testdata/repair/table.yaml` together with it; a test
+compares them. A new intent must be listed there or in `NEVER_REPAIRED` of
+`test_voice_routing_contract.py`.
+
+- PC power off (`KompOff`) and unlock (`KompUnlock`): only when every word of
+  the command was recognised and just a wake word leftover was cut. A guessed
+  word could cost unsaved work or open a session with private data.
+- Opening the station setup window (`StationGatewayOn`): the same rule, because
+  it opens a way to change the Wi-Fi settings.
+- Alarm stop: any repair. It is one short word right after the wake word, and a
+  miss leaves the alarm ringing while the assistant thinks.
+- Alarms, timers, notes and music by name are never repaired. They contain free
+  text and match almost anything, and time commands go to the assistant anyway.
 
 ## Images and CI
 

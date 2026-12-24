@@ -37,6 +37,11 @@ improvements; P3 is acceptance and new work.
 - [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
       music, volume and timers in the templates. Say a few of those phrases to
       the speaker and check that our intents answer.
+- [ ] **Command repair: live check.** Say a few commands after the wake word and
+      look at the `command_repair` outcomes in the voice-proxy log. How often the
+      wake word leaks into the text on the real speaker is unknown. "Turn on"
+      plus a misheard PC name may be taken by the built-in HA media search
+      before it reaches the repair.
 - [ ] **Voice path leftovers.**
       - `script.reload` from `ha-config-sync` during a ring stops `alarm_loop`,
         and the alarm goes silent. The alarm guard should cover script reloads,

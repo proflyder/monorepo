@@ -34,6 +34,13 @@ this:
 python3 -m unittest discover -s projects/home/kubernetes/openbao -p 'test_*.py' -v
 ```
 
+Voice sentences have two matchers. `test_custom_sentences.py` uses its own, which
+knows the built-in media search but accepts a missing space and only digits in
+number ranges. `test_hassil_sentences.py` runs the same phrases and spoken numbers through `hassil`,
+the library Home Assistant uses. Keep its version in `requirements-test.txt` equal
+to the `conversation` manifest of the installed HA. The other built-in intents
+are not loaded in either.
+
 ## Layers
 
 | Layer | What it checks |

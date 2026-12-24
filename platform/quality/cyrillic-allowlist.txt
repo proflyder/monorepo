@@ -42,6 +42,7 @@ projects/home-assistant/deploy/README.md  doc quoting functional Russian voice c
 projects/home-assistant/e2e/live_ha.py  live E2E checks driving the Russian voice pipeline
 projects/home-assistant/e2e/wyoming_smoke.py  live E2E checks driving the Russian voice pipeline
 projects/home-assistant/ha-voice/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home-assistant/deploy/chart/files/voice-repair.yaml  misheard Russian words of voice commands
 projects/home-assistant/ha-voice/automations.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
 projects/home-assistant/ha-voice/command_line.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
 projects/home-assistant/ha-voice/custom_sentences/ru/station_alarm.yaml  HA voice grammar: Russian sentences the assistant must recognise
@@ -62,6 +63,7 @@ projects/home-assistant/ha-voice/scripts.yaml  HA voice config: intent responses
 projects/home-assistant/ha-voice/templates.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
 projects/home-assistant/ha-voice/test_custom_sentences.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/ha-voice/test_ha_config.py  test fixtures asserting Russian HA voice behaviour
+projects/home-assistant/ha-voice/test_hassil_sentences.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/ha-voice/test_scheduler_contract.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/ha-voice/test_script_behaviour.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/tools/tts-lab/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
@@ -429,12 +431,15 @@ solutions/voice-proxy/crates/voice-proxy/src/domain/cancel.rs  spoken responses,
 solutions/voice-proxy/crates/voice-proxy/src/domain/probe.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/domain/profile.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/domain/queue_payload.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/repair.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/domain/routing.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/domain/sanitize.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/openai.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/repair_tests.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/services/gateway.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/services/ha.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/services/queue.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/repair.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/services/results.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/services/router.rs  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/crates/voice-proxy/src/voice_session_tests.rs  spoken responses, voice-command matching and fixtures in Russian
@@ -442,6 +447,8 @@ solutions/voice-proxy/testdata/contract/cancel_short_circuit.json  spoken respon
 solutions/voice-proxy/testdata/contract/non_stream_chat.json  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/testdata/contract/stream_chat.json  spoken responses, voice-command matching and fixtures in Russian
 solutions/voice-proxy/testdata/contract/upstream_error.json  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/repair/cases.yaml  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/repair/table.yaml  spoken responses, voice-command matching and fixtures in Russian
 solutions/wakegrant/README.md  doc quoting a functional Russian voice command, glossed in English
 solutions/windows-logon-provider/README.md  doc quoting a Russian Windows UI string, glossed in English
 solutions/windows-logon-provider/crates/provider/src/credential.rs  Windows logon tile strings shown to the user

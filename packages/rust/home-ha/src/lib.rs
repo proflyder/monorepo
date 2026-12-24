@@ -16,7 +16,8 @@ const SERVICE_PATH: &str = "/api/services";
 const TEMPLATE_PATH: &str = "/api/template";
 const PING_PATH: &str = "/api/";
 const WEBSOCKET_PATH: &str = "/api/websocket";
-const REGISTRY_MESSAGE_ID: i64 = 1;
+const CONVERSATION_PATH: &str = "/api/conversation/process";
+const COMMAND_MESSAGE_ID: i64 = 1;
 const MAX_STATE_BYTES: usize = 1 << 20;
 const MAX_STATES_BYTES: usize = 8 << 20;
 const MAX_MEDIA_BYTES: usize = 4 << 20;
@@ -279,12 +280,79 @@ impl Client {
 
     pub async fn entity_registry(&self) -> Result<Vec<RegistryEntity>, Error> {
         const OP: &str = "read entity registry";
-        tokio::time::timeout(self.timeout, self.registry_exchange(OP))
-            .await
-            .unwrap_or(Err(Error::WebSocket { op: OP }))
+        let result = self
+            .websocket_command(OP, "config/entity_registry/list", Map::new())
+            .await?;
+        serde_json::from_value(result).map_err(|_| Error::Decode { op: OP })
     }
 
-    async fn registry_exchange(&self, op: &'static str) -> Result<Vec<RegistryEntity>, Error> {
+    pub async fn recognize(
+        &self,
+        sentences: &[&str],
+        language: &str,
+    ) -> Result<Vec<Option<Recognition>>, Error> {
+        const OP: &str = "recognize sentences";
+        let mut fields = Map::new();
+        fields.insert("sentences".to_owned(), serde_json::json!(sentences));
+        fields.insert("language".to_owned(), Value::String(language.to_owned()));
+        let result = self
+            .websocket_command(OP, "conversation/agent/homeassistant/debug", fields)
+            .await?;
+        let payload: RecognitionPayload =
+            serde_json::from_value(result).map_err(|_| Error::Decode { op: OP })?;
+        if payload.results.len() != sentences.len() {
+            return Err(Error::Decode { op: OP });
+        }
+        Ok(payload
+            .results
+            .into_iter()
+            .map(|result| result.and_then(RecognitionResult::complete))
+            .collect())
+    }
+
+    pub async fn converse(
+        &self,
+        text: &str,
+        language: &str,
+        agent: &str,
+    ) -> Result<ConversationReply, Error> {
+        const OP: &str = "process conversation";
+        let body = serde_json::json!({
+            "text": text,
+            "language": language,
+            "agent_id": agent,
+        });
+        let request = self.post_request(OP, CONVERSATION_PATH, &body)?;
+        let response = self.send(OP, request).await?;
+        let body = response
+            .bytes()
+            .await
+            .map_err(|source| Error::Transport { op: OP, source })?;
+        if body.len() > MAX_STATE_BYTES {
+            return Err(Error::Decode { op: OP });
+        }
+        let payload: ConversationPayload =
+            serde_json::from_slice(&body).map_err(|_| Error::Decode { op: OP })?;
+        Ok(payload.response.into())
+    }
+
+    async fn websocket_command(
+        &self,
+        op: &'static str,
+        command: &str,
+        fields: Map<String, Value>,
+    ) -> Result<Value, Error> {
+        tokio::time::timeout(self.timeout, self.websocket_exchange(op, command, fields))
+            .await
+            .unwrap_or(Err(Error::WebSocket { op }))
+    }
+
+    async fn websocket_exchange(
+        &self,
+        op: &'static str,
+        command: &str,
+        mut fields: Map<String, Value>,
+    ) -> Result<Value, Error> {
         let url = self.websocket_url(op)?;
         let connector = if url.starts_with("wss://") {
             self.tls_connector(op)?
@@ -326,15 +394,13 @@ impl Client {
             _ => return Err(Error::Decode { op }),
         }
 
-        let request = serde_json::json!({
-            "id": REGISTRY_MESSAGE_ID,
-            "type": "config/entity_registry/list",
-        });
-        send_text(&mut socket, &request.to_string(), op).await?;
+        fields.insert("id".to_owned(), Value::from(COMMAND_MESSAGE_ID));
+        fields.insert("type".to_owned(), Value::String(command.to_owned()));
+        send_text(&mut socket, &Value::Object(fields).to_string(), op).await?;
         loop {
             let text = read_text(&mut socket, op).await?;
-            if let Some(entities) = registry_reply(&text).map_err(|()| Error::Decode { op })? {
-                return Ok(entities);
+            if let Some(result) = command_reply(&text).map_err(|()| Error::Decode { op })? {
+                return Ok(result);
             }
         }
     }
@@ -483,16 +549,23 @@ impl Client {
     }
 
     async fn post_json(&self, op: &'static str, path: &str, body: Value) -> Result<(), Error> {
-        let payload = encode(op, &body)?;
-        let request = self
-            .http
+        let request = self.post_request(op, path, &body)?;
+        self.send(op, request).await.map(|_| ())
+    }
+
+    fn post_request(
+        &self,
+        op: &'static str,
+        path: &str,
+        body: &Value,
+    ) -> Result<reqwest::Request, Error> {
+        self.http
             .post(format!("{}{path}", self.base_url))
             .bearer_auth(self.token.expose())
             .header("content-type", "application/json")
-            .body(payload)
+            .body(encode(op, body)?)
             .build()
-            .map_err(|source| Error::Transport { op, source })?;
-        self.send(op, request).await.map(|_| ())
+            .map_err(|source| Error::Transport { op, source })
     }
 
     async fn send(
@@ -553,6 +626,78 @@ pub struct RegistryEntity {
     pub device_id: Option<String>,
     #[serde(default)]
     pub entity_category: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recognition {
+    pub intent: String,
+    pub custom: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationReply {
+    pub speech: String,
+    pub error_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RecognitionPayload {
+    results: Vec<Option<RecognitionResult>>,
+}
+
+#[derive(Deserialize)]
+struct RecognitionResult {
+    #[serde(rename = "match")]
+    matched: bool,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    intent: Option<RecognizedIntent>,
+}
+
+#[derive(Deserialize)]
+struct RecognizedIntent {
+    name: String,
+}
+
+impl RecognitionResult {
+    fn complete(self) -> Option<Recognition> {
+        let intent = self.intent.filter(|_| self.matched)?;
+        Some(Recognition {
+            intent: intent.name,
+            custom: self.source.as_deref() == Some("custom"),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct ConversationPayload {
+    response: ConversationResponse,
+}
+
+#[derive(Deserialize)]
+struct ConversationResponse {
+    response_type: String,
+    #[serde(default)]
+    speech: Value,
+    #[serde(default)]
+    data: Value,
+}
+
+impl From<ConversationResponse> for ConversationReply {
+    fn from(response: ConversationResponse) -> Self {
+        let text = |value: &Value, path: &str| {
+            value
+                .pointer(path)
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        };
+        Self {
+            speech: text(&response.speech, "/plain/speech").unwrap_or_default(),
+            error_code: (response.response_type == "error")
+                .then(|| text(&response.data, "/code").unwrap_or_default()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -622,18 +767,15 @@ where
         .map_err(|_| Error::WebSocket { op })
 }
 
-fn registry_reply(text: &str) -> Result<Option<Vec<RegistryEntity>>, ()> {
-    let value: Value = serde_json::from_str(text).map_err(|_| ())?;
-    if value.get("id").and_then(Value::as_i64) != Some(REGISTRY_MESSAGE_ID) {
+fn command_reply(text: &str) -> Result<Option<Value>, ()> {
+    let mut value: Value = serde_json::from_str(text).map_err(|_| ())?;
+    if value.get("id").and_then(Value::as_i64) != Some(COMMAND_MESSAGE_ID) {
         return Ok(None);
     }
     if value.get("success").and_then(Value::as_bool) != Some(true) {
         return Err(());
     }
-    let result = value.get("result").ok_or(())?;
-    serde_json::from_value(result.clone())
-        .map(Some)
-        .map_err(|_| ())
+    value.get_mut("result").map(Value::take).map(Some).ok_or(())
 }
 
 fn encode(op: &'static str, value: &Value) -> Result<Vec<u8>, Error> {
@@ -693,7 +835,10 @@ mod tests {
     use home_secret::Token;
     use serde_json::{Value, json};
 
-    use super::{Client, Error, ErrorKind, registry_reply, script_entity};
+    use super::{
+        Client, ConversationReply, Error, ErrorKind, Recognition, RegistryEntity, command_reply,
+        script_entity,
+    };
 
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1108,9 +1253,10 @@ mod tests {
             ]
         })
         .to_string();
-        let entities = registry_reply(&payload)
+        let result = command_reply(&payload)
             .expect("valid reply")
             .expect("registry reply");
+        let entities: Vec<RegistryEntity> = serde_json::from_value(result).expect("entities");
         assert_eq!(entities.len(), 4);
         assert_eq!(entities[0].entity_category, None);
         assert_eq!(entities[1].entity_category.as_deref(), Some("config"));
@@ -1119,11 +1265,128 @@ mod tests {
         assert_eq!(entities[3].entity_category, None);
 
         let event = json!({"type": "event", "event": {"event_type": "state_changed"}});
-        assert_eq!(registry_reply(&event.to_string()), Ok(None));
+        assert_eq!(command_reply(&event.to_string()), Ok(None));
 
         let failure = json!({"id": 1, "success": false, "error": {"code": "unknown_command"}});
-        assert_eq!(registry_reply(&failure.to_string()), Err(()));
-        assert_eq!(registry_reply("not json"), Err(()));
+        assert_eq!(command_reply(&failure.to_string()), Err(()));
+        assert_eq!(command_reply("not json"), Err(()));
+    }
+
+    async fn websocket_server(result: Value) -> (String, tokio::task::JoinHandle<Value>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut socket = tokio_tungstenite::accept_async(stream)
+                .await
+                .expect("handshake");
+            let say = async |socket: &mut tokio_tungstenite::WebSocketStream<_>, value: Value| {
+                socket
+                    .send(Message::text(value.to_string()))
+                    .await
+                    .expect("send");
+            };
+            say(&mut socket, json!({"type": "auth_required"})).await;
+            let auth = socket.next().await.expect("auth").expect("auth");
+            let auth: Value = serde_json::from_str(auth.to_text().expect("text")).expect("json");
+            assert_eq!(auth["access_token"], "voice-token");
+            say(&mut socket, json!({"type": "auth_ok"})).await;
+            let command = socket.next().await.expect("command").expect("command");
+            say(
+                &mut socket,
+                json!({"id": 1, "type": "result", "success": true, "result": result}),
+            )
+            .await;
+            serde_json::from_str(command.to_text().expect("text")).expect("json")
+        });
+        (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn recognition_reports_only_complete_matches_and_their_source() {
+        let (base, server) = websocket_server(json!({"results": [
+            null,
+            {"match": true, "source": "custom", "intent": {"name": "LampOn"}, "slots": {}},
+            {"match": true, "source": "builtin", "intent": {"name": "HassTurnOn"}},
+            {"match": false, "source": "custom", "intent": {"name": "LampOn"}},
+            {"match": true, "source": "trigger", "sentence_template": "x"}
+        ]}))
+        .await;
+        let client =
+            Client::new(base, Token::new("voice-token"), Duration::from_secs(2)).expect("client");
+        let found = client
+            .recognize(&["a", "b", "c", "d", "e"], "ru")
+            .await
+            .expect("recognition");
+        let named = |intent: &str, custom| {
+            Some(Recognition {
+                intent: intent.to_owned(),
+                custom,
+            })
+        };
+        assert_eq!(
+            found,
+            [
+                None,
+                named("LampOn", true),
+                named("HassTurnOn", false),
+                None,
+                None
+            ]
+        );
+        assert_eq!(
+            server.await.expect("server"),
+            json!({
+                "id": 1,
+                "type": "conversation/agent/homeassistant/debug",
+                "sentences": ["a", "b", "c", "d", "e"],
+                "language": "ru",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn conversation_returns_the_speech_and_the_error_code() {
+        async fn process(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+            if !authorized(&headers) || body["agent_id"] != "conversation.home_assistant" {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            let speech = json!({"plain": {"speech": "Done", "extra_data": null}});
+            if body["text"] == "known" {
+                return Json(json!({"response": {
+                    "response_type": "action_done", "speech": speech, "data": {"success": []},
+                }}))
+                .into_response();
+            }
+            Json(json!({"response": {
+                "response_type": "error", "speech": {}, "data": {"code": "no_intent_match"},
+            }}))
+            .into_response()
+        }
+
+        let base = serve(Router::new().route("/api/conversation/process", post(process))).await;
+        let client =
+            Client::new(base, Token::new("voice-token"), Duration::from_secs(2)).expect("client");
+        let agent = "conversation.home_assistant";
+        assert_eq!(
+            client.converse("known", "ru", agent).await.expect("reply"),
+            ConversationReply {
+                speech: "Done".to_owned(),
+                error_code: None,
+            }
+        );
+        assert_eq!(
+            client.converse("other", "ru", agent).await.expect("reply"),
+            ConversationReply {
+                speech: String::new(),
+                error_code: Some("no_intent_match".to_owned()),
+            }
+        );
     }
 
     #[test]

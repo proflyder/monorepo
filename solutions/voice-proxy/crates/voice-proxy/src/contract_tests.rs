@@ -50,6 +50,7 @@ fn new_router(_scenario: &str) -> Router {
             .iter()
             .map(|phrase| (*phrase).to_owned())
             .collect(),
+        repair: None,
         router: None,
         clock: Arc::new(SystemClock),
     }));
