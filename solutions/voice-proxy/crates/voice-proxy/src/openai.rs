@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::domain::sanitize::trim_space;
+use crate::domain::sanitize::{ends_with_question, trim_space};
 
 pub const DEFAULT_MODEL: &str = "agent";
 
@@ -46,6 +46,17 @@ impl ChatRequest {
         }
         let content = last.content.as_ref()?.as_str()?;
         (!trim_space(content).is_empty()).then_some(content)
+    }
+
+    #[must_use]
+    pub fn answers_a_question(&self) -> bool {
+        self.messages
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|message| message.role.as_deref() == Some("assistant"))
+            .and_then(|message| message.content.as_ref()?.as_str())
+            .is_some_and(ends_with_question)
     }
 
     #[must_use]

@@ -1,14 +1,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use home_ha::Client;
+use home_ha::{Client, Error};
 use serde_json::{Map, Value, json};
 
-use super::TokenProvider;
+use super::{Answer, CommandAgent, Conversed, TokenProvider};
 use crate::domain::clock::Clock;
 use crate::domain::profile::{Profile, map_state};
+use crate::domain::repair::Match;
 use crate::domain::sanitize::ends_with_question;
 
+const NO_INTENT_MATCH: &str = "no_intent_match";
 pub const CONVERSATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +111,72 @@ impl HaAccess {
             return false;
         };
         client.call_script(script, variables).await.is_ok()
+    }
+}
+
+#[derive(Debug)]
+pub struct HaCommandAgent {
+    recognition: HaAccess,
+    commands: HaAccess,
+}
+
+impl HaCommandAgent {
+    #[must_use]
+    pub fn new(access: &HaAccess, recognize_timeout: Duration, command_timeout: Duration) -> Self {
+        Self {
+            recognition: access.with_timeout(recognize_timeout),
+            commands: access.with_timeout(command_timeout),
+        }
+    }
+}
+
+impl CommandAgent for HaCommandAgent {
+    fn recognize<'a>(
+        &'a self,
+        sentences: Vec<&'a str>,
+        language: &'a str,
+    ) -> Answer<'a, Option<Vec<Option<Match>>>> {
+        Box::pin(async move {
+            let found = self
+                .recognition
+                .client()?
+                .recognize(&sentences, language)
+                .await
+                .ok()?;
+            Some(
+                found
+                    .into_iter()
+                    .map(|item| {
+                        item.map(|item| Match {
+                            intent: item.intent,
+                            custom: item.custom,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+    }
+
+    fn converse<'a>(
+        &'a self,
+        text: &'a str,
+        language: &'a str,
+        agent: &'a str,
+    ) -> Answer<'a, Conversed> {
+        Box::pin(async move {
+            let Some(client) = self.commands.client() else {
+                return Conversed::NotExecuted;
+            };
+            match client.converse(text, language, agent).await {
+                Ok(reply) if reply.error_code.as_deref() == Some(NO_INTENT_MATCH) => {
+                    Conversed::NotExecuted
+                }
+                Ok(reply) => Conversed::Answered(reply.speech),
+                Err(Error::Status { status, .. }) if status >= 500 => Conversed::Unknown,
+                Err(error) if error.may_have_been_received() => Conversed::Unknown,
+                Err(_) => Conversed::NotExecuted,
+            }
+        })
     }
 }
 
@@ -256,9 +324,10 @@ mod tests {
     use axum::{Json, Router};
     use serde_json::{Value, json};
 
-    use super::{HaAccess, HaAnnouncer, ProfileReader};
+    use super::{HaAccess, HaAnnouncer, HaCommandAgent, ProfileReader};
     use crate::domain::clock::SystemClock;
     use crate::domain::profile::Profile;
+    use crate::services::{CommandAgent as _, Conversed};
 
     #[derive(Clone, Default)]
     struct Calls(Arc<std::sync::Mutex<Vec<(String, Value)>>>);
@@ -427,5 +496,90 @@ mod tests {
         assert_eq!(announcer.announce("Продолжить?").await, (true, false));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(calls.0.lock().expect("lock").len(), 1);
+    }
+
+    async fn converse_with(app: Router) -> Conversed {
+        let base = serve(app).await;
+        converse_at(&base).await
+    }
+
+    async fn converse_at(base: &str) -> Conversed {
+        let short = Duration::from_millis(200);
+        HaCommandAgent::new(&access(base), short, short)
+            .converse("text", "ru", "conversation.home_assistant")
+            .await
+    }
+
+    fn process(status: StatusCode, body: Value) -> Router {
+        Router::new().route(
+            "/api/conversation/process",
+            post(move || {
+                let body = body.clone();
+                async move { (status, Json(body)) }
+            }),
+        )
+    }
+
+    fn reply(kind: &str, code: &str) -> Value {
+        json!({"response": {
+            "response_type": kind,
+            "speech": {"plain": {"speech": "Готово"}},
+            "data": {"code": code},
+        }})
+    }
+
+    #[tokio::test]
+    async fn a_command_is_not_executed_only_when_that_is_certain() {
+        let answered = Conversed::Answered("Готово".to_owned());
+        for (status, body, expected) in [
+            (200, reply("action_done", ""), answered.clone()),
+            (200, reply("error", "failed_to_handle"), answered),
+            (
+                200,
+                reply("error", "no_intent_match"),
+                Conversed::NotExecuted,
+            ),
+            (200, json!({}), Conversed::Unknown),
+            (401, json!({}), Conversed::NotExecuted),
+            (500, json!({}), Conversed::Unknown),
+        ] {
+            let status = StatusCode::from_u16(status).expect("status");
+            let shown = format!("{status} {body}");
+            assert_eq!(
+                converse_with(process(status, body)).await,
+                expected,
+                "{shown}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_is_unknown_and_a_closed_port_is_not_executed() {
+        let slow = Router::new().route(
+            "/api/conversation/process",
+            post(|| async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                StatusCode::OK
+            }),
+        );
+        assert_eq!(converse_with(slow).await, Conversed::Unknown);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        drop(listener);
+        assert_eq!(
+            converse_at(&format!("http://{address}")).await,
+            Conversed::NotExecuted
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_recognition_gives_no_matches() {
+        let base = serve(Router::new()).await;
+        let short = Duration::from_millis(200);
+        let agent = HaCommandAgent::new(&access(&base), short, short);
+        assert_eq!(agent.recognize(vec!["text"], "ru").await, None);
     }
 }

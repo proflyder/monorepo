@@ -1,0 +1,10 @@
+{{- if .Values.voiceProxy.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-repair
+  labels: {app.kubernetes.io/name: voice-proxy}
+data:
+  table.yaml: |
+{{ .Files.Get "files/voice-repair.yaml" | indent 4 }}
+{{- end }}

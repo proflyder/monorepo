@@ -1,17 +1,35 @@
 StationWorkMode:
-  speech:
-    text: "Включаю всё освещение в спальне."
+  speech: &scenario_speech
+    text: >-
+      {% set result = action_response if action_response is mapping else {} %}
+      {% set code = result.get('code', '') %}
+      {% if result.get('status') == 'ok' %}
+      {{ 'Включаю' if result.get('label') == 'Сел работать' else 'Выключаю' }} всё освещение в спальне.
+      {% elif code == 'not_found' %}
+      Сценарий «{{ result.get('label') }}» не найден.
+      {% elif code == 'run_unconfirmed' %}
+      Планировщик не подтвердил запуск. Сценарий мог сработать, проверь свет.
+      {% elif code in ['not_configured', 'list_failed'] %}
+      Планировщик не отвечает, свет не изменён.
+      {% else %}
+      Не удалось запустить сценарий.
+      {% endif %}
   action:
     - service: script.scenario_run
       data:
         label: "Сел работать"
+      response_variable: scenario_result
+    - stop: "station_work_mode"
+      response_variable: scenario_result
 StationBlackout:
-  speech:
-    text: "Выключаю всё освещение в спальне."
+  speech: *scenario_speech
   action:
     - service: script.scenario_run
       data:
         label: "Блэкаут"
+      response_variable: scenario_result
+    - stop: "station_blackout"
+      response_variable: scenario_result
 StationVoiceProfileWork:
   speech:
     text: "Рабочий профиль."

@@ -8,6 +8,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::domain::instances::{RouteTable, RouteTableError};
+use crate::domain::repair::{RepairTable, RepairTableError};
 use crate::services::TokenProvider;
 
 pub const DEFAULT_UPSTREAM: &str = "http://127.0.0.1:8642";
@@ -16,6 +17,8 @@ pub const DEFAULT_PORT: u16 = 8643;
 pub const DEFAULT_REASONING_EFFORT: &str = "low";
 pub const DEFAULT_PROFILE_CACHE_MS: u64 = 2_000;
 pub const DEFAULT_HA_TIMEOUT: f64 = 3.0;
+pub const DEFAULT_RECOGNIZE_TIMEOUT: f64 = 1.0;
+pub const DEFAULT_COMMAND_TIMEOUT: f64 = 30.0;
 pub const DEFAULT_GATEWAY_TIMEOUT: f64 = 5.0;
 pub const DEFAULT_RESULT_TIMEOUT: f64 = 900.0;
 pub const DEFAULT_RESULT_RETRY: f64 = 2.0;
@@ -143,6 +146,22 @@ pub struct Settings {
     pub announce_ttl: i64,
     #[arg(long, env = "ASSISTANT_ROUTES_FILE", default_value = "", hide = true)]
     pub routes_file: String,
+    #[arg(long, env = "VOICE_REPAIR_FILE", default_value = "", hide = true)]
+    pub repair_file: String,
+    #[arg(
+        long,
+        env = "VOICE_RECOGNIZE_TIMEOUT",
+        default_value_t = DEFAULT_RECOGNIZE_TIMEOUT,
+        hide = true
+    )]
+    pub recognize_timeout: f64,
+    #[arg(
+        long,
+        env = "VOICE_COMMAND_TIMEOUT",
+        default_value_t = DEFAULT_COMMAND_TIMEOUT,
+        hide = true
+    )]
+    pub command_timeout: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -211,6 +230,9 @@ pub struct Config {
     pub gateway_token: std::sync::Arc<SecretSource>,
     pub scheduler_token: std::sync::Arc<SecretSource>,
     pub routes: std::sync::Arc<RouteTable>,
+    pub repair: Option<RepairTable>,
+    pub recognize_timeout: Duration,
+    pub command_timeout: Duration,
     pub log_level: LogLevel,
 }
 
@@ -224,6 +246,10 @@ pub enum ConfigError {
     RoutesFile(String, String),
     #[error(transparent)]
     Routes(#[from] RouteTableError),
+    #[error("command repair file {0}: {1}")]
+    RepairFile(String, String),
+    #[error(transparent)]
+    Repair(#[from] RepairTableError),
     #[error("voice routing needs {0}")]
     MissingEntity(&'static str),
 }
@@ -244,6 +270,9 @@ impl Config {
         let routes = std::sync::Arc::new(load_routes(&settings.routes_file, &settings.upstream)?);
         let config = Self {
             routes,
+            repair: load_repair(&settings.repair_file)?,
+            recognize_timeout: seconds(settings.recognize_timeout),
+            command_timeout: seconds(settings.command_timeout),
             upstream: base_url(&settings.upstream),
             bind: settings.bind,
             port: settings.port,
@@ -319,10 +348,17 @@ impl Config {
 
     #[must_use]
     pub fn routing_enabled(&self) -> bool {
-        !self.gateway_url.is_empty()
-            && self.gateway_token.is_configured()
-            && !self.ha_url.is_empty()
-            && self.ha_token.is_configured()
+        !self.gateway_url.is_empty() && self.gateway_token.is_configured() && self.ha_configured()
+    }
+
+    #[must_use]
+    pub fn ha_configured(&self) -> bool {
+        !self.ha_url.is_empty() && self.ha_token.is_configured()
+    }
+
+    #[must_use]
+    pub fn repair_enabled(&self) -> bool {
+        self.repair.is_some() && self.ha_configured()
     }
 
     #[must_use]
@@ -348,6 +384,7 @@ impl Config {
             reasoning_effort: self.reasoning_effort.clone(),
             routing_enabled: self.routing_enabled(),
             queue_enabled: self.queue_enabled(),
+            command_repair_enabled: self.repair_enabled(),
             queue_consumer_enabled: self.queue_enabled_and_routed(),
             profile_entity: self.profile_entity.clone(),
             announce_script: self.announce_script.clone(),
@@ -356,7 +393,7 @@ impl Config {
             announce_max_chars: self.announce_max_chars,
             queue_consumer: self.queue_consumer.clone(),
             scheduler_url: self.scheduler_url.clone(),
-            ha_configured: !self.ha_url.is_empty() && self.ha_token.is_configured(),
+            ha_configured: self.ha_configured(),
             gateway_configured: !self.gateway_url.is_empty() && self.gateway_token.is_configured(),
             scheduler_configured: !self.scheduler_url.is_empty()
                 && self.scheduler_token.is_configured(),
@@ -375,6 +412,7 @@ pub struct Redacted {
     pub reasoning_effort: String,
     pub routing_enabled: bool,
     pub queue_enabled: bool,
+    pub command_repair_enabled: bool,
     pub queue_consumer_enabled: bool,
     pub profile_entity: String,
     pub announce_script: String,
@@ -400,6 +438,16 @@ fn load_routes(file: &str, upstream: &str) -> Result<RouteTable, ConfigError> {
     let text = std::fs::read_to_string(file)
         .map_err(|error| ConfigError::RoutesFile(file.to_owned(), error.to_string()))?;
     Ok(RouteTable::parse(&text)?)
+}
+
+fn load_repair(file: &str) -> Result<Option<RepairTable>, ConfigError> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| ConfigError::RepairFile(file.to_owned(), error.to_string()))?;
+    Ok(Some(RepairTable::parse(&text)?))
 }
 
 fn duration_millis(duration: Duration) -> i64 {
@@ -517,6 +565,27 @@ mod tests {
         settings.queue = "0".to_owned();
         let config = Config::from_settings(settings, home_config::LogLevel::Info).expect("config");
         assert!(!config.queue_enabled());
+    }
+
+    #[test]
+    fn command_repair_needs_a_table_and_home_assistant() {
+        let mut settings = settings();
+        let path =
+            std::env::temp_dir().join(format!("voice-proxy-repair-{}.yaml", std::process::id()));
+        std::fs::write(&path, include_str!("../../../testdata/repair/table.yaml")).expect("write");
+        settings.repair_file = path.to_str().expect("path").to_owned();
+        let load = |settings: &Settings| {
+            Config::from_settings(settings.clone(), home_config::LogLevel::Info)
+        };
+        assert!(!load(&settings).expect("config").repair_enabled());
+        settings.ha_url = "http://ha.local".to_owned();
+        settings.ha_token = "ha".to_owned();
+        assert!(load(&settings).expect("config").repair_enabled());
+        let _ = std::fs::remove_file(path);
+        assert!(matches!(
+            load(&settings),
+            Err(ConfigError::RepairFile(_, _))
+        ));
     }
 
     #[test]

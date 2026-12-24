@@ -44,6 +44,7 @@ fn proxy(upstream: &str) -> Router {
         reasoning_effort: "low".to_owned(),
         max_body: 1 << 20,
         cancel_phrases: Vec::new(),
+        repair: None,
         router: None,
         clock: Arc::new(SystemClock),
     }))
@@ -155,6 +156,7 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
         reasoning_effort: "low".to_owned(),
         max_body: 1 << 20,
         cancel_phrases: Vec::new(),
+        repair: None,
         router: Some(router),
         clock: Arc::new(SystemClock),
     }))
@@ -198,6 +200,7 @@ async fn requests_without_a_profile_reach_the_personal_instance_with_its_key() {
         reasoning_effort: "low".to_owned(),
         max_body: 1 << 20,
         cancel_phrases: Vec::new(),
+        repair: None,
         router: None,
         clock: Arc::new(SystemClock),
     }))

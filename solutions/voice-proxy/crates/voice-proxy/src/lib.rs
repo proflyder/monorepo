@@ -14,4 +14,6 @@ mod contract_tests;
 #[cfg(test)]
 mod duplicate_tests;
 #[cfg(test)]
+mod repair_tests;
+#[cfg(test)]
 mod voice_session_tests;

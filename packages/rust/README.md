@@ -25,7 +25,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-contracttest` | golden fixture runner for HTTP contracts ([README](home-contracttest/README.md)) |
 | `home-proto` | committed Rust code for `home.v1` (`connectrpc` + `buffa`) and scheduler/scenario clients |
 | `home-worker` | lease, handle, ack loop with backoff over `home-proto` |
-| `home-ha` | Home Assistant REST client, `Transient`/`Permanent` errors |
+| `home-ha` | Home Assistant REST and WebSocket client, `Transient`/`Permanent` errors |
 | `home-chat` | app chat as a library ([README](home-chat/README.md)) |
 | `home-telegram` | Telegram `sendMessage` with escaping and 4096-char splitting |
 | `home-tls` | system CA bundle for `reqwest` (decision 45) |
@@ -46,7 +46,9 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
   never replaced by a stale env value.
 - `home-ha`: the authenticated client does not follow redirects (the bearer
   never goes to another host; 3xx is an error) and does not read the body of a
-  failed response. It panics with "No provider set" when no crypto provider is
+  failed response. `recognize` names the matching intents and runs nothing;
+  `converse` runs the command, so a timeout or 5xx there is an unknown outcome.
+  It panics with "No provider set" when no crypto provider is
   installed; use `home-tls`.
 - `home-tls`: an explicit `SSL_CERT_FILE` is never replaced by the default; a
   typo in a deploy must be an error.

@@ -21,7 +21,7 @@ boundary. The default bind is loopback.
 | Method | Path | Behaviour |
 |---|---|---|
 | `GET` | any | Passthrough to the personal instance with its key; status, body and `Content-Type` relayed |
-| `POST` | `/v1/chat/completions` | Cancel guard → (voice router) → `model_options.reasoning_effort` → buffered or streaming relay |
+| `POST` | `/v1/chat/completions` | Cancel guard → (command repair) → (voice router) → `model_options.reasoning_effort` → buffered or streaming relay |
 | `POST` | any other | Body is parsed and re-serialised, then proxied |
 | other | — | `501 Not Implemented` |
 
@@ -131,6 +131,52 @@ used.
 
 Logs contain the outcome, profile, character count and stream flag — never the
 recognised text or the speech.
+
+## Command repair
+
+Home Assistant runs a local command only when speech recognition got every word
+right. A text that matched nothing arrives here, and before the assistant the
+proxy tries a small deterministic repair, configured by `VOICE_REPAIR_FILE`:
+
+1. a text longer than `max_words` is free speech and is left alone;
+2. a leftover of the wake word is removed at the start: a whole word from
+   `wake_word.words`, or a prefix from `wake_word.prefixes` glued to the first
+   word when at least three letters remain;
+3. whole words from `vocabulary` are replaced.
+
+If nothing changed, Home Assistant is not called. Otherwise the candidates go in
+one request to its debug command `conversation/agent/homeassistant/debug`, which
+names the matching intent and runs nothing. A candidate runs, through
+`/api/conversation/process` with the configured `agent`, only when all of this
+holds:
+
+- the whole text matches a custom sentence. Built-in intents and sentence
+  triggers are ignored;
+- the intent is listed in `intents`. An unlisted one is never run;
+- the permission allows the kind of repair: `any`, or `wake_word`, where every
+  word of the command was recognised and only the wake word leftover was cut;
+- no other candidate matches a different custom intent.
+
+A repaired cancel phrase is answered with silence and needs no Home Assistant.
+
+| What happened | Result |
+|---|---|
+| recognition failed or took over `VOICE_RECOGNIZE_TIMEOUT` | nothing ran, the original text goes to the assistant |
+| no permitted match | the original text goes to the assistant |
+| Home Assistant answered, also with a handling error | its answer is spoken |
+| connection refused, a 4xx, or `no_intent_match` | nothing ran, the original text goes to the assistant |
+| timeout, dropped connection, 5xx or unreadable answer after sending | «Команда могла дойти. Проверь, прежде чем повторять.», no repeat and no assistant |
+
+The request from Home Assistant has no device, satellite or conversation id, so
+a repaired command runs without them. List only intents that do not use them.
+The command and its answer stay in the assistant agent's conversation history in
+Home Assistant. The answer never ends with a question mark, so listening does
+not continue, the same as after a local command.
+
+A reply to a question is not repaired: when the previous assistant message in
+the request ends with `?`, "yes, turn it off" belongs to the assistant.
+
+The log line `command_repair` has the outcome and the length of the text.
 
 ## Instance routing
 
@@ -262,6 +308,9 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_QUEUE` | `1` | Durable announcement queue; `0/false/no/off` disables |
 | `VOICE_CONSUMER` | `voice-proxy-home` | Scheduler consumer id |
 | `VOICE_ANNOUNCE_TTL` | `10800` | Announcement TTL, seconds |
+| `VOICE_REPAIR_FILE` | — | Command repair table (YAML); without it or without HA the repair is off |
+| `VOICE_RECOGNIZE_TIMEOUT` | `1` | Limit for asking HA which intent matches, seconds |
+| `VOICE_COMMAND_TIMEOUT` | `30` | Limit for running a repaired command, seconds |
 
 A `*_FILE` variable wins over its inline counterpart and is **re-read on every
 use**, so a rotated mounted secret needs no restart. A configured but unreadable
@@ -280,7 +329,7 @@ voice-proxy -status        # redacted JSON summary; never a token value
 ```
 
 `-status` reports `routing_enabled`, `queue_enabled`,
-`queue_consumer_enabled`, the profile/announce entity ids, the TTL
+`queue_consumer_enabled`, `command_repair_enabled`, the profile/announce entity ids, the TTL
 settings, the result budget and whether each token is configured. It never
 prints a token value.
 
@@ -300,7 +349,8 @@ token sources are injected, so the domain is deterministic in tests.
 
 The cancel phrases are the exact ones registered by the HA custom_sentences
 `StationCancel` intent; `test_voice_routing_contract.py` in
-`projects/home-assistant/deploy` compares the two lists. The guard must never become fuzzy matching.
+`projects/home-assistant/deploy` compares the two lists. The guard must never become fuzzy matching;
+command repair passes its candidates to the same exact check.
 
 ## Tests
 
@@ -317,3 +367,8 @@ streaming test that feeds the same text char-by-char and at every split index.
 to the consumer. HTTP dependencies are local `axum` servers in the unit tests
 (Home Assistant, assistant upstream, gateway and scheduler); the golden HTTP
 fixtures in `testdata/contract/` are replayed by `home-contracttest`.
+
+`testdata/repair/cases.yaml` lists heard texts, the candidates and the expected
+intent. The Rust tests check the candidates; `test_voice_routing_contract.py`
+checks the intents with `hassil` on the deployed sentences, and that
+`testdata/repair/table.yaml` equals the deployed table.

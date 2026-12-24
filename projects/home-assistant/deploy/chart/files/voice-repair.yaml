@@ -1,0 +1,57 @@
+language: ru
+agent: conversation.home_assistant
+max_words: 8
+wake_word:
+  words: [рикардо, рикарда, рекардо, рекарда, прикарда, трикавда, кардо, карда, кая, ада, да]
+  prefixes: [рикардо, рикарда, кардо, карда, да, ад, д]
+vocabulary:
+  камп: комп
+  кампа: компа
+  камк: комп
+  ком: комп
+  том: комп
+  профил: профиль
+  бэкаут: блэкаут
+  одмена: отмена
+  грамче: громче
+  сток: стоп
+  подолже: продолжи
+intents:
+  StationWorkMode: any
+  StationBlackout: any
+  StationVoiceProfileWork: any
+  StationVoiceProfilePersonal: any
+  StationVoiceProfileQuery: any
+  StationLightOn: any
+  StationLightOff: any
+  StationBluetoothOn: any
+  StationBluetoothOff: any
+  StationGatewayOn: wake_word
+  StationGatewayOff: any
+  StationVolumeUp: any
+  StationVolumeDown: any
+  StationVolumeSet: any
+  StationVolumeThreeAsr: any
+  StationMusicPause: any
+  StationMusicResume: any
+  StationMusicStop: any
+  StationMusicNext: any
+  StationMusicPrevious: any
+  StationPlayFavorites: any
+  StationMusicPlay: any
+  StationMusicRouteConnect: any
+  StationMusicRouteMA: any
+  StationMusicPlayCandidate: any
+  StationMusicStatus: any
+  StationCurrencyRate: any
+  StationAlarmStop: any
+  StationAlarmSnooze: any
+  KompOn: any
+  KompOff: wake_word
+  KompCancelOff: any
+  KompUnlock: wake_word
+  KompLock: any
+  KompStatus: any
+  KompLightOn: any
+  KompLightOff: any
+  KompLightStatus: any

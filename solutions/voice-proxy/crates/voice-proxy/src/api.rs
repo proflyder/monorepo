@@ -22,7 +22,7 @@ use crate::domain::sanitize::{StreamingSanitizer, sanitize_chat_payload};
 use crate::openai::{self, ChatChunk, ChatRequest};
 use crate::relay::sse;
 use crate::relay::{MAX_BODY, Target, Targets, Upstream, UpstreamError};
-use crate::services::VoiceRouter;
+use crate::services::{CommandRepair, VoiceRouter};
 
 pub const DEFAULT_COMPLETION_ID: &str = "chatcmpl-voice-local";
 pub const CANCEL_COMPLETION_ID: &str = "chatcmpl-ricardo-cancel";
@@ -38,6 +38,7 @@ pub struct Options {
     pub reasoning_effort: String,
     pub max_body: usize,
     pub cancel_phrases: Vec<String>,
+    pub repair: Option<Arc<CommandRepair>>,
     pub router: Option<Arc<VoiceRouter>>,
     pub clock: Arc<dyn Clock>,
 }
@@ -48,6 +49,7 @@ pub struct Proxy {
     reasoning_effort: String,
     max_body: usize,
     cancel: CancelGuard,
+    repair: Option<Arc<CommandRepair>>,
     router: Option<Arc<VoiceRouter>>,
     clock: Arc<dyn Clock>,
     cancel_count: AtomicU64,
@@ -79,6 +81,7 @@ impl Proxy {
                 options.max_body
             },
             cancel: CancelGuard::new(&phrases),
+            repair: options.repair,
             router: options.router,
             clock: options.clock,
             cancel_count: AtomicU64::new(0),
@@ -184,6 +187,12 @@ impl Proxy {
                 .and_then(ChatRequest::last_user_text)
                 .is_some_and(crate::domain::probe::is_smoke);
             if !probe
+                && let Some(parsed) = &request_payload
+                && let Some(speech) = self.repaired_command(parsed).await
+            {
+                return self.send_local_completion(parsed, &speech, DEFAULT_COMPLETION_ID);
+            }
+            if !probe
                 && let (Some(router), Some(parsed)) = (&self.router, &request_payload)
                 && let Some(utterance) = parsed.last_user_text().map(str::to_owned)
             {
@@ -252,6 +261,29 @@ impl Proxy {
             }
         }
         send(fetch.status.as_u16(), body, &fetch.content_type)
+    }
+
+    async fn repaired_command(&self, payload: &ChatRequest) -> Option<String> {
+        let repair = self.repair.as_ref()?;
+        let text = payload.last_user_text()?;
+        if payload.answers_a_question() {
+            return None;
+        }
+        let repaired = repair.repair(text, &self.cancel).await?;
+        tracing::info!(
+            event = "command_repair",
+            outcome = repaired.outcome,
+            chars = text.chars().count(),
+            stream = payload.is_stream(),
+            "command repair finished"
+        );
+        repaired.speech.map(|speech| {
+            if speech.is_empty() {
+                CANCEL_SILENCE.to_owned()
+            } else {
+                speech
+            }
+        })
     }
 
     fn send_cancel_completion(&self, payload: &ChatRequest) -> Response {

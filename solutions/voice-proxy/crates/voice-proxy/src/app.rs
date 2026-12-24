@@ -12,9 +12,9 @@ use crate::config::{Config, LogLevel};
 use crate::domain::clock::{Clock, SystemClock};
 use crate::relay::{DEFAULT_TIMEOUT, Upstream};
 use crate::services::{
-    AnnouncementHandler, AnnouncementQueue, Gateway, HaAccess, HaAnnouncer, PendingResultHandler,
-    Producer, ProfileReader, Results, ResultsOptions, SchedulerAccess, SchedulerQueue, Station,
-    VoiceRouter, lease_request, result_lease_request,
+    AnnouncementHandler, AnnouncementQueue, CommandRepair, Gateway, HaAccess, HaAnnouncer,
+    HaCommandAgent, PendingResultHandler, Producer, ProfileReader, Results, ResultsOptions,
+    SchedulerAccess, SchedulerQueue, Station, VoiceRouter, lease_request, result_lease_request,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -137,6 +137,7 @@ pub async fn run() -> anyhow::Result<()> {
             .iter()
             .map(|phrase| (*phrase).to_owned())
             .collect(),
+        repair: command_repair(&config, &ha_access),
         router: voice_router,
         clock: Arc::clone(&clock),
     }));
@@ -152,6 +153,7 @@ pub async fn run() -> anyhow::Result<()> {
         upstream = %config.default_upstream(),
         routing = config.routing_enabled(),
         queue = config.queue_enabled(),
+        command_repair = config.repair_enabled(),
         "voice-proxy listening"
     );
     if config.routing_enabled() {
@@ -191,6 +193,12 @@ pub async fn run() -> anyhow::Result<()> {
     }
     tracing::info!(event = "stopped", "voice-proxy stopped");
     Ok(())
+}
+
+fn command_repair(config: &Config, access: &HaAccess) -> Option<Arc<CommandRepair>> {
+    let table = config.repair.clone().filter(|_| config.ha_configured())?;
+    let agent = HaCommandAgent::new(access, config.recognize_timeout, config.command_timeout);
+    Some(Arc::new(CommandRepair::new(table, Arc::new(agent))))
 }
 
 fn worker_config(lease: LeaseRequest, poll_interval: Duration) -> WorkerConfig {

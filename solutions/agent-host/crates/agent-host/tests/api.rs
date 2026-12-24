@@ -210,6 +210,7 @@ async fn completions_stream_and_continue_through_the_voice_proxy() {
         reasoning_effort: "low".to_owned(),
         max_body: 10 << 20,
         cancel_phrases: Vec::new(),
+        repair: None,
         router: None,
         clock: Arc::new(voice_proxy::domain::SystemClock),
     }));

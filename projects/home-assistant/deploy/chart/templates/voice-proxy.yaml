@@ -15,6 +15,8 @@ spec:
       labels:
         app.kubernetes.io/name: voice-proxy
         proflyder.dev/collect-logs: "true"
+      annotations:
+        checksum/voice-repair: {{ .Files.Get "files/voice-repair.yaml" | sha256sum }}
     spec:
       nodeSelector:
         kubernetes.io/hostname: {{ required "nodeName required" .Values.nodeName | quote }}
@@ -47,6 +49,7 @@ spec:
             - {name: VOICE_SCHEDULER_URL, value: {{ $voice.schedulerUrl | quote }}}
             - {name: VOICE_SCHEDULER_TOKEN_FILE, value: /run/secrets/scheduler/service_token}
             - {name: ASSISTANT_ROUTES_FILE, value: /etc/assistant-routes/routes.yaml}
+            - {name: VOICE_REPAIR_FILE, value: /etc/voice-repair/table.yaml}
           ports:
             - {name: voice, containerPort: {{ $voice.port }}}
           readinessProbe:
@@ -65,6 +68,7 @@ spec:
             - {name: voice-gateway, mountPath: /run/secrets/voice-gateway, readOnly: true}
             - {name: scheduler, mountPath: /run/secrets/scheduler, readOnly: true}
             - {name: assistant-routes, mountPath: /etc/assistant-routes, readOnly: true}
+            - {name: voice-repair, mountPath: /etc/voice-repair, readOnly: true}
             - {name: assistant-keys, mountPath: /run/assistant-keys, readOnly: true}
       volumes:
         - name: ha-token
@@ -85,6 +89,9 @@ spec:
         - name: assistant-routes
           configMap:
             name: assistant-routes
+        - name: voice-repair
+          configMap:
+            name: voice-repair
         - name: assistant-keys
           secret:
             secretName: assistant-keys
