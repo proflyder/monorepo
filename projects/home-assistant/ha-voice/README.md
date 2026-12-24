@@ -204,9 +204,17 @@ finding the list with web search instead of asking the owner.
 `ha-scenario` runs their `catalog` steps from the live HA catalog. Voice does
 not pick lights or write definitions: `script.scenario_run` calls
 `ListScenarios`, finds the scenario by exact label (case-insensitive) and
-queues one `RunScenario` with an idempotency key from `context.id`. A missing
-label or an unreachable scheduler only logs a `system_log` warning; no guessed
-id, no HA actions.
+queues one `RunScenario` with an idempotency key from `context.id`. The
+script returns `status` (`ok` or `error`) and an error `code`, because HA reports
+a finished script to the assistant as a success either way. `ok` means the run
+is queued, not that the lights have changed. Every error also logs a
+`system_log` warning; no guessed id, no HA actions.
+
+The sentences also accept what speech recognition makes of a quick «я сел»
+(«весел работать», «все сел работать») and a correction before the phrase («нет,
+я говорю …»). They have no wildcard, so a longer sentence that contains the
+phrase goes to the assistant, whose voice prompt runs the scenario when the
+words are close enough.
 
 ```text
 «блэкаут» → StationBlackout → script.scenario_run(label="Блэкаут")

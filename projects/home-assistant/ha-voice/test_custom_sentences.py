@@ -31,22 +31,24 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-def load_sentences() -> tuple[dict, dict, dict]:
+def load_sentences() -> tuple[dict, dict, dict, dict]:
     lists: dict[str, dict] = {}
     intents: dict[str, list[str]] = {}
     fixed: dict[tuple[str, str], dict] = {}
+    rules: dict[str, str] = {"play": BUILTIN_PLAY["play"]}
     for path in sorted(SENTENCES_DIR.glob("*.yaml")):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         lists.update(data.get("lists") or {})
+        rules.update(data.get("expansion_rules") or {})
         for intent, body in (data.get("intents") or {}).items():
             for item in body.get("data", []):
                 intents.setdefault(intent, []).extend(item.get("sentences", []))
                 for sentence in item.get("sentences", []):
                     fixed[(intent, sentence)] = {key: str(value) for key, value in (item.get("slots") or {}).items()}
-    return lists, intents, fixed
+    return lists, intents, fixed, rules
 
 
-LISTS, INTENTS, FIXED_SLOTS = load_sentences()
+LISTS, INTENTS, FIXED_SLOTS, RULES = load_sentences()
 
 
 def _slot_regex(slot: str, alias: str | None) -> tuple[str, bool]:
@@ -81,7 +83,7 @@ IN_TO_OUT = _normalized_values()
 
 
 def compile_template(template: str) -> tuple[re.Pattern, list[str]]:
-    template = template.replace("<play>", BUILTIN_PLAY["play"])
+    template = re.sub(r"<(\w+)>", lambda rule: f"({RULES[rule[1]]})", template)
     pattern: list[str] = []
     wildcards: list[str] = []
     index = 0
@@ -353,6 +355,77 @@ BUILTIN_BY_DESIGN = (
     "поставь queen",
     "включи битлз",
 )
+
+
+class ScenarioSentenceTests(unittest.TestCase):
+    def assert_intent(self, intent: str, phrases: tuple[str, ...]) -> None:
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                self.assertIsNotNone(match, phrase)
+                assert match is not None
+                self.assertEqual(match.intent, intent)
+
+    def test_work_mode_accepts_misheard_starts_and_corrections(self) -> None:
+        self.assert_intent("StationWorkMode", (
+            "Я сел работать.",
+            "сел работать",
+            "села за работу",
+            "весел работать",
+            "все сел работать",
+            "всё, сел работать",
+            "и сел работать",
+            "ясел работать",
+            "я съел работать",
+            "нет говорю я сел работать",
+            "Нет, я говорю, я сел работать.",
+            "я сказал сел работать",
+            "нет весел работать",
+            "начинаю работать",
+            "нет включи рабочий режим",
+            "включи свет для работы",
+        ))
+
+    def test_blackout_accepts_misheard_names_and_corrections(self) -> None:
+        self.assert_intent("StationBlackout", (
+            "blackout",
+            "black out",
+            "black-out",
+            "блэкаут",
+            "блэк аут",
+            "блек-аут",
+            "блок аут",
+            "блакаут",
+            "нет блэкаут",
+            "я говорю блок аут",
+            "нет, я сказала, блэкаут",
+            "выключи всё освещение",
+            "нет выключи весь свет",
+            "погаси свет в спальне",
+        ))
+
+    def test_other_sentences_do_not_start_a_scenario(self) -> None:
+        for phrase in (
+            "когда я сел работать",
+            "напомни, когда я сяду работать",
+            "напомни когда я сел работать",
+            "я сел работать в восемь",
+            "он сел работать",
+            "все сели работать",
+            "весело работать",
+            "я съел работу",
+            "я не сел работать",
+            "нет",
+            "говорю",
+            "нет я говорю",
+            "я сказал",
+            "что такое блэкаут",
+            "когда был блэкаут",
+            "выключи свет",
+        ):
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                self.assertNotIn(match and match.intent, ("StationWorkMode", "StationBlackout"))
 
 
 class BuiltinCollisionTests(unittest.TestCase):

@@ -24,6 +24,44 @@ def automation(name: str) -> dict:
     return next(item for item in AUTOMATIONS if item["id"] == name)
 
 
+class ScenarioRunResultTests(unittest.TestCase):
+    ROWS = {"status": 200, "content": {"scenarios": [{"id": "scn-work", "label": "Сел работать"}]}}
+
+    def run_scenario(self, label="Сел работать", listed=ROWS, ran=None, endpoint="http://192.0.2.1:8080"):
+        home = Home(SCRIPTS, {"input_text.scheduler_endpoint": endpoint})
+        home.responses["rest_command.scenario_rpc"] = listed
+
+        def next_answer(data: dict) -> None:
+            if data["method"] == "ListScenarios":
+                home.responses["rest_command.scenario_rpc"] = ran
+
+        home.effects["rest_command.scenario_rpc"] = next_answer
+        result = home.run_script("scenario_run", {"label": label})
+        methods = [data["method"] for service, data in home.calls if service == "rest_command.scenario_rpc"]
+        return result, methods
+
+    def test_success_is_reported_only_after_the_scheduler_accepted_the_run(self):
+        result, methods = self.run_scenario(label="сел работать", ran={"status": 200, "content": {}})
+        self.assertEqual(result, {"status": "ok", "code": "", "label": "сел работать"})
+        self.assertEqual(methods, ["ListScenarios", "RunScenario"])
+
+    def test_each_failure_returns_its_own_code(self):
+        listing, both = ["ListScenarios"], ["ListScenarios", "RunScenario"]
+        for code, arguments, expected in (
+            ("empty_label", {"label": " "}, []),
+            ("not_configured", {"endpoint": "unknown"}, []),
+            ("list_failed", {"listed": None}, listing),
+            ("list_failed", {"listed": {"status": 503, "content": {}}}, listing),
+            ("not_found", {"label": "Ужин"}, listing),
+            ("run_failed", {"ran": {"status": 500, "content": {}}}, both),
+            ("run_unconfirmed", {"ran": None}, both),
+        ):
+            with self.subTest(code=code, arguments=arguments):
+                result, methods = self.run_scenario(**arguments)
+                self.assertEqual((result["status"], result["code"]), ("error", code))
+                self.assertEqual(methods, expected)
+
+
 class AlarmRingTests(unittest.TestCase):
     def home(self, **states: str) -> Home:
         return Home(

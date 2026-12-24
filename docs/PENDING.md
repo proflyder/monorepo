@@ -17,6 +17,12 @@ improvements; P3 is acceptance and new work.
       remove what the charts no longer set. Only the heartbeat reports an
       Alertmanager that does not start.
 
+- [ ] **Slow image pulls take services down.** On 2026-12-24 a pull took 12 to 14
+      minutes on a slow link. `mcp-gateway` (`Recreate`) stops before the new
+      image is pulled, so chat and alert delivery were down that long. Two
+      HelmReleases timed out after 8 minutes and rolled back with no retry.
+      Next: pull images before the switch and let failed upgrades retry.
+
 ## P2: infrastructure checks and improvements
 
 - [ ] **`pulsar-motion:stream_test` was flaky on CI.**

@@ -1792,8 +1792,10 @@ scenario_run:
   description: >-
     Resolve a manual scenario by exact label (case-insensitive) through
     home.v1.ScenarioService and queue one RunScenario. Definitions live in the
-    scheduler, not in HA. An unknown label or an unreachable scheduler only
-    writes a warning: it never guesses an id and never edits a definition.
+    scheduler, not in HA. It never guesses an id and never edits a definition.
+    Returns status: ok (the run is queued), or error with a code: empty_label,
+    not_configured, list_failed, not_found, run_failed (the scheduler refused),
+    run_unconfirmed (no answer, the run may still start).
   mode: parallel
   max: 5
   fields:
@@ -1814,7 +1816,10 @@ scenario_run:
             level: warning
             logger: homeassistant.components.script.scenario_run
             message: "scenario_run: empty scenario label"
+        - variables:
+            scenario_result: "{{ {'status': 'error', 'code': 'empty_label', 'label': scenario_label} }}"
         - stop: "empty scenario label"
+          response_variable: scenario_result
     - if:
         - condition: template
           value_template: "{{ scenario_endpoint_value in ['', 'unknown', 'unavailable', 'None'] or not (scenario_endpoint_value.startswith('http://') or scenario_endpoint_value.startswith('https://')) }}"
@@ -1824,7 +1829,10 @@ scenario_run:
             level: warning
             logger: homeassistant.components.script.scenario_run
             message: "scenario_run: scheduler endpoint is not configured"
+        - variables:
+            scenario_result: "{{ {'status': 'error', 'code': 'not_configured', 'label': scenario_label} }}"
         - stop: "scenario scheduler endpoint missing"
+          response_variable: scenario_result
     - service: rest_command.scenario_rpc
       data:
         method: "ListScenarios"
@@ -1847,7 +1855,10 @@ scenario_run:
             level: warning
             logger: homeassistant.components.script.scenario_run
             message: "scenario_run: ListScenarios failed; nothing was run"
+        - variables:
+            scenario_result: "{{ {'status': 'error', 'code': 'list_failed', 'label': scenario_label} }}"
         - stop: "scenario list failed"
+          response_variable: scenario_result
     - variables:
         scenario_id: >-
           {%- set wanted = scenario_label | lower -%}
@@ -1869,7 +1880,10 @@ scenario_run:
             level: warning
             logger: homeassistant.components.script.scenario_run
             message: "scenario_run: no scenario matches the requested label"
+        - variables:
+            scenario_result: "{{ {'status': 'error', 'code': 'not_found', 'label': scenario_label} }}"
         - stop: "scenario label not found"
+          response_variable: scenario_result
     - variables:
         scenario_idempotency_key: >-
           {{ ('voice-scenario-' ~ context.id) if (context is defined and context.id is defined and context.id | string | trim != '') else '' }}
@@ -1889,7 +1903,13 @@ scenario_run:
           data:
             level: warning
             logger: homeassistant.components.script.scenario_run
-            message: "scenario_run: RunScenario failed; the scenario was not queued"
+            message: "scenario_run: RunScenario failed or was not confirmed"
+    - variables:
+        scenario_result: >-
+          {{ {'status': 'ok', 'code': '', 'label': scenario_label} if 200 <= scenario_run_status < 300
+             else {'status': 'error', 'code': 'run_failed' if scenario_run_status > 0 else 'run_unconfirmed', 'label': scenario_label} }}
+    - stop: "scenario run"
+      response_variable: scenario_result
 
 scheduler_rpc:
   alias: "Scheduler: Connect JSON RPC"

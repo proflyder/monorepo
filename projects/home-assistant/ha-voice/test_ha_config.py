@@ -353,15 +353,6 @@ class IntentTests(unittest.TestCase):
                 },
             },
         )
-        phrases = {
-            phrase
-            for item in yaml.safe_load(
-                (HA / "custom_sentences" / "ru" / "station_control.yaml").read_text()
-            )["intents"]["StationWorkMode"]["data"]
-            for phrase in item["sentences"]
-        }
-        self.assertIn("я сел работать", phrases)
-        self.assertIn("включи рабочий режим", phrases)
 
     def test_blackout_intent_runs_the_native_scenario(self):
         intent = INTENTS["StationBlackout"]
@@ -389,23 +380,6 @@ class IntentTests(unittest.TestCase):
                 ("light.yeelink_cn_919937191_lamp22_s_2", "turn_off"),
             ],
         )
-        phrases = {
-            phrase
-            for item in yaml.safe_load(
-                (HA / "custom_sentences" / "ru" / "station_control.yaml").read_text()
-            )["intents"]["StationBlackout"]["data"]
-            for phrase in item["sentences"]
-        }
-        for phrase in (
-            "black out",
-            "blackout",
-            "блэкаут",
-            "блэк аут",
-            "блек аут",
-            "блок аут",
-            "блак аут",
-        ):
-            self.assertIn(phrase, phrases)
 
     def test_scenario_run_resolves_label_and_queues_a_manual_run(self):
         script = SCRIPTS["scenario_run"]
