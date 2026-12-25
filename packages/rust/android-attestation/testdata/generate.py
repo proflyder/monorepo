@@ -7,6 +7,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 CHALLENGE = b"test-attestation-nonce"
+BINARY_CHALLENGE = b"\x42" * 32
 ATTESTATION_OID = "1.3.6.1.4.1.11129.2.1.17"
 VALID = ("20260101000000Z", "20360101000000Z")
 PAST = ("20100101000000Z", "20200101000000Z")
@@ -55,7 +56,7 @@ def root_of_trust(state: int = BOOT_VERIFIED, locked: bool = True) -> bytes:
 
 def key_description(*, level: int = TEE, keymint: int = TEE, user_auth: int | None = BIOMETRIC_OR_PASSWORD,
                     timeout: int | None = None, no_auth: bool = False, origin: int = GENERATED,
-                    trust: bytes | None = None) -> bytes:
+                    trust: bytes | None = None, challenge: bytes = CHALLENGE) -> bytes:
     enforced = []
     if no_auth:
         enforced.append(tagged(NO_AUTH_REQUIRED, b"\x05\x00"))
@@ -66,7 +67,7 @@ def key_description(*, level: int = TEE, keymint: int = TEE, user_auth: int | No
     enforced.append(tagged(ORIGIN, integer(origin)))
     enforced.append(root_of_trust() if trust is None else trust)
     return sequence(integer(3), enumerated(level), integer(4), enumerated(keymint),
-                    octets(CHALLENGE), octets(b""), sequence(), sequence(*enforced))
+                    octets(challenge), octets(b""), sequence(), sequence(*enforced))
 
 
 class Authority:
@@ -123,6 +124,11 @@ def generate(ca: Authority) -> None:
         "leaf-no-user-auth": key_description(user_auth=None),
         "leaf-biometric": key_description(user_auth=BIOMETRIC),
         "leaf-biometric-timeout": key_description(user_auth=BIOMETRIC, timeout=30),
+        "leaf-binary-channel": key_description(user_auth=None, no_auth=True,
+                                            challenge=BINARY_CHALLENGE),
+        "leaf-binary-approval": key_description(user_auth=BIOMETRIC, challenge=BINARY_CHALLENGE),
+        "leaf-binary-software": key_description(level=0, keymint=0, user_auth=None,
+                                             challenge=BINARY_CHALLENGE),
         "leaf-auth-not-required": key_description(no_auth=True),
         "leaf-imported": key_description(origin=IMPORTED),
         "leaf-malformed": b"\x00",

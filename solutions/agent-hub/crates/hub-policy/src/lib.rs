@@ -1,3 +1,9 @@
+pub mod challenge;
+pub mod grants;
+pub mod limits;
+pub mod rules;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use hub_protocol::channel::{AuditAction, DenyCode, GrantAction, Role};
@@ -66,6 +72,36 @@ pub struct AuditEvent {
     pub outcome: Result<(), DenyCode>,
     pub duration: Option<Duration>,
     pub evidence: Option<Vec<u8>>,
+    pub client_name: Option<String>,
+    pub target: Option<ClientId>,
+    pub usage: Option<Usage>,
+    pub repeated: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub streams: u64,
+    pub to_app_bytes: u64,
+    pub from_app_bytes: u64,
+}
+
+impl AuditEvent {
+    #[must_use]
+    pub const fn new(at: SystemTime, action: AuditAction, outcome: Result<(), DenyCode>) -> Self {
+        Self {
+            at,
+            client: None,
+            app: None,
+            action,
+            outcome,
+            duration: None,
+            evidence: None,
+            client_name: None,
+            target: None,
+            usage: None,
+            repeated: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -74,6 +110,10 @@ pub struct AuditUnavailable;
 
 pub trait AuditSink: Send + Sync + 'static {
     fn record(&self, event: AuditEvent) -> Result<(), AuditUnavailable>;
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
