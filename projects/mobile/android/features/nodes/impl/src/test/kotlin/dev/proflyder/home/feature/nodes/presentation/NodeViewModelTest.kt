@@ -15,6 +15,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.hub.Approval
@@ -174,7 +175,7 @@ class NodeViewModelTest {
         viewModel.dispatch(NodeIntent.ChooseAssistantTime(GrantTimes.ASSISTANT.last()))
         viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
         state { it.isFree && gateway.orders.size == 1 }
-        viewModel.dispatch(NodeIntent.CloseForClient(assistant.id, T3_APP_ID))
+        viewModel.dispatch(NodeIntent.CloseForClient(assistant.id, ASSISTANT_APP_ID))
         state { it.isFree && gateway.orders.size == 2 }
         viewModel.dispatch(NodeIntent.AskRevoke(assistant))
         assertEquals(NodeEvent.ConfirmRevoke(assistant), event())
@@ -182,8 +183,8 @@ class NodeViewModelTest {
         state { it.isFree && gateway.orders.size == 3 }
 
         val expected = listOf(
-            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, T3_APP_ID, GrantTimes.ASSISTANT.last()),
-            GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, T3_APP_ID),
+            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, GrantTimes.ASSISTANT.last()),
+            GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, ASSISTANT_APP_ID),
             GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, assistant.id),
         )
         assertEquals(expected, gateway.orders)

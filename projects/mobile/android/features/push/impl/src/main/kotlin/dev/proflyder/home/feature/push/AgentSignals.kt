@@ -11,7 +11,7 @@ internal object AgentSignals {
     const val KEY_KIND: String = "kind"
     const val KEY_NODE: String = "node_id"
     const val KEY_REF: String = "ref"
-    const val KEY_TIME: String = "occurred_at"
+    const val KEY_TIME: String = "occurred_at_unix_ms"
     private const val VERSION = "1"
     private val NODE_ID = Regex("[a-z2-7]{32}")
     private val REF = Regex("[0-9a-f]{32}")

@@ -6,6 +6,7 @@ import android.content.Context
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import dev.proflyder.home.core.hub.HubFailure
+import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.NodeProblem
@@ -16,7 +17,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 internal class NodeTexts(val context: Context) {
-    fun app(appId: String): String = if (appId == T3_APP_ID) text(R.string.nodes_app_t3) else appId
+    fun app(appId: String): String = if (appId == T3_APP_ID || appId == ASSISTANT_APP_ID) text(R.string.nodes_app_t3) else appId
 
     fun role(role: Role): String = text(
         when (role) {
