@@ -36,6 +36,7 @@ impl FileError {
         }
     }
 
+    #[cfg(unix)]
     fn insecure(path: &Path, reason: &'static str) -> Self {
         Self::Insecure {
             path: path.to_owned(),
@@ -62,6 +63,15 @@ pub fn read_trusted(path: &Path, limit: u64, owner: Trusted) -> Result<Vec<u8>, 
 
 pub fn check_private_directory(path: &Path) -> Result<(), FileError> {
     system::check_private_directory(path)
+}
+
+pub fn check_shared_directory(path: &Path) -> Result<(), FileError> {
+    system::check_shared_directory(path)
+}
+
+pub fn create_private_directory(path: &Path) -> Result<(), FileError> {
+    system::create_private_directory(path)?;
+    sync_parent(path)
 }
 
 pub fn create_private(path: &Path, content: &[u8]) -> Result<(), FileError> {

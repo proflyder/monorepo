@@ -28,6 +28,14 @@ pub fn check_private_directory(path: &Path) -> Result<(), FileError> {
     Err(refused(path))
 }
 
+pub fn check_shared_directory(path: &Path) -> Result<(), FileError> {
+    Err(refused(path))
+}
+
+pub fn create_private_directory(path: &Path) -> Result<(), FileError> {
+    Err(refused(path))
+}
+
 pub fn sync_directory(_path: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }

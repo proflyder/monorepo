@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use hub_protocol::channel::{DenyCode, GrantAction, Role};
@@ -81,41 +80,6 @@ impl Policy for Rules {
             return Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED);
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct LivePolicy(RwLock<Arc<Rules>>);
-
-impl LivePolicy {
-    #[must_use]
-    pub fn new(rules: Rules) -> Self {
-        Self(RwLock::new(Arc::new(rules)))
-    }
-
-    pub fn replace(&self, rules: Rules) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(rules);
-    }
-
-    fn current(&self) -> Arc<Rules> {
-        self.0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl Policy for LivePolicy {
-    fn revision(&self) -> u64 {
-        self.current().revision()
-    }
-
-    fn max_duration(&self, role: Role, app: &AppId) -> Option<Duration> {
-        self.current().max_duration(role, app)
-    }
-
-    fn check(&self, query: &PolicyQuery) -> Result<(), DenyCode> {
-        self.current().check(query)
     }
 }
 
@@ -226,7 +190,7 @@ mod tests {
         let revoke = PolicyQuery {
             action: GrantAction::GRANT_ACTION_REVOKE_CLIENT,
             app: None,
-            ..close.clone()
+            ..close
         };
         assert_eq!(rules().check(&close), Ok(()));
         assert_eq!(rules().check(&revoke), Ok(()));
@@ -250,11 +214,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_live_policy_allows_no_app() {
-        let live = LivePolicy::new(rules());
-        assert_eq!(live.check(&query()), Ok(()));
-        assert_eq!(live.revision(), 7);
-        live.replace(Rules::default());
-        assert_eq!(live.check(&query()), Err(DenyCode::DENY_CODE_APP_UNKNOWN));
+    fn empty_rules_allow_no_app() {
+        assert_eq!(
+            Rules::default().check(&query()),
+            Err(DenyCode::DENY_CODE_APP_UNKNOWN)
+        );
     }
 }

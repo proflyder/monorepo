@@ -266,12 +266,11 @@ Each stage is its own PR with its own checks; software facts are in
 ### Agent hub
 
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
-      messages, interfaces, fakes and fixtures. Open: guard
-      with enrolment, grants and audit; connector for Windows; Android connector
-      and screens; app adapter; push and assistant routes in the
+      messages, interfaces, fakes and fixtures. Open: connector for Windows; Android
+      connector and screens; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
 - [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
-      publishes no bundle until the guard and the adapter exist. Then: build and
+      publishes no bundle until the adapter exists. Then: build and
       pack them in `build.sh`, set the publish fields of `node-bundle` in
       `platform/ci/units.mjs`, create CT 104, install, and pass `node-admin
       self-check`. Not tried on a machine yet: the units and namespaces in an
@@ -287,6 +286,10 @@ Each stage is its own PR with its own checks; software facts are in
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
+- [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
+      loopback. Next: run it on Linux under its systemd unit, suspend a laptop
+      with an open stream, and enrol a phone with real key attestation. The node
+      key is a file; a TPM needs a second `Signer`.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

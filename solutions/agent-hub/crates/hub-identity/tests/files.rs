@@ -5,8 +5,8 @@ use std::path::Path;
 
 use hub_identity::entropy::{Entropy, NoEntropy, SystemEntropy};
 use hub_identity::file::{
-    FileError, Trusted, check_private_directory, create_private, open_append, read_private,
-    read_trusted, remove, replace_private,
+    FileError, Trusted, check_private_directory, check_shared_directory, create_private,
+    open_append, read_private, read_trusted, remove, replace_private,
 };
 use hub_identity::node_key::{FileNodeKey, NodeKeyError};
 use hub_identity::signer::Signer as _;
@@ -136,4 +136,32 @@ fn a_replacement_is_complete_or_leaves_the_old_content() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_shared_directory_is_never_open_to_everyone() {
+    let parent = tempfile::tempdir().expect("directory");
+    let shared = parent.path().join("adapters");
+    assert!(matches!(
+        check_shared_directory(&shared),
+        Err(FileError::Missing(_))
+    ));
+    std::fs::create_dir(&shared).expect("created");
+    for (mode, accepted) in [(0o700, true), (0o751, true), (0o773, false), (0o777, false)] {
+        set_mode(&shared, mode);
+        assert_eq!(
+            check_shared_directory(&shared).is_ok(),
+            accepted,
+            "{mode:o}"
+        );
+    }
+    let own_group = std::fs::metadata(&shared).expect("metadata").gid();
+    set_mode(&shared, 0o771);
+    assert_eq!(
+        check_shared_directory(&shared).is_ok(),
+        own_group == rustix::process::getegid().as_raw()
+    );
+    let link = parent.path().join("link");
+    symlink(&shared, &link).expect("link");
+    assert!(check_shared_directory(&link).is_err());
 }

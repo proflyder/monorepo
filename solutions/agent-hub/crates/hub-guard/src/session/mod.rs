@@ -1,0 +1,329 @@
+mod pump;
+mod requests;
+mod tasks;
+pub mod wire;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hub_protocol::channel::client_frame::Request;
+use hub_protocol::channel::guard_frame::Response;
+use hub_protocol::channel::{ClientFrame, Denied, DenyCode, GuardFrame, Opened};
+use hub_protocol::contract::{CHANNEL_VERSIONS, EXPORTER_BYTES};
+use hub_protocol::key::PublicKey;
+use hub_protocol::version::VersionError;
+use hub_transport::ByteStream;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+use crate::access::{Access, Refusal, Registration, StreamLease};
+use crate::adapter::AdapterLinks;
+use crate::channel::{ChannelAcceptor, Secured};
+use crate::dial::AppDialer;
+use crate::metrics::{Metrics, Refused};
+use crate::state::Client;
+
+use wire::{FrameChannel, WireError};
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const MAX_HANDSHAKES: usize = 32;
+const MAX_STRANGERS: usize = 16;
+
+pub struct Sessions<D> {
+    access: Arc<Access>,
+    dialer: Arc<D>,
+    adapters: Arc<AdapterLinks>,
+    metrics: Arc<Metrics>,
+    handshakes: Semaphore,
+    strangers: Semaphore,
+}
+
+struct Registered {
+    access: Arc<Access>,
+    registration: Registration,
+}
+
+impl Registered {
+    fn new(access: &Arc<Access>, client: &Client) -> Option<Self> {
+        let registration = access.register(&client.id()).ok()?;
+        Some(Self {
+            access: access.clone(),
+            registration,
+        })
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        self.access.forget_connection(self.registration.id);
+    }
+}
+
+enum Standing<'a> {
+    Stranger { _permit: SemaphorePermit<'a> },
+    Known(Registered),
+}
+
+impl Standing<'_> {
+    fn closed(&self) -> CancellationToken {
+        match self {
+            Self::Stranger { .. } => CancellationToken::new(),
+            Self::Known(known) => known.registration.token.clone(),
+        }
+    }
+}
+
+struct Opening<'a> {
+    request_id: u64,
+    lease: Box<StreamLease>,
+    standing: Standing<'a>,
+}
+
+struct Session<'a, D, S> {
+    sessions: &'a Sessions<D>,
+    channel: FrameChannel<S>,
+    peer: PublicKey,
+    exporter: [u8; EXPORTER_BYTES],
+    version: u32,
+}
+
+enum Next {
+    Reply(Response),
+    Last(Response),
+    Stream(Box<StreamLease>),
+}
+
+async fn blocking<T: Send + 'static>(
+    access: &Arc<Access>,
+    work: impl FnOnce(&Arc<Access>) -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    let access = access.clone();
+    tokio::task::spawn_blocking(move || work(&access))
+        .await
+        .unwrap_or_else(|_| Err(DenyCode::DENY_CODE_INTERNAL.into()))
+}
+
+fn denied(refusal: Refusal) -> Response {
+    Denied {
+        code: refusal.code.into(),
+        retry_after_s: refusal.retry_after_s,
+        ..Denied::default()
+    }
+    .into()
+}
+
+impl<D: AppDialer> Sessions<D> {
+    pub fn new(
+        access: Arc<Access>,
+        dialer: Arc<D>,
+        adapters: Arc<AdapterLinks>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            access,
+            dialer,
+            adapters,
+            metrics,
+            handshakes: Semaphore::new(MAX_HANDSHAKES),
+            strangers: Semaphore::new(MAX_STRANGERS),
+        }
+    }
+
+    pub async fn serve<S, A>(&self, acceptor: &A, raw: S)
+    where
+        S: ByteStream,
+        A: ChannelAcceptor<S>,
+    {
+        let Ok(permit) = self.handshakes.try_acquire() else {
+            self.metrics.refused(Refused::Limit);
+            return;
+        };
+        let secured = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(raw)).await;
+        drop(permit);
+        let Ok(Ok(Secured {
+            stream,
+            peer,
+            exporter,
+        })) = secured
+        else {
+            self.metrics.refused(Refused::Handshake);
+            return;
+        };
+        let session = Session {
+            sessions: self,
+            channel: FrameChannel::new(stream),
+            peer,
+            exporter,
+            version: 0,
+        };
+        session.run().await;
+    }
+}
+
+impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
+    async fn run(mut self) {
+        if let Some(opening) = self.converse().await {
+            self.stream(opening).await;
+        } else {
+            self.channel.finish().await;
+        }
+    }
+
+    async fn converse(&mut self) -> Option<Opening<'a>> {
+        let Some(mut standing) = self.standing() else {
+            self.sessions.metrics.refused(Refused::Limit);
+            self.reply(0, denied(DenyCode::DENY_CODE_LIMIT_REACHED.into()))
+                .await;
+            return None;
+        };
+        let mut first = true;
+        loop {
+            let closed = standing.closed();
+            let step = tokio::select! {
+                biased;
+                step = self.step(first, &standing) => step,
+                () = closed.cancelled() => return None,
+            };
+            let (request_id, next) = step?;
+            first = false;
+            match next {
+                Next::Reply(response) => {
+                    if !self.reply(request_id, response).await {
+                        return None;
+                    }
+                }
+                Next::Last(response) => {
+                    self.reply(request_id, response).await;
+                    return None;
+                }
+                Next::Stream(lease) => {
+                    return Some(Opening {
+                        request_id,
+                        lease,
+                        standing,
+                    });
+                }
+            }
+            if matches!(standing, Standing::Stranger { .. }) {
+                standing = self.standing()?;
+            }
+        }
+    }
+
+    fn standing(&self) -> Option<Standing<'a>> {
+        let access = &self.sessions.access;
+        if let Some(client) = access.client(&self.peer) {
+            return Registered::new(access, &client).map(Standing::Known);
+        }
+        let permit = self.sessions.strangers.try_acquire().ok()?;
+        Some(Standing::Stranger { _permit: permit })
+    }
+
+    async fn step(&mut self, first: bool, standing: &Standing<'_>) -> Option<(u64, Next)> {
+        let wait = if first {
+            FIRST_FRAME_TIMEOUT
+        } else {
+            IDLE_TIMEOUT
+        };
+        let frame: ClientFrame = match self.channel.next(wait).await {
+            Ok(frame) => frame,
+            Err(WireError::Frame(_)) => {
+                self.sessions.metrics.refused(Refused::Protocol);
+                return Some((0, Next::Last(violation())));
+            }
+            Err(WireError::Closed | WireError::TimedOut) => return None,
+        };
+        let request_id = frame.request_id;
+        if first && let Err(refused) = self.negotiate(&frame) {
+            return Some((request_id, Next::Last(refused)));
+        }
+        let Some(request) = frame.request else {
+            let refused = denied(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED.into());
+            return Some((request_id, Next::Last(refused)));
+        };
+        let next = match standing {
+            Standing::Known(known) => self.known(first, &known.registration, request).await,
+            Standing::Stranger { .. } => self.stranger(request).await,
+        };
+        Some((request_id, next))
+    }
+
+    fn negotiate(&mut self, frame: &ClientFrame) -> Result<(), Response> {
+        match CHANNEL_VERSIONS.negotiate(frame.versions.as_option()) {
+            Ok(version) => {
+                self.version = version;
+                Ok(())
+            }
+            Err(VersionError::Invalid) => Err(violation()),
+            Err(VersionError::Unsupported { .. }) => Err(Denied {
+                code: DenyCode::DENY_CODE_VERSION_UNSUPPORTED.into(),
+                supported: hub_protocol::common::VersionRange::from(CHANNEL_VERSIONS).into(),
+                ..Denied::default()
+            }
+            .into()),
+        }
+    }
+
+    async fn reply(&mut self, request_id: u64, response: Response) -> bool {
+        let frame = GuardFrame {
+            version: self.version,
+            request_id,
+            response: Some(response),
+            ..GuardFrame::default()
+        };
+        self.channel.send(&frame).await.is_ok()
+    }
+
+    async fn stream(mut self, opening: Opening<'_>) {
+        let Opening {
+            request_id,
+            lease,
+            standing,
+        } = opening;
+        let closed = standing.closed();
+        let dialed = tokio::select! {
+            biased;
+            () = closed.cancelled() => return,
+            dialed = self.sessions.dialer.dial(lease.app()) => dialed,
+        };
+        let Ok(app) = dialed else {
+            let refused = lease.unavailable();
+            self.reply(request_id, denied(refused)).await;
+            self.channel.finish().await;
+            return;
+        };
+        let lease = Arc::<StreamLease>::from(lease);
+        let opening = lease.clone();
+        match blocking(&self.sessions.access, move |_| opening.opened()).await {
+            Ok(remaining_s) => {
+                let opened = Opened {
+                    remaining_s,
+                    ..Opened::default()
+                };
+                if self.reply(request_id, opened.into()).await {
+                    let (client, early) = self.channel.into_parts();
+                    pump::pump(client, &early, app, &lease, &closed).await;
+                }
+            }
+            Err(refusal) => {
+                self.reply(request_id, denied(refusal)).await;
+                self.channel.finish().await;
+            }
+        }
+    }
+
+    async fn stranger(&mut self, request: Request) -> Next {
+        if let Request::Enrol(request) = request {
+            return self.enrol(None, *request).await;
+        }
+        self.sessions.metrics.refused(Refused::NotEnrolled);
+        Next::Last(denied(DenyCode::DENY_CODE_NOT_ENROLLED.into()))
+    }
+}
+
+fn violation() -> Response {
+    denied(DenyCode::DENY_CODE_PROTOCOL_VIOLATION.into())
+}

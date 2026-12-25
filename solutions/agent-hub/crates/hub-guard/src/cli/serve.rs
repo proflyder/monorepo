@@ -1,0 +1,73 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use clap::Args;
+use home_telemetry::TelemetryBuilder;
+use hub_guard::config::ConfigFile;
+use hub_guard::platform::{SystemClock, notify_ready, shutdown_signal};
+use hub_guard::service::{Guard, Settings, System};
+use hub_identity::attestation::HardwareAttestation;
+use hub_identity::entropy::SystemEntropy;
+use hub_identity::file::Trusted;
+
+use super::{Control, State};
+
+const ADAPTERS_DIRECTORY: &str = "/run/hub-guard/adapters";
+const ADMINISTRATOR: u32 = 0;
+
+#[derive(Args)]
+pub struct Options {
+    #[arg(
+        long,
+        env = "HUB_GUARD_CONFIG",
+        help = "Configuration file; root owns it"
+    )]
+    config: PathBuf,
+    #[command(flatten)]
+    state: State,
+    #[command(flatten)]
+    control: Control,
+    #[arg(long, env = "HUB_GUARD_ADAPTERS_DIR", default_value = ADAPTERS_DIRECTORY)]
+    adapters_dir: PathBuf,
+    #[arg(
+        long,
+        env = "HUB_GUARD_METRICS_LISTEN",
+        help = "Address for /healthz, /readyz and /metrics; none without it"
+    )]
+    metrics_listen: Option<SocketAddr>,
+}
+
+pub async fn run(options: Options) -> anyhow::Result<()> {
+    TelemetryBuilder::new()
+        .with_json()
+        .init()
+        .context("telemetry")?;
+    let clock = Arc::new(SystemClock);
+    let guard = Guard::open(
+        Settings {
+            state: options.state.state_dir,
+            control_socket: options.control.control_socket,
+            adapters: options.adapters_dir,
+            administrator: ADMINISTRATOR,
+            metrics_listen: options.metrics_listen,
+        },
+        System {
+            clock: clock.clone(),
+            entropy: Arc::new(SystemEntropy),
+            attestation: Arc::new(HardwareAttestation::pinned()),
+            config: Arc::new(ConfigFile {
+                path: options.config,
+                owner: Trusted::Administrator,
+            }),
+        },
+    )?;
+    let ready = || {
+        if let Err(error) = notify_ready() {
+            tracing::error!(%error, "cannot tell the service manager that the guard is ready");
+        }
+    };
+    guard.serve(clock, ready, shutdown_signal()).await?;
+    Ok(())
+}

@@ -1,0 +1,341 @@
+#![cfg(unix)]
+
+mod support;
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::time::Duration;
+
+use hub_protocol::adapter::guard_to_adapter::Body as FromGuard;
+use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskCall};
+use hub_protocol::channel::guard_frame::Response;
+use hub_protocol::channel::task_response::Response as TaskReply;
+use hub_protocol::channel::{
+    Denied, DenyCode, ListTargets, StartTask, TargetList, TaskRequest, TaskResponse, TaskResult,
+};
+use hub_protocol::common::{SignalKind, VersionRange};
+use hub_protocol::contract::{ADAPTER_VERSIONS, MAX_TASK_RESULT_CHARS};
+use hub_protocol::frame;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::UnixStream;
+use tokio::time::timeout;
+
+use support::*;
+
+struct TestAdapter(UnixStream);
+
+impl TestAdapter {
+    async fn signals(node: &TestNode) -> Self {
+        Self::connect(node, "tasks.signals.sock").await
+    }
+
+    async fn tasks(node: &TestNode) -> Self {
+        let adapter = Self::connect(node, "tasks.tasks.sock").await;
+        let second = Self::connect(node, "tasks.tasks.sock").await;
+        second.expect_refusal().await;
+        adapter
+    }
+
+    async fn expect_refusal(mut self) {
+        let answer = timeout(PATIENCE, self.receive()).await;
+        assert!(answer.expect("closed in time").is_none());
+    }
+
+    async fn connect(node: &TestNode, socket: &str) -> Self {
+        let socket = node.directory.path().join(socket);
+        Self(UnixStream::connect(&socket).await.expect("adapter socket"))
+    }
+
+    async fn send(&mut self, request_id: u64, frame: AdapterToGuard) {
+        let frame = AdapterToGuard {
+            versions: VersionRange::from(ADAPTER_VERSIONS).into(),
+            request_id,
+            ..frame
+        };
+        let bytes = frame::encode(&frame).expect("frame");
+        self.0.write_all(&bytes).await.expect("write");
+    }
+
+    async fn signal(&mut self, signal: AdapterSignal) {
+        let frame = AdapterToGuard {
+            body: signal.into(),
+            ..AdapterToGuard::default()
+        };
+        self.send(0, frame).await;
+    }
+
+    async fn receive(&mut self) -> Option<GuardToAdapter> {
+        let mut prefix = [0; 4];
+        self.0.read_exact(&mut prefix).await.ok()?;
+        let length = usize::try_from(u32::from_be_bytes(prefix)).expect("length");
+        let mut body = vec![0; length];
+        self.0.read_exact(&mut body).await.ok()?;
+        Some(frame::decode_body(&body).expect("message"))
+    }
+
+    async fn call(&mut self) -> (u64, TaskCall) {
+        let frame = timeout(PATIENCE, self.receive())
+            .await
+            .expect("a call in time")
+            .expect("frame");
+        match frame.body {
+            Some(FromGuard::Task(call)) => (frame.request_id, *call),
+            body => panic!("{body:?}"),
+        }
+    }
+
+    async fn answer(&mut self, response: Option<TaskReply>) {
+        let (id, _) = self.call().await;
+        let response = TaskResponse {
+            response,
+            ..TaskResponse::default()
+        };
+        let frame = AdapterToGuard {
+            body: response.into(),
+            ..AdapterToGuard::default()
+        };
+        self.send(id, frame).await;
+    }
+}
+
+fn signal(id: u8) -> AdapterSignal {
+    AdapterSignal {
+        signal_id: vec![id; hub_protocol::contract::SIGNAL_ID_BYTES],
+        kind: SignalKind::SIGNAL_KIND_FINISHED.into(),
+        r#ref: vec![1; hub_protocol::contract::SIGNAL_REF_BYTES],
+        occurred_at_unix_ms: 5,
+        ..AdapterSignal::default()
+    }
+}
+
+fn targets() -> TaskRequest {
+    TaskRequest {
+        request: ListTargets::default().into(),
+        ..TaskRequest::default()
+    }
+}
+
+fn start(text: &str) -> TaskRequest {
+    TaskRequest {
+        request: StartTask {
+            alias: "lab".to_owned(),
+            text: text.to_owned(),
+            idempotency_key: "key".to_owned(),
+            ..StartTask::default()
+        }
+        .into(),
+        ..TaskRequest::default()
+    }
+}
+
+fn refusal(code: DenyCode) -> Option<TaskReply> {
+    Denied {
+        code: code.into(),
+        ..Denied::default()
+    }
+    .into()
+}
+
+async fn with_task_grant() -> (TestNode, TestChannel) {
+    let node = TestNode::start().await;
+    let mut owner = node.enrol(&phone()).await;
+    let tasks = node.enrol(&assistant()).await;
+    owner.approve(&phone(), assistant().open(HOUR)).await;
+    (node, tasks)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_is_confirmed_only_after_the_relay_has_it() {
+    let mut node = TestNode::start().await;
+    let mut adapter = TestAdapter::signals(&node).await;
+    let short = AdapterSignal {
+        signal_id: vec![1],
+        ..signal(1)
+    };
+    adapter.signal(short).await;
+    adapter.signal(signal(2)).await;
+    let acknowledged = adapter.receive().await.expect("frame");
+    let Some(FromGuard::SignalAck(ack)) = acknowledged.body else {
+        panic!("no confirmation");
+    };
+    assert_eq!(ack.signal_id, signal(2).signal_id);
+    let delivered = node.relay.next_signal().await.expect("signal");
+    assert_eq!(delivered.signal_id, signal(2).signal_id);
+    assert_eq!(delivered.node_id, node_id(&node).to_string());
+
+    node.cut_relay();
+    adapter.signal(signal(3)).await;
+    let waiting = timeout(Duration::from_millis(500), adapter.receive()).await;
+    assert!(waiting.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_adapter_needs_a_version_the_right_mode_and_the_right_account() {
+    let node = TestNode::start().await;
+    for name in ["tasks.signals.sock", "tasks.tasks.sock"] {
+        let mode = std::fs::metadata(node.directory.path().join(name))
+            .expect("socket")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o660, "{name}");
+        let mut silent = TestAdapter::connect(&node, name).await;
+        let frame = AdapterToGuard {
+            request_id: 1,
+            ..AdapterToGuard::default()
+        };
+        let bytes = frame::encode(&frame).expect("frame");
+        silent.0.write_all(&bytes).await.expect("write");
+        silent.expect_refusal().await;
+    }
+
+    let mut signals = TestAdapter::signals(&node).await;
+    let response = AdapterToGuard {
+        body: TaskResponse::default().into(),
+        ..AdapterToGuard::default()
+    };
+    signals.send(1, response).await;
+    signals.expect_refusal().await;
+    let mut tasks = TestAdapter::tasks(&node).await;
+    tasks.signal(signal(1)).await;
+    tasks.expect_refusal().await;
+
+    let foreign = node.uid + 1;
+    node.config
+        .change(&format!("uid: {}", node.uid), &format!("uid: {foreign}"));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    TestAdapter::signals(&node).await.expect_refusal().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_adapter_connection_lives_per_socket() {
+    let (node, mut tasks) = with_task_grant().await;
+    let mut first = TestAdapter::tasks(&node).await;
+    tasks.send(targets()).await;
+    first.answer(TargetList::default().into()).await;
+    assert!(matches!(tasks.receive().await, Response::Task(_)));
+    drop(first);
+    let mut signals = TestAdapter::signals(&node).await;
+    signals.signal(signal(1)).await;
+    signals.receive().await.expect("confirmation");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_leaves_with_its_app() {
+    let node = TestNode::start().await;
+    drop(TestAdapter::signals(&node).await);
+    node.config.change("[signals, tasks]", "[tasks]");
+    let socket = node.directory.path().join("tasks.signals.sock");
+    for _ in 0..500 {
+        if !socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!socket.exists());
+    assert!(node.directory.path().join("tasks.tasks.sock").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_reaches_the_adapter_with_the_client_and_leaves_no_text_in_the_log() {
+    let (node, mut tasks) = with_task_grant().await;
+    let mut adapter = TestAdapter::tasks(&node).await;
+    tasks.send(start("water the plants")).await;
+    let (id, call) = adapter.call().await;
+    assert_eq!(call.client_id, assistant().id().to_string());
+    assert_eq!(call.request.as_option(), Some(&start("water the plants")));
+    let frame = AdapterToGuard {
+        body: TaskResponse {
+            response: refusal(DenyCode::DENY_CODE_TASK_UNKNOWN),
+            ..TaskResponse::default()
+        }
+        .into(),
+        ..AdapterToGuard::default()
+    };
+    adapter.send(id + 100, frame.clone()).await;
+    adapter.send(id, frame).await;
+    assert!(matches!(tasks.receive().await, Response::Task(_)));
+    let log = node.log();
+    assert!(log.contains("AUDIT_ACTION_TASK") && !log.contains("plants"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_task_refusals_of_the_adapter_pass() {
+    let (node, mut tasks) = with_task_grant().await;
+    let mut adapter = TestAdapter::tasks(&node).await;
+    for (from_adapter, seen) in [
+        (
+            DenyCode::DENY_CODE_TARGET_UNKNOWN,
+            DenyCode::DENY_CODE_TARGET_UNKNOWN,
+        ),
+        (
+            DenyCode::DENY_CODE_TASK_UNKNOWN,
+            DenyCode::DENY_CODE_TASK_UNKNOWN,
+        ),
+        (
+            DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER,
+            DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER,
+        ),
+        (
+            DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT,
+            DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT,
+        ),
+        (DenyCode::DENY_CODE_LOCKED, DenyCode::DENY_CODE_INTERNAL),
+        (DenyCode::DENY_CODE_NO_GRANT, DenyCode::DENY_CODE_INTERNAL),
+    ] {
+        tasks.send(start("text")).await;
+        adapter.answer(refusal(from_adapter)).await;
+        let Response::Task(answer) = tasks.receive().await else {
+            panic!("no task answer");
+        };
+        let Some(TaskReply::Denied(refused)) = answer.response else {
+            panic!("not refused");
+        };
+        assert_eq!(refused.code, seen);
+    }
+    let long = TaskResult {
+        text: "x".repeat(MAX_TASK_RESULT_CHARS + 1),
+        ..TaskResult::default()
+    };
+    for response in [None, long.into()] {
+        tasks.send(targets()).await;
+        adapter.answer(response).await;
+        assert_eq!(denied(&tasks.receive().await), DenyCode::DENY_CODE_INTERNAL);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_needs_a_role_a_grant_a_form_and_an_adapter() {
+    let node = TestNode::start().await;
+    let mut owner = node.enrol(&phone()).await;
+    let mut tasks = node.enrol(&assistant()).await;
+    assert_eq!(
+        owner.refused(targets()).await,
+        DenyCode::DENY_CODE_ROLE_FORBIDDEN
+    );
+    assert_eq!(tasks.refused(targets()).await, DenyCode::DENY_CODE_NO_GRANT);
+    owner.approve(&phone(), assistant().open(HOUR)).await;
+    assert_eq!(
+        tasks.refused(targets()).await,
+        DenyCode::DENY_CODE_APP_UNAVAILABLE
+    );
+    assert_eq!(
+        tasks.refused(start("")).await,
+        DenyCode::DENY_CODE_PROTOCOL_VIOLATION
+    );
+    assert_eq!(
+        tasks.refused(TaskRequest::default()).await,
+        DenyCode::DENY_CODE_REQUEST_UNSUPPORTED
+    );
+    let mut adapter = TestAdapter::tasks(&node).await;
+    tasks.send(targets()).await;
+    adapter.call().await;
+    drop(adapter);
+    assert_eq!(
+        denied(&tasks.receive().await),
+        DenyCode::DENY_CODE_APP_UNAVAILABLE
+    );
+    node.break_log();
+    assert_eq!(
+        tasks.refused(start("text")).await,
+        DenyCode::DENY_CODE_AUDIT_UNAVAILABLE
+    );
+}

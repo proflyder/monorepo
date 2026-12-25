@@ -1,0 +1,182 @@
+# hub-guard
+
+The service on a node that authenticates clients, keeps grants and the audit log
+and connects granted streams to local programs. Protocol rules and trust
+boundaries are in the [solution README](../../README.md).
+
+## Install and start
+
+Run `init` once as the guard account. The state directory must exist and belong
+to that account.
+
+```bash
+sudo -u node-guard hub-guard init --state-dir /var/lib/node-guard
+hub-relay token create
+sudo -u node-guard hub-guard join --state-dir /var/lib/node-guard
+hub-guard check-config /etc/node/guard/guard.json
+hub-guard serve --config /etc/node/guard/guard.json
+```
+
+`init` creates `node.key`, `tunnel.key` and `audit/`, and prints the node
+identifier. It refuses to replace an existing node key. `hub-relay token create`
+runs at the relay. `join` reads its token from standard input; the guard uses it
+at the next start and deletes it once the relay has accepted the node.
+
+| Flag of `serve` | Variable | Default |
+|---|---|---|
+| `--config` | `HUB_GUARD_CONFIG` | required |
+| `--state-dir` | `HUB_GUARD_STATE_DIR` | `/var/lib/node-guard` |
+| `--control-socket` | `HUB_GUARD_CONTROL_SOCKET` | `/run/node-guard/control.sock` |
+| `--adapters-dir` | `HUB_GUARD_ADAPTERS_DIR` | `/run/hub-guard/adapters` |
+| `--metrics-listen` | `HUB_GUARD_METRICS_LISTEN` | none; `/healthz`, `/readyz`, `/metrics` |
+
+`RUST_LOG` sets the log level. Logs are JSON on standard output.
+
+With `NOTIFY_SOCKET` set the guard sends `READY=1` after it has read the
+configuration, checked the audit log and bound the control and adapter sockets.
+READY does not mean that the relay is connected: that is the metric
+`hub_guard_relay_connected`. An adapter socket that cannot be bound stops the
+start. `/readyz` answers 200 while the configuration is valid and the audit log
+accepts records.
+
+## Configuration
+
+One YAML or JSON file. Root owns the file and its directory, and no other account
+may write to them. The guard account needs read access, for example `root:node-guard`
+0640.
+
+```json
+{
+  "node_name": "node-a",
+  "relay_address": "192.0.2.10:7443",
+  "relay_key": "abababababababababababababababababababababababababababababababab",
+  "client_relay_address": "relay.example.com:7444",
+  "apps": {
+    "t3-owner": {
+      "connect": "unix:/run/node/apps/t3-owner.sock",
+      "adapter": { "uid": 991, "gid": 991, "modes": ["signals"] },
+      "max_duration_s": { "owner": 28800, "viewer": 3600 }
+    },
+    "t3-assistant": {
+      "adapter": { "uid": 992, "gid": 992, "modes": ["tasks"] },
+      "max_duration_s": { "assistant": 2592000 }
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `relay_address` | IP address and port for guards; a name is refused, the guard has no DNS |
+| `relay_key` | output of `hub-relay key show` |
+| `client_relay_address` | address that goes into invites |
+| `connect` | `tcp:<loopback>:<port>` or `unix:<absolute path>`; needed for `owner` and `viewer` |
+| `adapter` | account of the app and its sockets; `tasks` goes with the `assistant` role and only with it |
+| `max_duration_s` | longest grant per role, at most 30 days; a role that is not listed gets no access |
+
+At most 32 apps, and one app for the assistant. Unknown keys are errors.
+
+The guard reads the file every 2 seconds. A change closes the grants of apps
+whose `connect` or `adapter` changed or whose new limit is shorter than the time
+left, and makes open challenges invalid. A file that is missing, damaged or
+writable for others closes all access until it is repaired. Changes of
+`relay_address` and `relay_key` need a restart.
+
+## Administration
+
+The commands talk to the control socket (mode 0600). The guard answers root only.
+
+```bash
+hub-guard status
+hub-guard clients
+hub-guard grants
+hub-guard enrol --name phone --role owner --app t3-owner
+hub-guard replace-approval-key <client-id>
+hub-guard close-grant <client-id> <app>
+hub-guard revoke <client-id>
+hub-guard revoke --all
+hub-guard lock
+hub-guard unlock
+hub-guard verify-log
+```
+
+`enrol` prints an invite as a QR code and as text. It is valid for 5 minutes and
+one device; five wrong secrets end it. Compare the 8 digits with the device before
+typing `yes`. Without `--allow-unattested` the device must prove that its keys are
+in Android key hardware and that the approval key asks for a biometric check on
+each use. An owner needs an approval key, other roles do not.
+
+Only an owner approves grants, also those of viewers and the assistant. `lock`
+closes everything and survives a restart; only the local `unlock` ends it.
+Locking, closing and revoking work even if the disk is full. The guard then
+repeats the write every second, and the client sees `INTERNAL`.
+
+## Adapter sockets
+
+The guard listens on `<adapters-dir>/<app>.<mode>.sock`, where the mode is
+`signals` or `tasks`. The adapter connects and reconnects.
+
+- The directory belongs to root or the guard account. Its group may write only if
+  it is the guard's own group; world write access is refused. On a node:
+  `root:node-guard` 0771.
+- A socket has mode 0660 and the group from `gid`, so the guard account must be a
+  member of that group. The guard also checks the UID of the peer.
+- One connection per socket. A second one is closed while the first lives.
+- The first frame must carry `versions`. A task answer on a signals socket or a
+  signal on a tasks socket ends the connection.
+- A signal is acknowledged after the relay has delivered it. Without an
+  acknowledgement within 10 seconds the adapter sends it again.
+- A task call waits 30 seconds for its answer.
+
+Remaining risk: the adapter runs as the account of its app. A compromised app
+account can forge signals or task answers of its own instance, but not of another
+one, and it can open no grant.
+
+## Audit log
+
+`audit/audit-<first sequence>.jsonl` holds one record per line with the hash of
+its predecessor. A segment has 4 MiB and the newest 32 are kept, so the retention
+is a size and not a number of days. The log has names, identifiers, durations,
+byte counts and signed approvals, but no content and no secrets.
+
+- No grant, enrolment, stream or task start happens without a written record.
+- Equal refusals of one client within 60 seconds become one record with `repeated`.
+- The guard checks the whole chain at the start and does not run with a broken
+  one. A last line without its end is a write that never finished and is removed.
+- A line that another program adds or edits stops writing, and with it new access.
+
+After damage, move `audit/` away for analysis, create an empty one with mode 0700
+for the guard account and start again. The chain does not protect against an
+administrator who cuts off its end or replaces all of it.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| Challenges | 60 seconds, one use, 8 per client, 64 in total |
+| Wrong approvals | 5, then a pause of 1 minute that doubles up to 1 hour |
+| Requests per client | burst of 200, then 20 per second |
+| Connections per client | 32 without a stream, 64 streams |
+| Streams | 256 in total; the relay allows 64 per node |
+| Unknown keys | 16 connections, one request each |
+| Handshakes | 32 at a time, 10 seconds |
+
+Live streams close within 1 second after expiry, at once after a lock, close or
+revoke, and within 2 seconds after a change of the file.
+
+## Code notes
+
+- A stream registers first and looks for its grant second, and whoever ends a grant
+  removes it first and cancels streams second. In either order the stream closes.
+- `Gated` in `session/pump.rs` checks the grant for each read and write to the app.
+  After a suspend no byte passes, even before the next enforcement tick.
+- The app is dialled before the log record of the stream is written. If the log
+  fails, the app sees a connection that closes without a byte.
+- The state of an app in `NodeStatus` comes from the last real connection. The
+  guard never probes an app, because that would be traffic without a grant.
+- `Access` serialises everything that opens or ends a grant with one mutex.
+- `clients.json` has a format number, and an unknown field is an error. A new field
+  needs a new number, and a rollback needs a version that reads it.
+- `platform/` holds the clock, local sockets and the notify message. It is the only
+  place with `unsafe` and the only one that differs between systems. The guard
+  builds for Windows, but there protected files and local sockets return an error.

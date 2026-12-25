@@ -1,6 +1,6 @@
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 
 use rustix::fs::OFlags;
@@ -8,8 +8,11 @@ use rustix::fs::OFlags;
 use super::{FileError, Trusted};
 
 const PRIVATE_FILE_MODE: u32 = 0o600;
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const OTHERS_ANY: u32 = 0o077;
 const OTHERS_WRITE: u32 = 0o022;
+const GROUP_WRITE: u32 = 0o020;
+const WORLD_WRITE: u32 = 0o002;
 const ADMINISTRATOR_UID: u32 = 0;
 
 pub fn open_private(path: &Path) -> Result<File, FileError> {
@@ -59,6 +62,31 @@ pub fn check_private_directory(path: &Path) -> Result<(), FileError> {
         return Err(FileError::insecure(path, "other accounts may write to it"));
     }
     Ok(())
+}
+
+pub fn check_shared_directory(path: &Path) -> Result<(), FileError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| FileError::new(path, error))?;
+    if !metadata.is_dir() {
+        return Err(FileError::insecure(path, "not a directory"));
+    }
+    if metadata.uid() != ADMINISTRATOR_UID {
+        check_owner(path, &metadata, rustix::process::geteuid().as_raw())?;
+    }
+    if metadata.mode() & WORLD_WRITE != 0 {
+        return Err(FileError::insecure(path, "every account may write to it"));
+    }
+    let own_group = metadata.gid() == rustix::process::getegid().as_raw();
+    if metadata.mode() & GROUP_WRITE != 0 && !own_group {
+        return Err(FileError::insecure(path, "a foreign group may write to it"));
+    }
+    Ok(())
+}
+
+pub fn create_private_directory(path: &Path) -> Result<(), FileError> {
+    DirBuilder::new()
+        .mode(PRIVATE_DIRECTORY_MODE)
+        .create(path)
+        .map_err(|error| FileError::new(path, error))
 }
 
 pub fn sync_directory(path: &Path) -> io::Result<()> {
