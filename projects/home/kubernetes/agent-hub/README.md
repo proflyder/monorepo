@@ -5,10 +5,8 @@ K3s deployment of
 own namespace. The protocol and the trust model are in the
 [solution README](../../../../solutions/agent-hub/README.md).
 
-**Switched off.** `Kustomization/app-agent-hub` in `../flux/cluster/apps.yaml` has
-`suspend: true`. The namespace, ports, alerts and policies are all in its path, so
-Flux creates none of them until that value is `false`. CI already publishes the
-image.
+**Switched on, no node enrolled.** `Kustomization/app-agent-hub` in
+`../flux/cluster/apps.yaml` applies everything in `manifests/`.
 
 ```text
 Deployment hub-relay        1 replica, Recreate (one SQLite writer)
@@ -38,63 +36,20 @@ deploy and no confidentiality.
 Write them as in [`docs/SECRETS.md`](../../../../docs/SECRETS.md). Create the key in
 a `0600` temporary file with the command from the relay README and delete the file.
 
-## Switch on
-
-1. Write the four values above.
-2. Make the GHCR package `hub-relay` public; the first publication creates it
-   private and only the owner can change that, in the web UI.
-3. Add the image objects to `../flux/image-automation/policies/images.yaml` in a
-   PR. They are left out until now because they stay not ready while the package
-   is private. After the merge `ImagePolicy/hub-relay` must show a tag.
-
-   ```yaml
-   ---
-   apiVersion: image.toolkit.fluxcd.io/v1
-   kind: ImageRepository
-   metadata:
-     name: hub-relay
-     namespace: flux-system
-     labels:
-       proflyder.dev/image-set: home-apps
-   spec:
-     image: ghcr.io/proflyder/hub-relay
-     interval: 10m
-     timeout: 1m
-   ---
-   apiVersion: image.toolkit.fluxcd.io/v1
-   kind: ImagePolicy
-   metadata:
-     name: hub-relay
-     namespace: flux-system
-   spec:
-     imageRepositoryRef:
-       name: hub-relay
-     filterTags:
-       pattern: '^1\.0\.[0-9]+$'
-     policy:
-       semver:
-         range: '>=1.0.0 <1.1.0'
-     digestReflectionPolicy: Always
-     interval: 10m
-   ```
-
-4. Add `HUB_RELAY_IMAGE` with its setter marker to `deploy/home-apps`
-   ([`../flux/README.md`](../flux/README.md), "Setter markers").
-5. Install the host firewall (next section).
-6. In one PR set `suspend: false` and move the relay from `ignore_workloads` to
-   `services` in `../mcp-gateway/manifests/catalog.yaml`. While it is off, a
-   `services` entry would show it as broken in the cluster report.
-7. Check:
+## Check
 
 ```bash
-mise run kubectl -- -n flux-system get kustomization app-agent-hub
+mise run kubectl -- -n flux-system get kustomization app-agent-hub imagepolicy/hub-relay
 mise run kubectl -- -n agent-hub get pods,svc,externalsecret
 mise run kubectl -- -n agent-hub exec deploy/hub-relay -- /usr/local/bin/hub-relay key show
 ```
 
-`suspend: true` later only stops Flux; the pod keeps running. To take the service
-out, merge `suspend: true` and then delete the objects. The registry and the
-namespace stay:
+## Switch off
+
+`suspend: true` in `app-agent-hub` only stops Flux; the pod keeps running. To take
+the service out, merge `suspend: true`, move the relay from `services` to
+`ignore_workloads` in `../mcp-gateway/manifests/catalog.yaml` and then delete the
+objects. The registry and the namespace stay:
 
 ```bash
 mise run kubectl -- -n agent-hub delete deployment/hub-relay \

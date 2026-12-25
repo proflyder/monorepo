@@ -78,8 +78,8 @@ Exact firewall rules and source addresses are only in the private map.
 | `30130/tcp` | wakegrant NodePort (`WAKE_GRANT_NODE_PORT`) | LAN |
 | `30100/tcp` | currency-bot API NodePort | LAN, Bearer, nft LAN/pod allow-list |
 | `30097/tcp` | intercom signalling NodePort (emergency path) | LAN/VPN, Bearer, nft LAN/pod allow-list |
-| `30143/tcp` | agent hub, guards of nodes (`HUB_GUARD_NODE_PORT`); closed, relay switched off | LAN/VPN, TLS with pinned key, nft LAN allow-list |
-| `30144/tcp` | agent hub, clients (`HUB_CLIENT_NODE_PORT`); closed, relay switched off | LAN/VPN, TLS to the node, nft LAN allow-list |
+| `30143/tcp` | agent hub, guards of nodes (`HUB_GUARD_NODE_PORT`) | LAN/VPN, TLS with pinned key, nft LAN allow-list |
+| `30144/tcp` | agent hub, clients (`HUB_CLIENT_NODE_PORT`) | LAN/VPN, TLS to the node, nft LAN allow-list |
 | `10200/tcp` | Piper TTS | LAN/HA |
 | `10300/tcp` | Whisper fallback | LAN/HA, agent-host (fallback for chat voice messages) |
 | `10305/tcp` | GigaAM STT | LAN/HA, agent-host (chat voice messages) |

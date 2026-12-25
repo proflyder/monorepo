@@ -53,8 +53,8 @@ service works is in its module README.
 - Namespaces: `home-assistant`, `monitoring`, `traefik`, `cert-manager`,
   `openbao`, `external-secrets`, `currency-bot`, `vaultwarden`, `nexus`,
   `flux-system`, `agent-host-work`, `agent-host-personal`.
-- The agent hub relay is prepared but not in the cluster: `app-agent-hub` is
-  suspended (`projects/home/kubernetes/agent-hub/README.md`).
+- The agent hub relay runs in K3s and accepts the LAN and VPN only; no node is
+  enrolled (`projects/home/kubernetes/agent-hub/README.md`).
 - Under Flux: the platform (ESO, cert-manager, Traefik, routes),
   observability, Vaultwarden, Nexus and every app deploy unit. Manual: OpenBao,
   the host firewall (nftables), Cloudflare DNS.

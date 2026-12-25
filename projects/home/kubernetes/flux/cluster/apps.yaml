@@ -495,7 +495,7 @@ spec:
   path: ./projects/home/kubernetes/agent-hub/manifests
   prune: true
   wait: true
-  suspend: true
+  suspend: false
   dependsOn:
     - name: platform
     - name: home-app-pins
