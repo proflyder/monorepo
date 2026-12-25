@@ -424,7 +424,7 @@ test("real repo: native workflow change runs native units without releasing them
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
