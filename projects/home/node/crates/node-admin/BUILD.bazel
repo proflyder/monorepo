@@ -1,0 +1,95 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/release-provenance:release_provenance",
+    "//projects/home/node/crates/node-egress:node_egress_lib",
+    "//projects/home/node/crates/node-gitcred:node_gitcred_lib",
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:flate2",
+    "@crates//:hex",
+    "@crates//:rustix",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:tar",
+    "@crates//:thiserror",
+]
+
+COMPILE_DATA = glob([
+    "templates/*",
+    "testdata/*",
+]) + [
+    "//projects/home/node:components.json",
+    "//projects/home/node:node.example.json",
+]
+
+rust_library(
+    name = "node_admin_lib",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    compile_data = COMPILE_DATA,
+    crate_name = "node_admin",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "node-admin",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS + [":node_admin_lib"],
+)
+
+musl_binary(
+    name = "node-admin-linux-x86_64",
+    binary = ":node-admin",
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = COMPILE_DATA,
+    crate = ":node_admin_lib",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":node-admin",
+        ":node_admin_lib",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":node-admin",
+        ":node_admin_lib",
+        ":unit_tests",
+    ],
+)

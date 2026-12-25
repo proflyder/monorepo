@@ -1,0 +1,18 @@
+[Unit]
+Description=Git token service of the agent node
+Requires=node-firewall.service node-gitcred.socket
+After=node-firewall.service node-gitcred.socket
+
+[Service]
+Type=exec
+User=node-gitcred
+Group=node-gitcred
+UMask=0077
+LoadCredential=app-key:/etc/node/credentials/github-app.pem
+ExecStart=/opt/node/current/bin/node-gitcred serve --config /etc/node/gitcred.json --key ${CREDENTIALS_DIRECTORY}/app-key
+Restart=on-failure
+RestartSec=5
+MemoryMax=64M
+TasksMax=64
+{{service_hardening}}
+RestrictAddressFamilies=AF_UNIX AF_INET

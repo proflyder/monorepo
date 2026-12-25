@@ -1,0 +1,19 @@
+[Unit]
+Description=Forwarder from the door to the {{instance}} instance
+BindsTo=node-netns-{{instance}}.service
+Requires=node-door-{{instance}}.socket
+After=node-netns-{{instance}}.service node-door-{{instance}}.socket
+PartOf=node-{{instance}}.target
+
+[Service]
+Type=notify
+User=node-door
+Group=node-door
+UMask=0077
+NetworkNamespacePath=/run/netns/node-{{instance}}
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=512 127.0.0.1:3773
+MemoryMax=64M
+TasksMax=64
+LimitNOFILE=4096
+{{service_hardening}}
+RestrictAddressFamilies=AF_UNIX AF_INET

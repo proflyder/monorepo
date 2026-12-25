@@ -37,6 +37,8 @@ _ALL_TARGETS = [
     "//packages/rust/home-telemetry:unit_tests",
     "//packages/rust/home-worker:home_worker",
     "//packages/rust/home-worker:unit_tests",
+    "//packages/rust/release-provenance:release_provenance",
+    "//packages/rust/release-provenance:unit_tests",
     "//packages/rust/voice-contract:unit_tests",
     "//packages/rust/voice-contract:voice_contract",
     "//packages/rust/wakegrant-protocol:wakegrant_protocol",

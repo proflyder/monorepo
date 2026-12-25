@@ -1,0 +1,10 @@
+[Unit]
+Description=Door of the guard to the {{instance}} instance
+PartOf=node-{{instance}}.target
+
+[Socket]
+ListenStream=/run/node/apps/t3-{{instance}}.sock
+SocketUser=root
+SocketGroup=node-guard
+SocketMode=0660
+RemoveOnStop=yes

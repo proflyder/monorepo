@@ -1,0 +1,10 @@
+[credential]
+	helper =
+[credential "https://github.com"]
+	helper = /opt/node/current/bin/node-gitcred helper --socket /run/node/gitcred.sock
+	useHttpPath = true
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[safe]
+	bareRepository = explicit

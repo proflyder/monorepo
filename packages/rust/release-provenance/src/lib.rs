@@ -11,13 +11,6 @@ use std::sync::OnceLock;
 
 pub const PROVENANCE_PREDICATE: &str = "https://slsa.dev/provenance/v1";
 pub const IN_TOTO_PAYLOAD: &str = "application/vnd.in-toto+json";
-pub const SOURCE_REPOSITORY: &str = "https://github.com/proflyder/monorepo";
-pub const RELEASE_REF: &str = "refs/heads/develop";
-pub const RELEASE_WORKFLOWS: &[&str] = &[
-    ".github/workflows/deploy-home.yml",
-    ".github/workflows/deploy-services.yml",
-];
-pub const SIGNER_WORKFLOWS: &[&str] = &[".github/workflows/_native-publish.yml"];
 pub const OIDC_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
 #[derive(Debug)]
@@ -113,38 +106,116 @@ fn verifier() -> anyhow::Result<&'static Verifier> {
     Ok(VERIFIER.get_or_init(|| verifier))
 }
 
-pub struct Trust {
-    pub signers: Vec<String>,
-    pub build_configs: Vec<String>,
+#[derive(Clone, Copy, Debug)]
+pub struct ReleaseIdentity<'a> {
+    pub repository: &'a str,
+    pub reference: &'a str,
+    pub signer_workflows: &'a [&'a str],
+    pub release_workflows: &'a [&'a str],
 }
 
-fn at_release_ref(workflows: &[&str]) -> Vec<String> {
-    workflows
-        .iter()
-        .map(|workflow| format!("{SOURCE_REPOSITORY}/{workflow}@{RELEASE_REF}"))
-        .collect()
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum IdentityError {
+    #[error("the repository must be an https URL without a trailing slash")]
+    Repository,
+    #[error("the reference must start with refs/heads/ or refs/tags/")]
+    Reference,
+    #[error("the signer workflows must be a list of workflow files")]
+    SignerWorkflows,
+    #[error("the release workflows must be a list of workflow files")]
+    ReleaseWorkflows,
+}
+
+#[derive(Clone, Debug)]
+pub struct Trust {
+    repository: String,
+    reference: String,
+    release_workflows: Vec<String>,
+    signers: Vec<String>,
+    build_configs: Vec<String>,
+}
+
+fn is_repository(value: &str) -> bool {
+    value.strip_prefix("https://").is_some_and(|rest| {
+        rest.split('/').count() == 3
+            && rest.split('/').all(|part| !part.is_empty())
+            && !rest.contains(char::is_whitespace)
+    })
+}
+
+fn is_reference(value: &str) -> bool {
+    ["refs/heads/", "refs/tags/"].iter().any(|prefix| {
+        value
+            .strip_prefix(prefix)
+            .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace))
+    })
+}
+
+fn are_workflows(values: &[&str]) -> bool {
+    !values.is_empty()
+        && values.iter().all(|value| {
+            value
+                .strip_prefix(".github/workflows/")
+                .is_some_and(|name| {
+                    !name.contains('/')
+                        && !name.contains('@')
+                        && name.len() > ".yml".len()
+                        && name.ends_with(".yml")
+                })
+        })
 }
 
 impl Trust {
-    #[must_use]
-    pub fn release() -> Self {
-        Self {
-            signers: at_release_ref(SIGNER_WORKFLOWS),
-            build_configs: at_release_ref(RELEASE_WORKFLOWS),
+    pub fn new(identity: &ReleaseIdentity<'_>) -> Result<Self, IdentityError> {
+        if !is_repository(identity.repository) {
+            return Err(IdentityError::Repository);
         }
+        if !is_reference(identity.reference) {
+            return Err(IdentityError::Reference);
+        }
+        if !are_workflows(identity.signer_workflows) {
+            return Err(IdentityError::SignerWorkflows);
+        }
+        if !are_workflows(identity.release_workflows) {
+            return Err(IdentityError::ReleaseWorkflows);
+        }
+        let at_reference = |workflows: &[&str]| {
+            workflows
+                .iter()
+                .map(|workflow| {
+                    format!("{}/{workflow}@{}", identity.repository, identity.reference)
+                })
+                .collect()
+        };
+        Ok(Self {
+            repository: identity.repository.to_owned(),
+            reference: identity.reference.to_owned(),
+            release_workflows: identity
+                .release_workflows
+                .iter()
+                .map(|&workflow| workflow.to_owned())
+                .collect(),
+            signers: at_reference(identity.signer_workflows),
+            build_configs: at_reference(identity.release_workflows),
+        })
     }
 }
 
 fn claims_match(claims: &FulcioCiClaims, trust: &Trust) -> bool {
-    claims.source_repository_uri.as_deref() == Some(SOURCE_REPOSITORY)
-        && claims.source_repository_ref.as_deref() == Some(RELEASE_REF)
+    claims.source_repository_uri.as_deref() == Some(trust.repository.as_str())
+        && claims.source_repository_ref.as_deref() == Some(trust.reference.as_str())
         && claims
             .build_config_uri
             .as_ref()
             .is_some_and(|uri| trust.build_configs.contains(uri))
 }
 
-fn statement_matches(statement: &serde_json::Value, name: &str, sha256: &str) -> bool {
+fn statement_matches(
+    statement: &serde_json::Value,
+    name: &str,
+    sha256: &str,
+    trust: &Trust,
+) -> bool {
     if statement["predicateType"] != PROVENANCE_PREDICATE {
         return false;
     }
@@ -155,11 +226,11 @@ fn statement_matches(statement: &serde_json::Value, name: &str, sha256: &str) ->
     });
     let workflow = &statement["predicate"]["buildDefinition"]["externalParameters"]["workflow"];
     subject
-        && workflow["repository"] == SOURCE_REPOSITORY
-        && workflow["ref"] == RELEASE_REF
+        && workflow["repository"] == trust.repository.as_str()
+        && workflow["ref"] == trust.reference.as_str()
         && workflow["path"]
             .as_str()
-            .is_some_and(|path| RELEASE_WORKFLOWS.contains(&path))
+            .is_some_and(|path| trust.release_workflows.iter().any(|known| known == path))
 }
 
 fn verify_bundle(
@@ -196,20 +267,29 @@ fn verify_bundle(
     }
     if !claims_match(claims, trust) {
         bail!(
-            "certificate was issued to {:?} at {:?}, not a release workflow on {RELEASE_REF}",
+            "certificate was issued to {:?} at {:?}, not a release workflow on {}",
             claims.build_config_uri,
-            claims.source_repository_ref
+            claims.source_repository_ref,
+            trust.reference
         );
     }
     let statement: serde_json::Value = serde_json::from_slice(envelope.payload.as_bytes())
         .context("signed payload is not JSON")?;
-    if !statement_matches(&statement, name, &digest.to_hex()) {
-        bail!("signed statement does not describe {name} from {RELEASE_REF}");
+    if !statement_matches(&statement, name, &digest.to_hex(), trust) {
+        bail!(
+            "signed statement does not describe {name} from {}",
+            trust.reference
+        );
     }
     Ok(())
 }
 
-fn verify_against(api_body: &[u8], name: &str, sha256: &str, trust: &Trust) -> anyhow::Result<()> {
+pub fn verify_provenance(
+    api_body: &[u8],
+    name: &str,
+    sha256: &str,
+    trust: &Trust,
+) -> anyhow::Result<()> {
     let digest = Sha256Hash::from_hex(sha256).context("sha256 is not 64 hex digits")?;
     let list: serde_json::Value =
         serde_json::from_slice(api_body).context("attestation list is not JSON")?;
@@ -224,14 +304,12 @@ fn verify_against(api_body: &[u8], name: &str, sha256: &str, trust: &Trust) -> a
         }
     }
     bail!(
-        "{name} {sha256} has no signed provenance from {RELEASE_REF} of {SOURCE_REPOSITORY} ({} attestations: {})",
+        "{name} {sha256} has no signed provenance from {} of {} ({} attestations: {})",
+        trust.reference,
+        trust.repository,
         attestations.len(),
         errors.join(" | ")
     )
-}
-
-pub fn verify_provenance(api_body: &[u8], name: &str, sha256: &str) -> anyhow::Result<()> {
-    verify_against(api_body, name, sha256, &Trust::release())
 }
 
 #[cfg(test)]
@@ -241,6 +319,20 @@ mod tests {
     const API_BODY: &[u8] = include_bytes!("../testdata/attestation-bulb-engine-0.1.63.json");
     const NAME: &str = "bulb-engine.exe";
     const SHA: &str = "cc976fe981ff1fae56beaab3fb96e8c6906bea051e33f135cb4387fc1b436f3f";
+
+    const IDENTITY: ReleaseIdentity<'static> = ReleaseIdentity {
+        repository: "https://github.com/proflyder/monorepo",
+        reference: "refs/heads/develop",
+        signer_workflows: &[".github/workflows/_native-publish.yml"],
+        release_workflows: &[
+            ".github/workflows/deploy-home.yml",
+            ".github/workflows/deploy-services.yml",
+        ],
+    };
+
+    fn verify(api_body: &[u8], name: &str, sha256: &str) -> anyhow::Result<()> {
+        verify_provenance(api_body, name, sha256, &Trust::new(&IDENTITY)?)
+    }
 
     fn edited(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
         let mut body: serde_json::Value = serde_json::from_slice(API_BODY).unwrap();
@@ -266,7 +358,7 @@ mod tests {
 
     #[test]
     fn recorded_develop_attestation_verifies() {
-        verify_provenance(API_BODY, NAME, SHA).unwrap();
+        verify(API_BODY, NAME, SHA).unwrap();
     }
 
     #[test]
@@ -277,7 +369,7 @@ mod tests {
                 ".github/workflows/deploy-services.yml".into();
             set_payload(bundle, &statement);
         });
-        assert!(verify_provenance(&body, NAME, SHA).is_err());
+        assert!(verify(&body, NAME, SHA).is_err());
     }
 
     #[test]
@@ -288,18 +380,18 @@ mod tests {
             statement["subject"][0]["digest"]["sha256"] = other.clone().into();
             set_payload(bundle, &statement);
         });
-        assert!(verify_provenance(&body, NAME, &other).is_err());
+        assert!(verify(&body, NAME, &other).is_err());
     }
 
     #[test]
     fn wrong_digest_fails() {
-        assert!(verify_provenance(API_BODY, NAME, &"1".repeat(64)).is_err());
-        assert!(verify_provenance(API_BODY, NAME, "not hex").is_err());
+        assert!(verify(API_BODY, NAME, &"1".repeat(64)).is_err());
+        assert!(verify(API_BODY, NAME, "not hex").is_err());
     }
 
     #[test]
     fn wrong_name_fails() {
-        assert!(verify_provenance(API_BODY, "HomeKompLogon.dll", SHA).is_err());
+        assert!(verify(API_BODY, "HomeKompLogon.dll", SHA).is_err());
     }
 
     #[test]
@@ -307,7 +399,7 @@ mod tests {
         let body = edited(|bundle| {
             bundle["dsseEnvelope"]["signatures"] = serde_json::json!([]);
         });
-        assert!(verify_provenance(&body, NAME, SHA).is_err());
+        assert!(verify(&body, NAME, SHA).is_err());
         let body = edited(|bundle| {
             let signature = bundle["dsseEnvelope"]["signatures"][0]["sig"]
                 .as_str()
@@ -318,7 +410,7 @@ mod tests {
             bundle["dsseEnvelope"]["signatures"][0]["sig"] =
                 String::from_utf8(flipped).unwrap().into();
         });
-        assert!(verify_provenance(&body, NAME, SHA).is_err());
+        assert!(verify(&body, NAME, SHA).is_err());
     }
 
     #[test]
@@ -326,22 +418,27 @@ mod tests {
         let body = edited(|bundle| {
             bundle["verificationMaterial"]["tlogEntries"] = serde_json::json!([]);
         });
-        assert!(verify_provenance(&body, NAME, SHA).is_err());
+        assert!(verify(&body, NAME, SHA).is_err());
     }
 
     #[test]
     fn signer_outside_develop_release_workflows_fails() {
+        let ReleaseIdentity {
+            repository,
+            reference,
+            ..
+        } = IDENTITY;
         for signer in [
-            format!("{SOURCE_REPOSITORY}/.github/workflows/ci.yml@{RELEASE_REF}"),
-            format!("{SOURCE_REPOSITORY}/.github/workflows/_native-publish.yml@refs/pull/1/merge"),
-            format!("{SOURCE_REPOSITORY}/.github/workflows/deploy-home.yml@{RELEASE_REF}"),
+            format!("{repository}/.github/workflows/ci.yml@{reference}"),
+            format!("{repository}/.github/workflows/_native-publish.yml@refs/pull/1/merge"),
+            format!("{repository}/.github/workflows/deploy-home.yml@{reference}"),
         ] {
             let trust = Trust {
                 signers: vec![signer.clone()],
-                ..Trust::release()
+                ..Trust::new(&IDENTITY).unwrap()
             };
             assert!(
-                verify_against(API_BODY, NAME, SHA, &trust).is_err(),
+                verify_provenance(API_BODY, NAME, SHA, &trust).is_err(),
                 "{signer}"
             );
         }
@@ -349,39 +446,110 @@ mod tests {
 
     #[test]
     fn build_config_outside_release_workflows_fails() {
+        let ReleaseIdentity {
+            repository,
+            reference,
+            ..
+        } = IDENTITY;
         for config in [
-            format!("{SOURCE_REPOSITORY}/.github/workflows/ci.yml@{RELEASE_REF}"),
-            format!("{SOURCE_REPOSITORY}/.github/workflows/deploy-home.yml@refs/pull/1/merge"),
-            format!("{SOURCE_REPOSITORY}/.github/workflows/deploy-services.yml@{RELEASE_REF}"),
+            format!("{repository}/.github/workflows/ci.yml@{reference}"),
+            format!("{repository}/.github/workflows/deploy-home.yml@refs/pull/1/merge"),
+            format!("{repository}/.github/workflows/deploy-services.yml@{reference}"),
         ] {
             let trust = Trust {
                 build_configs: vec![config.clone()],
-                ..Trust::release()
+                ..Trust::new(&IDENTITY).unwrap()
             };
             assert!(
-                verify_against(API_BODY, NAME, SHA, &trust).is_err(),
+                verify_provenance(API_BODY, NAME, SHA, &trust).is_err(),
                 "{config}"
             );
         }
     }
 
     #[test]
-    fn release_trust_is_pinned_to_develop() {
-        let trust = Trust::release();
-        assert!(
-            trust
-                .signers
-                .iter()
-                .chain(&trust.build_configs)
-                .all(|uri| uri.starts_with(SOURCE_REPOSITORY)
-                    && uri.ends_with("@refs/heads/develop"))
-        );
+    fn trust_covers_only_the_given_repository_and_reference() {
+        let trust = Trust::new(&IDENTITY).unwrap();
+        assert!(trust.signers.iter().chain(&trust.build_configs).all(|uri| {
+            uri.starts_with(IDENTITY.repository) && uri.ends_with("@refs/heads/develop")
+        }));
+    }
+
+    #[test]
+    fn another_repository_or_reference_fails() {
+        for identity in [
+            ReleaseIdentity {
+                repository: "https://github.com/example/other",
+                ..IDENTITY
+            },
+            ReleaseIdentity {
+                reference: "refs/heads/main",
+                ..IDENTITY
+            },
+        ] {
+            let trust = Trust::new(&identity).unwrap();
+            assert!(verify_provenance(API_BODY, NAME, SHA, &trust).is_err());
+        }
+    }
+
+    #[test]
+    fn empty_or_partial_identity_is_refused() {
+        for repository in [
+            "",
+            "https://",
+            "https://github.com",
+            "https://github.com/example",
+            "https://github.com/proflyder/monorepo/",
+            "http://github.com/proflyder/monorepo",
+        ] {
+            let identity = ReleaseIdentity {
+                repository,
+                ..IDENTITY
+            };
+            assert_eq!(
+                Trust::new(&identity).unwrap_err(),
+                IdentityError::Repository
+            );
+        }
+        for reference in ["", "develop", "refs/heads/", "refs/pull/1/merge"] {
+            let identity = ReleaseIdentity {
+                reference,
+                ..IDENTITY
+            };
+            assert_eq!(Trust::new(&identity).unwrap_err(), IdentityError::Reference);
+        }
+        for workflows in [
+            &[][..],
+            &[""][..],
+            &[".github/workflows/"][..],
+            &[".github/workflows/.yml"][..],
+            &[".github/workflows/a.yml", ""][..],
+            &["a.yml"][..],
+            &[".github/workflows/a.yml@refs/heads/x.yml"][..],
+        ] {
+            let signers = ReleaseIdentity {
+                signer_workflows: workflows,
+                ..IDENTITY
+            };
+            assert_eq!(
+                Trust::new(&signers).unwrap_err(),
+                IdentityError::SignerWorkflows
+            );
+            let releases = ReleaseIdentity {
+                release_workflows: workflows,
+                ..IDENTITY
+            };
+            assert_eq!(
+                Trust::new(&releases).unwrap_err(),
+                IdentityError::ReleaseWorkflows
+            );
+        }
     }
 
     #[test]
     fn empty_or_broken_lists_fail() {
-        assert!(verify_provenance(b"{\"attestations\": []}", NAME, SHA).is_err());
-        assert!(verify_provenance(b"{}", NAME, SHA).is_err());
-        assert!(verify_provenance(b"not json", NAME, SHA).is_err());
+        assert!(verify(b"{\"attestations\": []}", NAME, SHA).is_err());
+        assert!(verify(b"{}", NAME, SHA).is_err());
+        assert!(verify(b"not json", NAME, SHA).is_err());
     }
 }

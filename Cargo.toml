@@ -3,6 +3,7 @@ members = [
     "packages/rust/*",
     "platform/deploy-rs",
     "projects/home-assistant/deploy/health-exporter/crates/*",
+    "projects/home/node/crates/*",
     "projects/station/ble-gateway/crates/*",
     "projects/station/pulsar/installer",
     "projects/station/pulsar/satellite/crates/*",
@@ -94,6 +95,7 @@ tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 tower-http = { version = "=0.7.1", default-features = false, features = ["limit", "timeout"] }
 prometheus-client = { version = "=0.25.2", default-features = false }
 http-body-util = "=0.1.5"
+tar = { version = "=0.4.47", default-features = false }
 tempfile = "=3.27.0"
 connectrpc = { version = "=0.9.1", default-features = false, features = ["json"] }
 buffa = { version = "=0.9.2", default-features = false, features = ["std", "json"] }
@@ -105,6 +107,7 @@ sha1 = { version = "=0.11.0", default-features = false }
 sha2 = "=0.11.1"
 x509-parser = { version = "=0.18.1", default-features = false, features = ["verify"] }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+rsa = { version = "=0.10.0-rc.18", default-features = false, features = ["std", "encoding"] }
 russh = { version = "=0.65.1", default-features = false, features = ["ring", "rsa"] }
 rand = "=0.10.3"
 subtle = "=2.6.1"

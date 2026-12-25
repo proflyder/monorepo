@@ -378,7 +378,9 @@ class StagedUpdateTests(unittest.TestCase):
         _, installer = read_ps1("install.ps1")
         _, uninstaller = read_ps1("uninstall.ps1")
         main = (HERE.parent / "bulb" / "engine" / "src" / "main.rs").read_text(encoding="utf-8")
-        attest = (HERE.parent / "bulb" / "engine" / "core" / "src" / "attest.rs").read_text(encoding="utf-8")
+        update = (HERE.parent / "bulb" / "engine" / "core" / "src" / "update.rs").read_text(encoding="utf-8")
+        attest = (HERE.parents[1] / "packages" / "rust" / "release-provenance" / "src" / "lib.rs").read_text(
+            encoding="utf-8")
         self.assertIn("Assert-Provenance -Path $staged -Name $DllName", text)
         self.assertLess(text.index("Assert-Provenance -Path"), text.index("Move-Item -LiteralPath $installed"))
         self.assertIn("$VerifierName = 'bulb-engine.exe'", text)
@@ -390,11 +392,13 @@ class StagedUpdateTests(unittest.TestCase):
         self.assertIn("VerifyRelease", main)
         self.assertIn("(Join-Path $InstallDir 'bulb-engine.exe')", installer)
         self.assertIn("(Join-Path $InstallDir 'bulb-engine.exe')", uninstaller)
-        for value in ("https://slsa.dev/provenance/v1", "refs/heads/develop",
-                      "https://token.actions.githubusercontent.com",
+        for value in ("https://slsa.dev/provenance/v1", "https://token.actions.githubusercontent.com"):
+            self.assertIn(f'"{value}"', attest)
+        for value in ("https://github.com/proflyder/monorepo", "refs/heads/develop",
                       ".github/workflows/_native-publish.yml",
                       ".github/workflows/deploy-home.yml", ".github/workflows/deploy-services.yml"):
-            self.assertIn(f'"{value}"', attest)
+            self.assertIn(f'"{value}"', update)
+        self.assertIn("Trust::new(&RELEASE_IDENTITY)", update)
 
     def test_engine_stages_where_the_applier_reads(self):
         engine = (HERE.parent / "bulb" / "engine" / "core" / "src" / "update.rs").read_text(encoding="utf-8")

@@ -89,14 +89,14 @@ Auto-update runs only when the running exe matches `release.json` by SHA-256. Wi
 
 ### Provenance check
 
-Before replacing the exe and before staging a DLL, each file goes through `attest::verify_provenance`; `bulb-engine verify-release <file> --name <artifact>` does the same (exit 0 means accepted). Bundles come from `api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`; a file is accepted when one bundle passes all of:
+Before replacing the exe and before staging a DLL, each file goes through `release_provenance::verify_provenance` (`packages/rust/release-provenance`) with the identity from `update.rs`; `bulb-engine verify-release <file> --name <artifact>` does the same (exit 0 means accepted). Bundles come from `api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`; a file is accepted when one bundle passes all of:
 
 1. Sigstore verification with `sigstore-verify` (`=0.18.0`) against the public-good trusted root embedded in the crate: Fulcio chain, SCT, Rekor entry (inclusion proof and SET), certificate time, DSSE signature, subject digest equal to the file's SHA-256.
 2. Certificate SAN `https://github.com/proflyder/monorepo/.github/workflows/_native-publish.yml@refs/heads/develop`, issuer `https://token.actions.githubusercontent.com`. GitHub puts `job_workflow_ref` in the SAN, i.e. the reusable workflow that signs, not the calling `deploy-home.yml`/`deploy-services.yml`.
 3. Fulcio extensions: Build Config URI is `deploy-home.yml` or `deploy-services.yml` at `refs/heads/develop`, Source Repository URI is this repository, ref `refs/heads/develop`.
 4. The statement is SLSA v1 with the artifact name and SHA-256 as subject.
 
-The crypto provider is our own `ring`-based `RingProvider`, not aws-lc, so the zig cross-build for Windows needs no C/asm dependencies. It does not verify prehashed signatures; DSSE, Rekor and the X.509 chain sign raw data. Fulcio/Rekor key rotation means updating `sigstore-verify`. `testdata/attestation-bulb-engine-0.1.63.json` is a real API response; tests tamper with payload, signature, digest, name, SAN and Build Config URI.
+`testdata/attestation-bulb-engine-0.1.63.json` in that crate is a real API response; its tests tamper with payload, signature, digest, name, SAN and Build Config URI. The crypto provider and key rotation: `packages/rust/README.md`.
 
 `update.logon_provider = true` (only on the machine with the logon provider): the same loop reads `SHA256SUMS` of the newest `ghcr.io/proflyder/windows-logon-provider` release and, if its `HomeKompLogon.dll` is neither installed nor staged, downloads and checks the DLL and puts it in `C:\ProgramData\Home\KompLogon\staged` with `staged.json`. There is no hot swap because LogonUI holds the DLL; the `HomeKompLogonApplyStaged` task (SYSTEM, at boot) installs it. The macOS build is not published and does not update itself.
 

@@ -268,8 +268,21 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
       messages, interfaces, fakes and fixtures. Open: guard
       with enrolment, grants and audit; connector for Windows; Android connector
-      and screens; node package; app adapter; push and assistant routes in the
+      and screens; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
+- [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
+      publishes no bundle until the guard and the adapter exist. Then: build and
+      pack them in `build.sh`, set the publish fields of `node-bundle` in
+      `platform/ci/units.mjs`, create CT 104, install, and pass `node-admin
+      self-check`. Not tried on a machine yet: the units and namespaces in an
+      unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
+      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App. Add
+      `projects/home/node/build.sh` and `projects/home/proxmox/node/*.sh` to
+      `lint:shell`.
+- [ ] **One provenance check for all installers.** `release-provenance` serves
+      the wallpaper engine and the node package. The code-index README and
+      `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
+      verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;

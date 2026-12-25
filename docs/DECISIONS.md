@@ -641,3 +641,10 @@ decision changes, update this file and `STATE.md`.
     change by addition. Kotlin gets the messages from `java_lite_proto_library`,
     the first generated protobuf code for Android here; `home.v1` keeps its JSON
     DTOs.
+91. **The agent node has no network of its own (2026-12).** Each app instance of
+    `projects/home/node` runs in a namespace with loopback only. systemd opens the
+    proxy socket inside it, and the proxy runs outside under its own account.
+    Rejected: a veth pair with rules (a wrong rule opens the LAN) and Squid (a
+    large parser where one method on one port is enough). T3 Code and the agent
+    programs come in one attested bundle, pinned by SHA-256, and only a person on
+    the node starts an update.

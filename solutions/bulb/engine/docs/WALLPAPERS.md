@@ -8,7 +8,7 @@
 
 The core builds and tests without `bulb` (`bazel test //solutions/bulb/engine/core/...`). `core/src/audio/features.rs` is a copy of `bulb::spectrum` and `bulb::audio::{band_edges, band_level}`; `engine_features_match_bulb_spectrum` in `bulb-wallpaper` checks they stay bit-identical.
 
-The core does not know what a wallpaper draws. It owns desktop hosting (`host/`), lock screen and screen saver (`lockscreen.rs`, `pictures.rs`, `host/mac_pictures.rs`, `saver.rs`), the render loop and pacing (`engine.rs`, `pacing.rs`, 100 Hz `feed::Clock`), audio and the shared `Signal` (`audio/`, `feed.rs`), now playing (`media.rs`, `media/`), weather, place and time (`geo.rs`, `fetch.rs`, `time.rs`), the HUD (`hud/`, `render::PanelLayer`), and config, log, install and signed self-update (`config.rs`, `logfile.rs`, `install.rs`, `update.rs`, `attest.rs`).
+The core does not know what a wallpaper draws. It owns desktop hosting (`host/`), lock screen and screen saver (`lockscreen.rs`, `pictures.rs`, `host/mac_pictures.rs`, `saver.rs`), the render loop and pacing (`engine.rs`, `pacing.rs`, 100 Hz `feed::Clock`), audio and the shared `Signal` (`audio/`, `feed.rs`), now playing (`media.rs`, `media/`), weather, place and time (`geo.rs`, `fetch.rs`, `time.rs`), the HUD (`hud/`, `render::PanelLayer`), and config, log, install and signed self-update (`config.rs`, `logfile.rs`, `install.rs`, `update.rs`; the attestation check is `packages/rust/release-provenance`).
 
 ## `Wallpaper` trait
 

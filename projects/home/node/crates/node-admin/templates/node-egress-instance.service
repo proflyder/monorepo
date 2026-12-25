@@ -1,0 +1,19 @@
+[Unit]
+Description=Allowlisting proxy of the {{instance}} instance
+Requires=node-firewall.service node-egress-{{instance}}.socket
+After=node-firewall.service node-egress-{{instance}}.socket
+PartOf=node-{{instance}}.target
+
+[Service]
+Type=exec
+User=node-egress
+Group=node-egress
+UMask=0077
+ExecStart=/opt/node/current/bin/node-egress --config /etc/node/egress/{{instance}}.json
+Restart=on-failure
+RestartSec=2
+MemoryMax=128M
+TasksMax=64
+LimitNOFILE=2048
+{{service_hardening}}
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

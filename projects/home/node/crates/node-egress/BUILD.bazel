@@ -1,0 +1,80 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/home-runtime:home_runtime",
+    "//packages/rust/home-telemetry:home_telemetry",
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tracing",
+]
+
+rust_library(
+    name = "node_egress_lib",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    crate_name = "node_egress",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "node-egress",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS + [":node_egress_lib"],
+)
+
+musl_binary(
+    name = "node-egress-linux-x86_64",
+    binary = ":node-egress",
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":node_egress_lib",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":node-egress",
+        ":node_egress_lib",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":node-egress",
+        ":node_egress_lib",
+        ":unit_tests",
+    ],
+)

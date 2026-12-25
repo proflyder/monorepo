@@ -1,0 +1,34 @@
+{
+  "node_name": "node-a",
+  "relay_address": "192.0.2.10:7443",
+  "relay_key": "abababababababababababababababababababababababababababababababab",
+  "client_relay_address": "relay.example.com:7444",
+  "apps": {
+    "t3-owner": {
+      "connect": "unix:/run/node/apps/t3-owner.sock",
+      "adapter": {
+        "uid": 991,
+        "gid": 891,
+        "modes": [
+          "signals"
+        ]
+      },
+      "max_duration_s": {
+        "owner": 28800,
+        "viewer": 3600
+      }
+    },
+    "t3-assistant": {
+      "adapter": {
+        "uid": 992,
+        "gid": 892,
+        "modes": [
+          "tasks"
+        ]
+      },
+      "max_duration_s": {
+        "assistant": 2592000
+      }
+    }
+  }
+}

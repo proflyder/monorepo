@@ -1,0 +1,32 @@
+[package]
+name = "node-egress"
+description = "Allowlisting CONNECT proxy for the apps of an agent node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "node_egress"
+path = "src/lib.rs"
+
+[[bin]]
+name = "node-egress"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+home-runtime = { path = "../../../../../packages/rust/home-runtime" }
+home-telemetry = { path = "../../../../../packages/rust/home-telemetry" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

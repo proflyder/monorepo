@@ -1,0 +1,28 @@
+[Unit]
+Description=One-time pairing code of the {{instance}} instance for its adapter
+CollectMode=inactive-or-failed
+BindsTo=node-netns-{{instance}}.service
+After=node-netns-{{instance}}.service node-t3-{{instance}}.service
+
+[Service]
+Type=oneshot
+User={{user}}
+Group={{user}}
+NetworkNamespacePath=/run/netns/node-{{instance}}
+Environment=HOME=/srv/node/{{instance}}/home
+Environment=T3CODE_HOME=/srv/node/{{instance}}/home/.t3
+ExecStart=/opt/node/current/t3/t3 auth pairing create --json --ttl 2m --label node-adapter {{pairing_scopes}}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=30
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/node/{{instance}}/home
+BindReadOnlyPaths=/etc/node/t3/{{instance}}.json:/etc/t3code/policy.json
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes

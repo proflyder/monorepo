@@ -1,4 +1,5 @@
 use anyhow::{Context, bail};
+use release_provenance::{ReleaseIdentity, Trust, verify_provenance};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,15 @@ pub const REJECTED_SUFFIX: &str = "rejected.json";
 pub const MAX_PROBATION_STARTS: u32 = 3;
 pub const HEALTHY_AFTER: Duration = Duration::from_secs(10 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+const RELEASE_IDENTITY: ReleaseIdentity<'static> = ReleaseIdentity {
+    repository: "https://github.com/proflyder/monorepo",
+    reference: "refs/heads/develop",
+    signer_workflows: &[".github/workflows/_native-publish.yml"],
+    release_workflows: &[
+        ".github/workflows/deploy-home.yml",
+        ".github/workflows/deploy-services.yml",
+    ],
+};
 pub const ATTESTATIONS_API: &str = "https://api.github.com/repos/proflyder/monorepo/attestations";
 
 pub type Version = (u64, u64, u64);
@@ -322,7 +332,7 @@ pub fn check_provenance(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
         .with_config()
         .limit(MAX_ARTIFACT_BYTES)
         .read_to_vec()?;
-    crate::attest::verify_provenance(&body, name, &sha)
+    verify_provenance(&body, name, &sha, &Trust::new(&RELEASE_IDENTITY)?)
 }
 
 pub struct Registry {

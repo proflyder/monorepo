@@ -1,0 +1,11 @@
+[Unit]
+Description=Network namespace of the {{instance}} instance, loopback only
+PartOf=node-{{instance}}.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/ip netns delete node-{{instance}}
+ExecStart=/usr/sbin/ip netns add node-{{instance}}
+ExecStart=/usr/sbin/ip -n node-{{instance}} link set lo up
+ExecStop=/usr/sbin/ip netns delete node-{{instance}}

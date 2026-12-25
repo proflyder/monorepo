@@ -749,6 +749,7 @@ export const config = {
       platform: "bazel",
       title: "solutions/bulb/engine (wallpaper engine core, Bulb wallpaper, packages, HUD, snapshot, desktop hosts)",
       paths: [
+        "packages/rust/release-provenance/**",
         "solutions/bulb/engine/**",
         "solutions/bulb/Cargo.toml",
         "solutions/bulb/BUILD.bazel",
@@ -759,8 +760,9 @@ export const config = {
         "solutions/bulb/android/src/main/assets/**",
       ],
       bazel: {
-        roots: ["//solutions/bulb/engine"],
+        roots: ["//packages/rust/release-provenance", "//solutions/bulb/engine"],
         test_targets: [
+          "//packages/rust/release-provenance:unit_tests",
           "//solutions/bulb/engine:unit_tests",
           "//solutions/bulb/engine:snapshot_test",
           "//solutions/bulb/engine:clippy",
@@ -782,6 +784,7 @@ export const config = {
       platform: "native",
       title: "solutions/bulb/engine (Windows bulb-engine.exe, Windows and macOS compile checks)",
       paths: [
+        "packages/rust/release-provenance/**",
         "solutions/bulb/engine/**",
         "solutions/bulb/Cargo.toml",
         "solutions/bulb/BUILD.bazel",
@@ -1007,6 +1010,9 @@ export const config = {
         "projects/home/windows-pc/**",
         "solutions/windows-logon-provider/**",
         "solutions/windows-logon-provider/README.md",
+        "packages/rust/release-provenance/src/lib.rs",
+        "solutions/bulb/engine/core/src/update.rs",
+        "solutions/bulb/engine/src/main.rs",
       ],
       python: {
         suites: ["projects/home/windows-pc", "solutions/windows-logon-provider"],
@@ -1351,6 +1357,49 @@ export const config = {
       },
     },
 
+    {
+      id: "home-node",
+      platform: "bazel",
+      title: "projects/home/node (agent node: installer, egress proxy, Git tokens)",
+      paths: ["projects/home/node/**", "packages/rust/release-provenance/**"],
+      bazel: {
+        roots: ["//projects/home/node", "//packages/rust/release-provenance"],
+        test_targets: [
+          "//projects/home/node/crates/node-admin:unit_tests",
+          "//projects/home/node/crates/node-admin:clippy",
+          "//projects/home/node/crates/node-admin:rustfmt",
+          "//projects/home/node/crates/node-egress:unit_tests",
+          "//projects/home/node/crates/node-egress:clippy",
+          "//projects/home/node/crates/node-egress:rustfmt",
+          "//projects/home/node/crates/node-gitcred:unit_tests",
+          "//projects/home/node/crates/node-gitcred:clippy",
+          "//projects/home/node/crates/node-gitcred:rustfmt",
+        ],
+        build_targets: ["//projects/home/node/..."],
+      },
+    },
+    {
+      id: "node-bundle",
+      platform: "native",
+      title: "projects/home/node (static Linux x86_64 programs of the agent node)",
+      paths: [
+        "projects/home/node/**",
+        "packages/rust/release-provenance/**",
+        "platform/bazel/zig/**",
+        "MODULE.bazel",
+      ],
+      bazel: {
+        roots: ["//projects/home/node"],
+      },
+      native: {
+        workdir: "projects/home/node",
+        kind: "script",
+        build: "./build.sh",
+        artifacts: ["out/programs/node-admin", "out/programs/node-egress", "out/programs/node-gitcred"],
+        checksums: "out/SHA256SUMS",
+        publish: false,
+      },
+    },
     {
       id: "logon-provider",
       platform: "native",

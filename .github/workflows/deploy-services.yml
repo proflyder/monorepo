@@ -43,6 +43,10 @@ on:
         description: "code-index: rebuild the macOS and Linux programs"
         type: boolean
         default: false
+      node_bundle:
+        description: "node-bundle: rebuild the programs of the agent node"
+        type: boolean
+        default: false
       units:
         description: Exact comma-separated list of ids (overrides the checkboxes)
         type: string
@@ -91,12 +95,13 @@ jobs:
           INPUT_LOGON_PROVIDER: ${{ inputs.logon_provider }}
           INPUT_BULB_ENGINE: ${{ inputs.bulb_engine }}
           INPUT_CODE_INDEX: ${{ inputs.code_index }}
+          INPUT_NODE_BUNDLE: ${{ inputs.node_bundle }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$ALL" == "true" ]]; then args+=(--all); fi
           if [[ "$UNITS" != "" ]]; then args+=(--units "$UNITS"); fi
-          for group in scheduler ha_bridge home_services ha_config voice_runtime pulsar logon_provider bulb_engine code_index; do
+          for group in scheduler ha_bridge home_services ha_config voice_runtime pulsar logon_provider bulb_engine code_index node_bundle; do
             value="$(printenv "INPUT_${group^^}")"
             if [[ "$value" == "true" ]]; then args+=("--${group//_/-}"); fi
           done
