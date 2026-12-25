@@ -228,7 +228,7 @@ class SecretPathViewModelTest {
         viewModel.dispatch(SecretPathIntent.Reveal("token"))
         runCurrent()
         viewModel.dispatch(
-            SecretPathIntent.StepUpFailed(dev.proflyder.home.feature.secrets.presentation.DeviceSignatureFailure.UNSUPPORTED),
+            SecretPathIntent.StepUpFailed(dev.proflyder.home.core.devicekey.DeviceSignatureFailure.UNSUPPORTED),
         )
         runCurrent()
 

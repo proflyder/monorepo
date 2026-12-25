@@ -1,6 +1,7 @@
 package dev.proflyder.home.feature.secrets.presentation
 
 import androidx.lifecycle.ViewModel
+import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
 import dev.proflyder.home.core.model.DeviceEnrollment
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure

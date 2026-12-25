@@ -1,22 +1,8 @@
 package dev.proflyder.home.feature.secrets.presentation
 
 import androidx.fragment.app.FragmentActivity
-
-internal enum class DeviceSignatureFailure {
-    UNSUPPORTED,
-    KEY_MISSING,
-    KEYSTORE,
-    AUTHENTICATION,
-    KEY_INVALIDATED,
-}
-
-internal sealed interface DeviceSignatureResult {
-    data class Signed(val signature: String) : DeviceSignatureResult
-
-    data object Cancelled : DeviceSignatureResult
-
-    data class Failed(val reason: DeviceSignatureFailure) : DeviceSignatureResult
-}
+import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
+import dev.proflyder.home.core.devicekey.DeviceSignatureResult
 
 internal data class DeviceKeyMaterial(
     val publicKey: String,

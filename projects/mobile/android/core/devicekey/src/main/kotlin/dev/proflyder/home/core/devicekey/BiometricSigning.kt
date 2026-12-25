@@ -1,4 +1,4 @@
-package dev.proflyder.home.feature.secrets.presentation
+package dev.proflyder.home.core.devicekey
 
 import android.content.Context
 import android.hardware.biometrics.BiometricPrompt
@@ -10,7 +10,7 @@ import androidx.annotation.RequiresApi
 import java.security.Signature
 import java.util.concurrent.Executor
 
-internal interface BiometricLauncher {
+interface BiometricLauncher {
     fun authenticate(
         crypto: BiometricPrompt.CryptoObject,
         cancellation: CancellationSignal,
@@ -20,7 +20,11 @@ internal interface BiometricLauncher {
 }
 
 @RequiresApi(Build.VERSION_CODES.P)
-internal class PlatformBiometricLauncher(private val context: Context) : BiometricLauncher {
+class PlatformBiometricLauncher(
+    private val context: Context,
+    private val text: PromptText,
+    private val authentication: KeyAuthentication,
+) : BiometricLauncher {
     override fun authenticate(
         crypto: BiometricPrompt.CryptoObject,
         cancellation: CancellationSignal,
@@ -30,12 +34,20 @@ internal class PlatformBiometricLauncher(private val context: Context) : Biometr
         val decline = PromptDecline(executor) {
             callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "")
         }
-        stepUpPrompt(context, decline).authenticate(crypto, cancellation, executor, callback)
+        signingPrompt(context, text, authentication, decline).authenticate(crypto, cancellation, executor, callback)
     }
 }
 
+class SigningRequest(
+    val launcher: BiometricLauncher,
+    val signature: Signature,
+    val payload: ByteArray,
+    val cancellation: CancellationSignal,
+    val executor: Executor,
+)
+
 @RequiresApi(Build.VERSION_CODES.P)
-internal class BiometricSigning {
+class BiometricSigning {
     private var pending: ((DeviceSignatureResult) -> Unit)? = null
     private var signal: CancellationSignal? = null
 
@@ -63,7 +75,7 @@ internal class BiometricSigning {
         callback?.invoke(result)
     }
 
-    private inner class Callback(private val payload: String) : BiometricPrompt.AuthenticationCallback() {
+    private inner class Callback(private val payload: ByteArray) : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
             val crypto = result.cryptoObject?.signature
             finish(crypto?.let(::sign) ?: DeviceSignatureResult.Failed(DeviceSignatureFailure.KEYSTORE))
@@ -74,10 +86,10 @@ internal class BiometricSigning {
         }
 
         private fun sign(signature: Signature): DeviceSignatureResult = runCatching {
-            signature.update(payload.toByteArray(Charsets.UTF_8))
+            signature.update(payload)
             signature.sign()
         }.fold(
-            onSuccess = { DeviceSignatureResult.Signed(DeviceKeyStore.encode(it)) },
+            onSuccess = { DeviceSignatureResult.Signed(it) },
             onFailure = { DeviceSignatureResult.Failed(signFailureOf(it)) },
         )
     }
@@ -95,11 +107,3 @@ internal class BiometricSigning {
         else -> DeviceSignatureFailure.KEYSTORE
     }
 }
-
-internal data class SigningRequest(
-    val launcher: BiometricLauncher,
-    val signature: Signature,
-    val payload: String,
-    val cancellation: CancellationSignal,
-    val executor: Executor,
-)

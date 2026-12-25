@@ -7,6 +7,14 @@ import android.os.Build
 import android.os.CancellationSignal
 import androidx.annotation.RequiresApi
 import androidx.fragment.app.FragmentActivity
+import dev.proflyder.home.core.devicekey.BiometricLauncher
+import dev.proflyder.home.core.devicekey.BiometricSigning
+import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
+import dev.proflyder.home.core.devicekey.DeviceSignatureResult
+import dev.proflyder.home.core.devicekey.KeyAuthentication
+import dev.proflyder.home.core.devicekey.PlatformBiometricLauncher
+import dev.proflyder.home.core.devicekey.SigningKey
+import dev.proflyder.home.core.devicekey.SigningRequest
 
 internal fun deviceSigner(context: Context): SecretsDeviceSigner =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) AndroidDeviceSigner(context) else UnsupportedDeviceSigner
@@ -33,9 +41,13 @@ internal object UnsupportedDeviceSigner : SecretsDeviceSigner {
 }
 
 @RequiresApi(Build.VERSION_CODES.P)
+private fun stepUpLauncher(activity: FragmentActivity): BiometricLauncher =
+    PlatformBiometricLauncher(activity, stepUpText(activity), KeyAuthentication.BIOMETRIC_OR_CREDENTIAL)
+
+@RequiresApi(Build.VERSION_CODES.P)
 internal class AndroidDeviceSigner(
     private val context: Context,
-    private val launcher: (FragmentActivity) -> BiometricLauncher = ::PlatformBiometricLauncher,
+    private val launcher: (FragmentActivity) -> BiometricLauncher = ::stepUpLauncher,
 ) : SecretsDeviceSigner {
     private val keys = DeviceKeyStore(context)
     private val staging = StagingAliasState(context)
@@ -84,11 +96,19 @@ internal class AndroidDeviceSigner(
         when (val key = keys.signingKey()) {
             is SigningKey.Failed -> onResult(DeviceSignatureResult.Failed(key.reason))
             is SigningKey.Ready -> signing.start(
-                SigningRequest(launcher(activity), key.signature, payload, CancellationSignal(), activity.mainExecutor),
+                signingRequest(activity, key, payload),
                 onResult,
             )
         }
     }
+
+    private fun signingRequest(activity: FragmentActivity, key: SigningKey.Ready, payload: String) = SigningRequest(
+        launcher = launcher(activity),
+        signature = key.signature,
+        payload = payload.toByteArray(Charsets.UTF_8),
+        cancellation = CancellationSignal(),
+        executor = activity.mainExecutor,
+    )
 
     override fun promoteEnrollmentKey() {
         val staged = staging.staged() ?: return
