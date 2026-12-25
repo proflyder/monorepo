@@ -63,8 +63,8 @@ class AppConnector(
             launch { relay(client) }.invokeOnCompletion { release(client) }
             return
         }
-        reset(client)
         events.onRefused(refusal)
+        reset(client)
     }
 
     private fun refusalOf(client: Socket): RefusedConnection? = when {
