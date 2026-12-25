@@ -1,0 +1,91 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:private"])
+
+RELAY = "//solutions/agent-hub/crates/hub-relay:hub-relay"
+
+DEPS = [
+    "//packages/rust/home-runtime:home_runtime",
+    "//packages/rust/home-telemetry:home_telemetry",
+    "//solutions/agent-hub/adapters/t3-adapter:t3_adapter",
+    "//solutions/agent-hub/crates/hub-connector:hub_connector",
+    "//solutions/agent-hub/crates/hub-guard:hub_guard",
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
+    "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "//solutions/agent-hub/crates/hub-relay:hub_relay",
+    "//solutions/agent-hub/crates/hub-testing:hub_testing",
+    "//solutions/agent-hub/crates/hub-transport:hub_transport",
+    "@crates//:axum",
+    "@crates//:buffa",
+    "@crates//:data-encoding",
+    "@crates//:hex",
+    "@crates//:p256",
+    "@crates//:rand",
+    "@crates//:rustix",
+    "@crates//:rustls",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:tempfile",
+    "@crates//:tokio",
+    "@crates//:tokio-rustls",
+    "@crates//:tokio-util",
+]
+
+TESTS = [
+    "adapter",
+    "closing",
+    "compat",
+    "fuzz",
+    "grants",
+    "limits",
+    "relay_attacker",
+    "restarts",
+]
+
+rust_library(
+    name = "agent_hub_e2e",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+[
+    rust_test(
+        name = name + "_tests",
+        size = "medium",
+        srcs = ["tests/{}.rs".format(name)],
+        args = ["--test-threads=1"] if name == "limits" else [],
+        crate_root = "tests/{}.rs".format(name),
+        data = [RELAY],
+        edition = "2024",
+        env = {"HUB_RELAY_BIN": "$(rootpath {})".format(RELAY)},
+        lint_config = ":workspace_lints",
+        deps = DEPS + [":agent_hub_e2e"],
+    )
+    for name in TESTS
+]
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+TARGETS = [":agent_hub_e2e"] + [":{}_tests".format(name) for name in TESTS]
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    testonly = True,
+    targets = TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    testonly = True,
+    targets = TARGETS,
+)

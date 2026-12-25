@@ -1,5 +1,5 @@
 {
-  "checksum": "477b9a5c2290eb72e17278becfbe9c93a5039e81ce7891fd0e52b52b69d9672d",
+  "checksum": "f920d362aba80510d0c8b3f159c86a2c0852f5aa1c2f023aa5ad19b9473e97fc",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -647,6 +647,85 @@
         {
           "Library": {
             "crate_name": "agent_host",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "agent-hub-e2e 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "axum 0.8.9",
+            "target": "axum"
+          },
+          {
+            "id": "buffa 0.9.2",
+            "target": "buffa"
+          },
+          {
+            "id": "data-encoding 2.11.1",
+            "target": "data_encoding"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "p256 0.14.0",
+            "target": "p256"
+          },
+          {
+            "id": "rand 0.10.3",
+            "target": "rand"
+          },
+          {
+            "id": "rustix 1.1.6",
+            "target": "rustix"
+          },
+          {
+            "id": "rustls 0.23.46",
+            "target": "rustls"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          },
+          {
+            "id": "tokio-rustls 0.26.6",
+            "target": "tokio_rustls"
+          },
+          {
+            "id": "tokio-util 0.7.20",
+            "target": "tokio_util"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "agent_hub_e2e",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "agent-hub-e2e",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "agent_hub_e2e",
             "crate_root": "src/lib.rs"
           }
         }
@@ -38282,6 +38361,7 @@
   ],
   "workspace_members": {
     "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
+    "agent-hub-e2e 0.1.0": "projects/home/e2e/agent-hub",
     "android-attestation 0.1.0": "packages/rust/android-attestation",
     "bb-targets 0.1.0": "packages/rust/bb-targets",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",

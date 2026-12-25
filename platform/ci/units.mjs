@@ -234,6 +234,33 @@ export const config = {
       },
     },
     {
+      id: "agent-hub-e2e",
+      platform: "bazel",
+      title: "projects/home/e2e/agent-hub (attack and compatibility tests on loopback)",
+      paths: [
+        "projects/home/e2e/agent-hub/**",
+        "solutions/agent-hub/crates/**",
+        "solutions/agent-hub/adapters/**",
+        "packages/proto/hub/**",
+      ],
+      bazel: {
+        roots: ["//projects/home/e2e/agent-hub"],
+        test_targets: [
+          "//projects/home/e2e/agent-hub:adapter_tests",
+          "//projects/home/e2e/agent-hub:closing_tests",
+          "//projects/home/e2e/agent-hub:compat_tests",
+          "//projects/home/e2e/agent-hub:fuzz_tests",
+          "//projects/home/e2e/agent-hub:grants_tests",
+          "//projects/home/e2e/agent-hub:limits_tests",
+          "//projects/home/e2e/agent-hub:relay_attacker_tests",
+          "//projects/home/e2e/agent-hub:restarts_tests",
+          "//projects/home/e2e/agent-hub:rustfmt",
+          "//projects/home/e2e/agent-hub:clippy",
+        ],
+        build_targets: ["//projects/home/e2e/agent-hub/..."],
+      },
+    },
+    {
       id: "agent-hub-kotlin",
       platform: "android",
       title: "solutions/agent-hub/kotlin (messages and contract functions for Android)",
