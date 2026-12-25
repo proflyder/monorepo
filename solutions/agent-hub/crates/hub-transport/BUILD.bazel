@@ -1,12 +1,26 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
 
 package(default_visibility = ["//visibility:public"])
 
 DEPS = [
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
     "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "@crates//:buffa",
+    "@crates//:bytes",
+    "@crates//:data-encoding",
+    "@crates//:h2",
+    "@crates//:http",
+    "@crates//:rand",
+    "@crates//:rcgen",
+    "@crates//:rustls",
+    "@crates//:socket2",
     "@crates//:thiserror",
     "@crates//:tokio",
+    "@crates//:tokio-rustls",
+    "@crates//:tokio-util",
+    "@crates//:tracing",
+    "@crates//:zeroize",
 ]
 
 rust_library(
@@ -15,6 +29,58 @@ rust_library(
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":hub_transport",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "tls_tests",
+    size = "small",
+    srcs = ["tests/tls.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "link_tests",
+    size = "small",
+    srcs = ["tests/link.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "tunnel_tests",
+    size = "small",
+    srcs = ["tests/tunnel.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:buffa",
+        "@crates//:tokio",
+    ],
 )
 
 extract_cargo_lints(
@@ -26,11 +92,23 @@ extract_cargo_lints(
 rustfmt_test(
     name = "rustfmt",
     size = "small",
-    targets = [":hub_transport"],
+    targets = [
+        ":hub_transport",
+        ":unit_tests",
+        ":tls_tests",
+        ":link_tests",
+        ":tunnel_tests",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
     size = "small",
-    targets = [":hub_transport"],
+    targets = [
+        ":hub_transport",
+        ":unit_tests",
+        ":tls_tests",
+        ":link_tests",
+        ":tunnel_tests",
+    ],
 )
