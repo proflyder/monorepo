@@ -2514,6 +2514,97 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
+name = "hub-connector"
+version = "0.1.0"
+
+[[package]]
+name = "hub-connector-windows"
+version = "0.1.0"
+dependencies = [
+ "hub-connector",
+]
+
+[[package]]
+name = "hub-guard"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "hub-transport",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hub-identity"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "hub-protocol",
+ "hub-testing",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hub-policy"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hub-protocol"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "data-encoding",
+ "p256",
+ "rand 0.10.3",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hub-relay"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "hub-testing",
+ "tokio",
+]
+
+[[package]]
+name = "hub-testing"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "data-encoding",
+ "hex",
+ "hub-connector",
+ "hub-guard",
+ "hub-identity",
+ "hub-policy",
+ "hub-protocol",
+ "hub-transport",
+ "p256",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+]
+
+[[package]]
+name = "hub-transport"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6362,6 +6453,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "t3-adapter"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
 ]
 
 [[package]]

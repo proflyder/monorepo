@@ -1,0 +1,38 @@
+load("@protobuf//bazel:java_lite_proto_library.bzl", "java_lite_proto_library")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library", "kt_jvm_test")
+
+package(default_visibility = ["//visibility:public"])
+
+java_lite_proto_library(
+    name = "messages",
+    deps = ["//packages/proto/hub:hub_proto"],
+)
+
+kt_jvm_library(
+    name = "hub_protocol",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    exports = [
+        ":messages",
+        "@protobuf//java/lite",
+    ],
+    kotlinc_opts = "//platform/android:jvm17_options",
+    deps = [
+        ":messages",
+        "@protobuf//java/lite",
+    ],
+)
+
+kt_jvm_test(
+    name = "contract_test",
+    size = "small",
+    srcs = glob(["src/test/kotlin/**/*.kt"]),
+    data = ["//solutions/agent-hub:contract_fixtures"],
+    kotlinc_opts = "//platform/android:jvm17_options",
+    test_class = "agenthub.protocol.ContractTest",
+    deps = [
+        ":hub_protocol",
+        "@maven//:junit_junit",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json",
+    ],
+)

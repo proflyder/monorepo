@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+import "hub/channel/v1/denial.proto";
+import "hub/channel/v1/enrolment.proto";
+import "hub/channel/v1/grant.proto";
+import "hub/channel/v1/node.proto";
+import "hub/channel/v1/task.proto";
+import "hub/common/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+message ClientFrame {
+  hub.common.v1.VersionRange versions = 1;
+  uint64 request_id = 2;
+  oneof request {
+    OpenApp open_app = 10;
+    Enrol enrol = 11;
+    ChallengeRequest challenge = 12;
+    SignedEnvelope approval = 13;
+    CloseGrant close_grant = 14;
+    Lock lock = 15;
+    GetNodeStatus node_status = 16;
+    ListGrants list_grants = 17;
+    ListClients list_clients = 18;
+    ListHistory list_history = 19;
+    TaskRequest task = 20;
+    ReplaceApprovalKey replace_approval_key = 21;
+  }
+}
+
+message GuardFrame {
+  uint32 version = 1;
+  uint64 request_id = 2;
+  oneof response {
+    Denied denied = 3;
+    Opened opened = 10;
+    Enrolled enrolled = 11;
+    Challenge challenge = 12;
+    ApprovalAccepted approval_accepted = 13;
+    CloseGrantResult close_grant = 14;
+    LockResult lock = 15;
+    NodeStatus node_status = 16;
+    GrantList grants = 17;
+    ClientList clients = 18;
+    HistoryPage history = 19;
+    TaskResponse task = 20;
+    ApprovalKeyReplaced approval_key_replaced = 21;
+  }
+}
+
+message OpenApp {
+  string app_id = 1;
+}
+
+message Opened {
+  uint32 remaining_s = 1;
+}

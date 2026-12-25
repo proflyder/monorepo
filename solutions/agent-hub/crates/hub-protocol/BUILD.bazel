@@ -1,0 +1,59 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "@crates//:buffa",
+    "@crates//:data-encoding",
+    "@crates//:p256",
+    "@crates//:sha2",
+    "@crates//:thiserror",
+]
+
+rust_library(
+    name = "hub_protocol",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = [
+        "src/generated/sources.sha256",
+        "//packages/proto/hub:protos",
+    ],
+    crate = ":hub_protocol",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        "@crates//:rand",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":hub_protocol",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":hub_protocol",
+        ":unit_tests",
+    ],
+)

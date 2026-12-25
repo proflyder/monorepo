@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package hub.tunnel.v1;
+
+import "hub/common/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.tunnel.v1";
+
+message RelayFrame {
+  oneof body {
+    RelayHello hello = 1;
+    Ready ready = 2;
+    Drain drain = 3;
+    Error error = 4;
+    hub.common.v1.SignalAck signal_ack = 5;
+  }
+}
+
+message NodeFrame {
+  oneof body {
+    NodeHello hello = 1;
+    Error error = 2;
+    hub.common.v1.Signal signal = 3;
+  }
+}
+
+message RelayHello {
+  hub.common.v1.VersionRange versions = 1;
+}
+
+message NodeHello {
+  hub.common.v1.VersionRange versions = 1;
+  string node_id = 2;
+  JoinProof join = 3;
+}
+
+message JoinProof {
+  bytes token = 1;
+  bytes node_public_key = 2;
+  bytes statement = 3;
+  bytes signature = 4;
+}
+
+message JoinStatement {
+  string node_id = 1;
+  bytes tunnel_key_sha256 = 2;
+  bytes token_sha256 = 3;
+  bytes tls_exporter = 4;
+}
+
+message Ready {
+  uint32 version = 1;
+  uint32 max_streams = 2;
+}
+
+message Drain {
+  uint32 grace_s = 1;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_VERSION_UNSUPPORTED = 1;
+  ERROR_CODE_PROTOCOL_VIOLATION = 2;
+  ERROR_CODE_JOIN_REQUIRED = 3;
+  ERROR_CODE_JOIN_REFUSED = 4;
+  ERROR_CODE_NODE_ID_MISMATCH = 5;
+  ERROR_CODE_NODE_LIMIT = 6;
+  ERROR_CODE_RATE_LIMITED = 7;
+  ERROR_CODE_REPLACED = 8;
+  ERROR_CODE_INTERNAL = 9;
+}
+
+message Error {
+  ErrorCode code = 1;
+  hub.common.v1.VersionRange supported = 2;
+  uint32 retry_after_s = 3;
+}
