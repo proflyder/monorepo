@@ -4,6 +4,7 @@ pub mod clock;
 pub mod config;
 pub mod guard;
 pub mod metrics;
+mod peer;
 mod private_file;
 mod random;
 mod retry;

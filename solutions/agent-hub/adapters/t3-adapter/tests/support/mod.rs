@@ -4,14 +4,16 @@ pub mod guard;
 pub mod t3;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use home_runtime::Supervisor;
 use home_telemetry::TelemetryBuilder;
+use t3_adapter::auth::PairingSocket;
 use t3_adapter::config::Common;
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::UnixListener;
 use tracing::level_filters::LevelFilter;
 use tracing::subscriber::DefaultGuard;
 
@@ -46,18 +48,29 @@ impl Bench {
     }
 
     pub fn common(&self) -> Common {
-        let program = self.folder.path().join("t3");
-        fs::write(&program, "#!/bin/sh\necho '{\"credential\":\"PAIRING\"}'\n").expect("program");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("mode");
         Common {
             t3_origin: self.t3.origin.parse().expect("origin"),
-            t3_program: program,
-            t3_base_dir: None,
+            pairing_socket: self.folder.path().join("pairing.sock"),
             guard_socket: self.folder.path().join("guard.sock"),
             guard_uid: rustix::process::geteuid().as_raw(),
             state_dir: self.state_dir(),
             metrics_addr: None,
         }
+    }
+
+    pub fn pairing(&self) -> PairingSocket {
+        let path = self.folder.path().join("pairing.sock");
+        let listener = UnixListener::bind(&path).expect("pairing socket");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let answer = b"{\"credential\":\"PAIRING\"}\n";
+                stream.write_all(answer).await.expect("answer");
+                stream.shutdown().await.expect("end");
+                let end = stream.read(&mut [0; 1]).await.expect("close");
+                assert_eq!(end, 0, "the adapter sends nothing");
+            }
+        });
+        PairingSocket::new(path, rustix::process::geteuid().as_raw())
     }
 
     pub fn state_dir(&self) -> PathBuf {

@@ -6,6 +6,8 @@ use hub_protocol::frame::{self, FrameError};
 use hub_protocol::version::VersionError;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
+use crate::peer::PeerError;
+
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
@@ -19,8 +21,8 @@ pub enum LinkError {
         request_id: u64,
         reason: VersionError,
     },
-    #[error("the socket belongs to another user")]
-    Stranger,
+    #[error(transparent)]
+    Peer(#[from] PeerError),
     #[error("the guard closed the connection")]
     Closed,
     #[error("the guard did not answer in time")]

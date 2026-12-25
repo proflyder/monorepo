@@ -1,21 +1,21 @@
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use home_secret::Secret;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt as _;
-use tokio::process::Command;
+use tracing::warn;
 
-use super::{Access, PairingCodes, SignInError};
+use super::{PairingCodes, SignInError};
+use crate::peer::{self, PeerError};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_OUTPUT_BYTES: u64 = 16 * 1024;
+const MAX_ANSWER_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Debug)]
-pub struct PairingCommand {
-    program: PathBuf,
-    base_dir: Option<PathBuf>,
+pub struct PairingSocket {
+    path: PathBuf,
+    owner: u32,
 }
 
 #[derive(Deserialize)]
@@ -23,97 +23,103 @@ struct Issued {
     credential: String,
 }
 
-impl PairingCommand {
+impl PairingSocket {
     #[must_use]
-    pub const fn new(program: PathBuf, base_dir: Option<PathBuf>) -> Self {
-        Self { program, base_dir }
+    pub const fn new(path: PathBuf, owner: u32) -> Self {
+        Self { path, owner }
     }
 
-    async fn output(&self, access: Access) -> std::io::Result<Vec<u8>> {
-        let mut command = Command::new(&self.program);
-        command.args(["auth", "pairing", "create", "--json", "--ttl", "2m"]);
-        for scope in access.scopes() {
-            command.args(["--scope", scope]);
-        }
-        if let Some(base_dir) = &self.base_dir {
-            command.arg("--base-dir").arg(base_dir);
-        }
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        let mut output = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            stdout
-                .take(MAX_OUTPUT_BYTES)
-                .read_to_end(&mut output)
-                .await?;
-        }
-        if !child.wait().await?.success() {
-            return Err(std::io::Error::other("the pairing command failed"));
-        }
-        Ok(output)
+    async fn answer(&self) -> Result<Vec<u8>, PeerError> {
+        let stream = peer::connect(&self.path, self.owner).await?;
+        let mut answer = Vec::new();
+        stream
+            .take(MAX_ANSWER_BYTES)
+            .read_to_end(&mut answer)
+            .await?;
+        Ok(answer)
     }
 }
 
-impl PairingCodes for PairingCommand {
-    async fn code(&self, access: Access) -> Result<Secret, SignInError> {
-        let output = tokio::time::timeout(TIMEOUT, self.output(access))
+impl PairingCodes for PairingSocket {
+    async fn code(&self) -> Result<Secret, SignInError> {
+        let answer = tokio::time::timeout(TIMEOUT, self.answer())
             .await
             .map_err(|_| SignInError::Pairing)?
-            .map_err(|_| SignInError::Pairing)?;
-        let issued: Issued = serde_json::from_slice(&output).map_err(|_| SignInError::Pairing)?;
+            .map_err(|error| {
+                warn!(%error, "no answer from the pairing socket");
+                SignInError::Pairing
+            })?;
+        let issued: Issued = serde_json::from_slice(&answer).map_err(|_| SignInError::Pairing)?;
+        if issued.credential.is_empty() {
+            return Err(SignInError::Pairing);
+        }
         Ok(Secret::new(issued.credential))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt as _;
+    use tempfile::TempDir;
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::net::UnixListener;
 
     use super::*;
-    use crate::t3::Mode;
 
-    fn script(folder: &tempfile::TempDir, body: &str) -> PairingCommand {
-        let path = folder.path().join("t3");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
-        PairingCommand::new(path, Some(folder.path().to_owned()))
+    fn user() -> u32 {
+        rustix::process::geteuid().as_raw()
+    }
+
+    fn socket(folder: &TempDir, answer: Vec<u8>, ends: bool) -> PairingSocket {
+        let path = folder.path().join("pairing.sock");
+        let listener = UnixListener::bind(&path).expect("socket");
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let written = stream.write_all(&answer).await;
+            if written.is_ok() && ends {
+                stream.shutdown().await.expect("end");
+            }
+            std::future::pending::<()>().await;
+        });
+        PairingSocket::new(path, user())
     }
 
     #[tokio::test]
-    async fn the_command_asks_only_for_the_needed_scopes() {
+    async fn the_code_is_read_to_the_end_of_the_answer() {
         let folder = tempfile::tempdir().expect("folder");
-        let command = script(
-            &folder,
-            "printf '%s ' \"$@\" > \"$(dirname \"$0\")/args\"; echo '{\"credential\":\"CODE\"}'",
-        );
-        let code = command.code(Access::ReadOnly).await.expect("code");
+        let answer = b"{\"id\":\"x\",\n\"credential\":\"CODE\"}\n".to_vec();
+        let code = socket(&folder, answer, true).code().await.expect("code");
         assert_eq!(code.expose(), "CODE");
-        let arguments = || fs::read_to_string(folder.path().join("args")).expect("arguments");
-        assert!(arguments().contains("--scope orchestration:read "));
-        assert!(!arguments().contains("operate"));
-        command.code(Access::UpTo(Mode::Auto)).await.expect("code");
-        assert!(arguments().contains("--scope orchestration:operate "));
     }
 
     #[tokio::test]
-    async fn a_failed_or_chatty_command_gives_no_code() {
-        let folder = tempfile::tempdir().expect("folder");
-        for body in [
-            "echo '{\"credential\":\"CODE\"}'; exit 1",
-            "echo Token: CODE",
-            "true",
+    async fn an_answer_without_a_whole_code_is_refused() {
+        for answer in [
+            Vec::new(),
+            b"Token: CODE".to_vec(),
+            b"{\"credential\":\"CO".to_vec(),
+            b"{\"credential\":\"\"}".to_vec(),
+            [vec![b' '; 16 * 1024], b"{\"credential\":\"CODE\"}".to_vec()].concat(),
         ] {
-            let command = script(&folder, body);
-            assert_eq!(
-                command.code(Access::ReadOnly).await,
-                Err(SignInError::Pairing),
-                "{body}"
-            );
+            let folder = tempfile::tempdir().expect("folder");
+            let refused = socket(&folder, answer, true).code().await;
+            assert_eq!(refused.err(), Some(SignInError::Pairing));
         }
+    }
+
+    #[tokio::test]
+    async fn a_socket_of_another_user_is_not_read() {
+        let folder = tempfile::tempdir().expect("folder");
+        let answer = b"{\"credential\":\"CODE\"}".to_vec();
+        let mut socket = socket(&folder, answer, true);
+        socket.owner = user() + 1;
+        assert_eq!(socket.code().await.err(), Some(SignInError::Pairing));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_socket_does_not_hold_the_sign_in() {
+        let folder = tempfile::tempdir().expect("folder");
+        let answer = b"{\"credential\":\"CODE\"}".to_vec();
+        let silent = socket(&folder, answer, false).code().await;
+        assert_eq!(silent.err(), Some(SignInError::Pairing));
     }
 }

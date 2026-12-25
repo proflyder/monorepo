@@ -16,7 +16,7 @@ const LIST: &[u8] = br#"{"targets":{"home":{"project":"p-1","provider":"claude",
 
 async fn started(bench: &Bench) -> GuardSide {
     let allowed = AllowList::parse(LIST).expect("list");
-    app::tasks(&bench.supervisor, &bench.common(), allowed)
+    app::tasks(&bench.supervisor, &bench.common(), bench.pairing(), allowed)
         .await
         .expect("start");
     let guard = bench.guard.accept().await;
