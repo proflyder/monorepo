@@ -268,8 +268,12 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
       messages, interfaces, fakes and fixtures. Open: transport and relay; guard
       with enrolment, grants and audit; connector for Windows; Android connector
-      and screens; node package; app adapter; push and assistant routes in the
+      and screens; node package; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
+- [ ] **Try the T3 Code adapter against a real server.** `adapters/t3-adapter` is
+      tested only with a fake built from the v0.1.17 source. Next: run both modes
+      in a lab, check sign-in, a restart with an open approval and a launch in a
+      new worktree. The guard has to listen on one socket per app and mode.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.
