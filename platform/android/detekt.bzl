@@ -41,10 +41,10 @@ def _detekt_impl(ctx):
     if not sources:
         fail("detekt: no Kotlin sources reachable from %s" % ctx.attr.deps)
 
-    source_list = ctx.actions.declare_file(ctx.label.name + ".sources")
+    input_arguments = ctx.actions.declare_file(ctx.label.name + ".args")
     ctx.actions.write(
-        source_list,
-        "\n".join([file.short_path for file in sources]) + "\n",
+        input_arguments,
+        "--input\n" + ",".join([file.short_path for file in sources]) + "\n",
     )
 
     plugin = [file for file in ctx.attr.plugins[DefaultInfo].files.to_list() if file.extension == "jar"]
@@ -58,9 +58,8 @@ def _detekt_impl(ctx):
             "#!/usr/bin/env bash",
             "set -euo pipefail",
             "cd \"$TEST_SRCDIR/$TEST_WORKSPACE\"",
-            "input=\"$(paste -sd, \"%s\")\"" % source_list.short_path,
             "exec \"$TEST_SRCDIR/$TEST_WORKSPACE/%s\" \\" % ctx.executable._detekt.short_path,
-            "  --input \"$input\" \\",
+            "  \"@%s\" \\" % input_arguments.short_path,
             "  --config \"%s\" \\" % ctx.file.config.short_path,
             "  --plugins \"%s\" \\" % plugin[0].short_path,
             "  --base-path \"$TEST_SRCDIR/$TEST_WORKSPACE\" \\",
@@ -71,7 +70,7 @@ def _detekt_impl(ctx):
 
     runfiles = ctx.runfiles(
         files = sources + [
-            source_list,
+            input_arguments,
             runner,
             ctx.file.config,
             plugin[0],
