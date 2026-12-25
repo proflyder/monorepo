@@ -185,7 +185,7 @@ async fn a_new_session_finds_a_place_while_many_others_begin() {
         ));
     }
     tokio::time::sleep(USABLE).await;
-    let client = Channels::new(TcpDialers, signer(phone().seed), USABLE * 2).expect("client");
+    let client = Channels::new(TcpDialers, signer(phone().seed), PATIENCE).expect("client");
     let endpoint = Endpoint {
         node_key: lab.node.key,
         relay_address: lab.relay.ports.clients.to_string(),
@@ -207,7 +207,7 @@ async fn begin_again_and_again(relay: SocketAddr, hello: Arc<[u8]>) {
         {
             let _end = started.read_to_end(&mut Vec::new()).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 

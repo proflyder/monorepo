@@ -4,6 +4,8 @@ import agenthub.proto.channel.v1.ClientFrame
 import agenthub.proto.channel.v1.GuardFrame
 import agenthub.proto.channel.v1.OpenApp
 import agenthub.protocol.ContractViolation
+import com.google.protobuf.MessageLite
+import com.google.protobuf.Parser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
@@ -34,14 +36,19 @@ class FrameStreamTest {
     @Test
     fun sharedFramesAreReadAndWrittenByteForByte() {
         val frames = fixtures.getValue("frames").jsonArray.map { it.jsonObject }
-        val client = frames.single { it.text("message") == "ClientFrame" }.text("frame").hex()
-        val guard = frames.filter { it.text("message") == "GuardFrame" }.map { it.text("frame").hex() }
+        val parsers = mapOf("ClientFrame" to ClientFrame.parser(), "GuardFrame" to GuardFrame.parser())
 
+        parsers.forEach { (message, parser) ->
+            val shared = frames.filter { it.text("message") == message }.map { it.text("frame").hex() }
+            assertTrue(message, shared.isNotEmpty())
+            shared.forEach { assertArrayEquals(it, copied(it, parser)) }
+        }
+    }
+
+    private fun copied(frame: ByteArray, parser: Parser<out MessageLite>): ByteArray {
         val output = ByteArrayOutputStream()
-        FrameStream(ByteArrayInputStream(client), output).run { write(read(ClientFrame.parser())) }
-        assertArrayEquals(client, output.toByteArray())
-        assertEquals(2, guard.size)
-        guard.forEach { FrameStream(ByteArrayInputStream(it), output).read(GuardFrame.parser()) }
+        FrameStream(ByteArrayInputStream(frame), output).run { write(read(parser)) }
+        return output.toByteArray()
     }
 
     @Test
