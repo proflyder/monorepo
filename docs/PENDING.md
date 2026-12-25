@@ -30,6 +30,12 @@ improvements; P3 is acceptance and new work.
       busy runner the hub idle-flushed and sent a 2-frame packet instead of 5
       (run 50761635342). The test now runs in lockstep (feed one period, wait
       for its 10 frames). Close after a week of green CI without reruns.
+- [ ] **`code-index:cli_tests` failed once on CI.**
+      `adding_from_a_subdirectory_or_a_worktree_registers_the_project_once`: `git
+      worktree add` could not open `.git/worktrees/linked/locked` (PR #660). A
+      guess is a background `git gc` or `prune` after the commit. Next: turn off
+      `gc.auto` and `maintenance.auto` in the test's `git` helper and repeat it
+      under load.
 - [ ] **`pulsar/satellite:bt_ownership_test` under heavy load.** #610 fixed the
       `supervisor did not start` race. Under extreme CPU load one run of 24
       still failed with `test pulsar not running`: the daemon may miss the 2 s
@@ -265,19 +271,13 @@ Each stage is its own PR with its own checks; software facts are in
 
 ### Agent hub
 
-- [ ] **Build the parts on top of the contracts.** Open: the push and assistant
-      routes in the home services; the checks on real machines listed in
+- [ ] **Hub on real machines.** The checks that need one are listed in
       `projects/home/e2e/agent-hub/README.md`.
-- [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
-      publishes no bundle. Next: pack the guard and the T3 adapter in
-      `build.sh`, set the publish fields of `node-bundle` in
-      `platform/ci/units.mjs`, add its group to `platform/ci/rebuild.mjs` and
-      `deploy-services.yml`, create CT 104, install, and pass `node-admin
+- [ ] **First agent node.** Next: after the first release of `node-bundle` check
+      that its package can be pulled, create CT 104, install, and pass `node-admin
       self-check`. Not tried on a machine yet: the units and namespaces in an
       unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
-      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App. Add
-      `projects/home/node/build.sh` and `projects/home/proxmox/node/*.sh` to
-      `lint:shell`.
+      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
@@ -298,13 +298,12 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Try the T3 Code adapter against a real server.** `adapters/t3-adapter` is
       tested only with a fake built from the v0.1.17 source. Next: run both modes
       in a lab, check sign-in, a restart with an open approval and a launch in a
-      new worktree. The guard has to listen on one socket per app and mode.
-- [ ] **Assistant over the agent hub.** `AgentWork` has only the bb
-      implementation. `Enrolment::begin` in `hub-connector` always sends an
-      approval key, but an assistant must not have one, and the guard accepts it
-      without. Next: make the key optional there, then add a hub implementation
-      over `Channels::session`, a key file on the volume of the pod, an enrolment
-      command and egress to the relay. Personal instance only, default bb.
+      new worktree.
+- [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
+      off and has run only in tests. Next: egress from the personal agent-host and
+      mcp-gateway to the client port of the relay, enrolment in the pods, a check
+      that the volume keeps the key at mode 0600 after a restart, then the options
+      from `solutions/agent-host/README.md`.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

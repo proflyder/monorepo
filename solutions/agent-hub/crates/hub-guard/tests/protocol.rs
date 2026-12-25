@@ -3,11 +3,12 @@
 mod support;
 
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
-    AuditAction, ClientFrame, DenyCode, GetNodeStatus, ListClients, ListGrants, ListHistory, Role,
+    AuditAction, ClientFrame, ClockFault, DenyCode, GetNodeStatus, ListClients, ListGrants,
+    ListHistory, Role,
 };
 use hub_protocol::common::VersionRange;
 use sha2::{Digest as _, Sha256};
@@ -145,6 +146,15 @@ async fn a_client_sees_what_its_role_allows() {
     assert_eq!(status.node_id, node_id(&node).to_string());
     assert_eq!(status.apps.len(), 1);
     assert_eq!(status.apps[0].max_duration_s, HOUR);
+    assert!(status.assistant_apps.is_empty());
+    let assistant = node.enrol(&assistant()).await.status().await;
+    assert!(assistant.assistant_apps.is_empty());
+    let seen = owner.status().await.assistant_apps;
+    let seen: Vec<_> = seen
+        .iter()
+        .map(|app| (app.app_id.as_str(), app.max_duration_s))
+        .collect();
+    assert_eq!(seen, [(TASKS, 720 * HOUR)]);
     let forbidden = DenyCode::DENY_CODE_ROLE_FORBIDDEN;
     assert_eq!(guest.refused(ListClients::default()).await, forbidden);
     assert_eq!(guest.refused(ListHistory::default()).await, forbidden);
@@ -152,7 +162,7 @@ async fn a_client_sees_what_its_role_allows() {
         panic!("no list");
     };
     let names: Vec<&str> = list.clients.iter().map(|client| &*client.name).collect();
-    assert_eq!(names, ["phone", "viewer"]);
+    assert_eq!(names, ["phone", "viewer", "assistant"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -185,6 +195,39 @@ async fn the_history_is_read_page_by_page() {
     let newest = sequences[0];
     assert!(newest >= 4);
     assert_eq!(sequences, (1..=newest).rev().collect::<Vec<_>>());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_names_a_wrong_date_and_the_time_of_the_node() {
+    let node = TestNode::start().await;
+    let day = Duration::from_hours(24);
+    let now = SystemTime::UNIX_EPOCH + day * 21_000;
+    node.clock.set_wall_time(now);
+    let mut owner = node.enrol(&phone()).await;
+    let status = owner.status().await;
+    assert_eq!(status.at_unix_ms, 21_000 * 86_400_000);
+    assert_eq!(status.clock_fault, ClockFault::CLOCK_FAULT_UNSPECIFIED);
+    node.clock.set_wall_time(now - day);
+    let status = owner.status().await;
+    assert_eq!(status.clock_fault, ClockFault::CLOCK_FAULT_WALL_TIME);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_names_the_client_an_owner_acted_for() {
+    let node = TestNode::start().await;
+    let mut owner = node.enrol(&phone()).await;
+    node.enrol(&viewer()).await;
+    owner.approve(&phone(), viewer().open(HOUR)).await;
+    let Response::History(page) = owner.ask(ListHistory::default()).await else {
+        panic!("no page");
+    };
+    let opened = page
+        .entries
+        .iter()
+        .find(|entry| entry.action == AuditAction::AUDIT_ACTION_OPEN_GRANT)
+        .expect("entry");
+    assert_eq!(opened.client_id, phone().id().to_string());
+    assert_eq!(opened.target_client_id, viewer().id().to_string());
 }
 
 async fn get(address: SocketAddr, path: &str) -> String {

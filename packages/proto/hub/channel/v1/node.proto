@@ -28,6 +28,12 @@ message AppStatus {
   uint32 max_duration_s = 3;
 }
 
+enum ClockFault {
+  CLOCK_FAULT_UNSPECIFIED = 0;
+  CLOCK_FAULT_BOOT_TIME = 1;
+  CLOCK_FAULT_WALL_TIME = 2;
+}
+
 message NodeStatus {
   string node_id = 1;
   string node_name = 2;
@@ -36,6 +42,9 @@ message NodeStatus {
   uint64 policy_revision = 5;
   repeated AppStatus apps = 6;
   string guard_version = 7;
+  int64 at_unix_ms = 8;
+  ClockFault clock_fault = 9;
+  repeated AppStatus assistant_apps = 10;
 }
 
 message ListClients {}
@@ -81,6 +90,7 @@ message HistoryEntry {
   bool allowed = 7;
   DenyCode deny_code = 8;
   uint32 duration_s = 9;
+  string target_client_id = 10;
 }
 
 message HistoryPage {

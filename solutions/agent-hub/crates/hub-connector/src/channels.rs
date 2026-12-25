@@ -47,6 +47,14 @@ impl RelayDialers for TcpDialers {
 
 pub type StreamOf<D> = <<D as RelayDialers>::Dialer as RelayDialer>::Stream;
 
+fn clearer(last: CallError, next: CallError) -> CallError {
+    if next == CallError::Channel(TransportError::Unreachable.into()) {
+        last
+    } else {
+        next
+    }
+}
+
 pub struct Channels<D> {
     dialers: D,
     identity: TlsIdentity,
@@ -89,7 +97,7 @@ impl<D: RelayDialers> Channels<D> {
         let mut last = CallError::Channel(TransportError::Unreachable.into());
         loop {
             match timeout_at(deadline, self.attempt(endpoint, app, deadline)).await {
-                Ok(Err(error)) if error.is_temporary() => last = error,
+                Ok(Err(error)) if error.is_temporary() => last = clearer(last, error),
                 Ok(result) => return result,
                 Err(_) => return Err(last),
             }

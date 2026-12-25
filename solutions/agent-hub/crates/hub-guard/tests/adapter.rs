@@ -10,10 +10,11 @@ use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskC
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_response::Response as TaskReply;
 use hub_protocol::channel::{
-    Denied, DenyCode, ListTargets, StartTask, TargetList, TaskRequest, TaskResponse, TaskResult,
+    Denied, DenyCode, ListTargets, ListTasks, StartTask, TargetList, TaskList, TaskRequest,
+    TaskResponse, TaskResult, TaskStatus,
 };
 use hub_protocol::common::{SignalKind, VersionRange};
-use hub_protocol::contract::{ADAPTER_VERSIONS, MAX_TASK_RESULT_CHARS};
+use hub_protocol::contract::{ADAPTER_VERSIONS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS};
 use hub_protocol::frame;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
@@ -295,11 +296,52 @@ async fn only_task_refusals_of_the_adapter_pass() {
         text: "x".repeat(MAX_TASK_RESULT_CHARS + 1),
         ..TaskResult::default()
     };
-    for response in [None, long.into()] {
+    let many = TaskList {
+        tasks: vec![TaskStatus::default(); MAX_LIST_ENTRIES + 1],
+        ..TaskList::default()
+    };
+    for response in [None, long.into(), many.into()] {
         tasks.send(targets()).await;
         adapter.answer(response).await;
         assert_eq!(denied(&tasks.receive().await), DenyCode::DENY_CODE_INTERNAL);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_list_is_asked_for_one_client_and_is_not_an_event() {
+    let (node, mut tasks) = with_task_grant().await;
+    let mut adapter = TestAdapter::tasks(&node).await;
+    let request = TaskRequest {
+        request: ListTasks::default().into(),
+        ..TaskRequest::default()
+    };
+    let before = node.log();
+    tasks.send(request.clone()).await;
+    let (id, call) = adapter.call().await;
+    assert_eq!(call.client_id, assistant().id().to_string());
+    assert_eq!(call.request.as_option(), Some(&request));
+    let listed = TaskResponse {
+        response: TaskList {
+            tasks: vec![TaskStatus {
+                task_id: "task-1".to_owned(),
+                turn: 2,
+                ..TaskStatus::default()
+            }],
+            ..TaskList::default()
+        }
+        .into(),
+        ..TaskResponse::default()
+    };
+    let frame = AdapterToGuard {
+        body: listed.clone().into(),
+        ..AdapterToGuard::default()
+    };
+    adapter.send(id, frame).await;
+    let Response::Task(answer) = tasks.receive().await else {
+        panic!("no task answer");
+    };
+    assert_eq!(*answer, listed);
+    assert_eq!(node.log(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

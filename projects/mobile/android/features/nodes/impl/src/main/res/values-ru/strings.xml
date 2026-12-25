@@ -41,7 +41,8 @@
     <string name="nodes_close_for">Закрыть доступ к %1$s</string>
     <string name="nodes_close_pending">На телефоне доступ закрыт. Машина не подтвердила; приложение повторит запрос при следующем подключении.</string>
     <string name="nodes_open_until">Открыт до %1$s</string>
-    <string name="nodes_assistant_hint">Отдельный доступ</string>
+    <string name="nodes_assistant_missing">Нет приложения для ассистента</string>
+    <string name="nodes_up_to">до %1$s</string>
     <string name="nodes_assistant_note">Ассистент может запускать и смотреть только свои задачи.</string>
     <string name="nodes_forget">Забыть машину</string>
     <string name="nodes_forget_hint">Удалит ключи машины с телефона</string>
@@ -75,6 +76,10 @@
     <string name="nodes_revoke_question">Удалить клиента %1$s? Доступ закроется сразу, клиента придётся добавлять заново.</string>
     <string name="nodes_history_empty">Событий пока нет</string>
     <string name="nodes_history_more">Показать ещё</string>
+    <string name="nodes_history_for">Клиент: %1$s</string>
+    <string name="nodes_clock_boot">Машина не может прочитать часы с момента включения, поэтому весь доступ закрыт.</string>
+    <string name="nodes_clock_date">На машине неверная дата. Время в истории тоже может быть неверным.</string>
+    <string name="nodes_clock_difference">Часы телефона и машины расходятся на %1$s. Проверьте дату на обоих устройствах.</string>
     <string name="nodes_history_refused">Отказано</string>
     <string name="nodes_action_enrol">Добавление клиента</string>
     <string name="nodes_action_open">Открытие доступа</string>

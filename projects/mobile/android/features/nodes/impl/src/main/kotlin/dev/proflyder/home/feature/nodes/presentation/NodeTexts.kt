@@ -6,18 +6,20 @@ import android.content.Context
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import dev.proflyder.home.core.hub.HubFailure
-import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.impl.R
+import dev.proflyder.home.feature.nodes.model.ClockTrouble
+import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import java.util.Date
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 internal class NodeTexts(val context: Context) {
-    fun app(appId: String): String = if (appId == T3_APP_ID || appId == ASSISTANT_APP_ID) text(R.string.nodes_app_t3) else appId
+    fun app(appId: String): String = if (appId == T3_APP_ID) text(R.string.nodes_app_t3) else appId
 
     fun role(role: Role): String = text(
         when (role) {
@@ -43,6 +45,14 @@ internal class NodeTexts(val context: Context) {
         if (nowMillis - millis in 0 until DateUtils.DAY_IN_MILLIS) return time
         return text(R.string.nodes_date_time, DateFormat.getMediumDateFormat(context).format(Date(millis)), time)
     }
+
+    fun clock(trouble: ClockTrouble): String = when (trouble) {
+        ClockTrouble.NodeBootClock -> text(R.string.nodes_clock_boot)
+        ClockTrouble.NodeDate -> text(R.string.nodes_clock_date)
+        is ClockTrouble.Difference -> text(R.string.nodes_clock_difference, duration(trouble.span))
+    }
+
+    fun limit(app: NodeApp): String = text(R.string.nodes_up_to, duration(app.maxSeconds.seconds))
 
     fun problem(problem: NodeProblem): String = text(
         when (problem) {

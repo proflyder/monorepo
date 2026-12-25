@@ -2,7 +2,7 @@ use std::sync::MutexGuard;
 
 use hub_protocol::channel::__buffa::oneof::task_response::Response;
 use hub_protocol::channel::{
-    GetTaskResult, GetTaskStatus, ListTargets, StopTask, TaskRequest, TaskState,
+    GetTaskResult, GetTaskStatus, ListTargets, ListTasks, StopTask, TaskRequest, TaskState,
 };
 use hub_testing::ManualClock;
 
@@ -229,6 +229,27 @@ fn result_of(id: &str) -> GetTaskResult {
     }
 }
 
+fn result_after(id: &str, after_turn: u64) -> GetTaskResult {
+    GetTaskResult {
+        after_turn,
+        ..result_of(id)
+    }
+}
+
+fn listed(response: Response) -> Vec<TaskStatus> {
+    let Response::List(list) = response else {
+        panic!("no list: {response:?}");
+    };
+    list.tasks
+}
+
+fn turn_of(response: &Response) -> u64 {
+    let Response::Status(status) = response else {
+        panic!("not a status: {response:?}");
+    };
+    status.turn
+}
+
 fn stop(id: &str) -> StopTask {
     StopTask {
         task_id: id.to_owned(),
@@ -318,6 +339,95 @@ async fn a_client_sees_only_its_own_tasks() {
     }
     assert!(fixture.runner.world().stops.is_empty());
     assert!(fixture.runner.world().sends.is_empty());
+}
+
+#[tokio::test]
+async fn the_list_has_only_the_tasks_of_the_client_newest_first() {
+    let fixture = Fixture::new();
+    let first = fixture.finished("k1").await;
+    fixture.clock.advance(Duration::from_secs(1));
+    let second = fixture.finished("k2").await;
+    fixture.clock.advance(Duration::from_secs(1));
+    let foreign = fixture.ask(STRANGER, start(HOME, "x", "k1")).await;
+    let foreign = state_of(&foreign).0;
+    let all = listed(fixture.ask(CLIENT, ListTasks::default()).await);
+    let ids: Vec<&str> = all.iter().map(|task| task.task_id.as_str()).collect();
+    assert_eq!(ids, [second.as_str(), first.as_str()]);
+    let one = ListTasks {
+        page_size: 1,
+        ..ListTasks::default()
+    };
+    let newest = listed(fixture.ask(CLIENT, one).await);
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].task_id, second);
+    fixture.runner.set(Activity::Finished, None);
+    let theirs = listed(fixture.ask(STRANGER, ListTasks::default()).await);
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0].task_id, foreign);
+    assert_eq!(theirs[0].state, TaskState::TASK_STATE_FINISHED);
+}
+
+#[tokio::test]
+async fn the_list_is_never_longer_than_the_contract_allows() {
+    let fixture = Fixture::new();
+    for number in 0..=MAX_LIST_ENTRIES {
+        fixture.finished(&format!("k{number}")).await;
+        fixture.clock.advance(DAY);
+    }
+    for page_size in [0, u32::MAX] {
+        let request = ListTasks {
+            page_size,
+            ..ListTasks::default()
+        };
+        let tasks = listed(fixture.ask(CLIENT, request).await);
+        assert!(tasks.len() <= MAX_LIST_ENTRIES && tasks.len() > 20);
+    }
+}
+
+#[tokio::test]
+async fn a_result_of_an_older_turn_is_not_given_for_a_newer_one() {
+    let fixture = Fixture::new();
+    let id = fixture.finished("k1").await;
+    let Response::Result(first) = fixture.ask(CLIENT, result_after(&id, 0)).await else {
+        panic!("no result");
+    };
+    assert_eq!(
+        (first.completed_turn, first.text.as_str()),
+        (1, "the answer")
+    );
+    let sent = fixture.ask(CLIENT, send(&id, "more", "k2")).await;
+    assert_eq!(turn_of(&sent), 2);
+    for activity in [Activity::Running, Activity::Finished] {
+        fixture.runner.set(activity, None);
+        let Response::Result(second) = fixture.ask(CLIENT, result_after(&id, 1)).await else {
+            panic!("no result");
+        };
+        let is_done = activity == Activity::Finished;
+        assert_eq!(second.completed_turn, if is_done { 2 } else { 0 });
+        assert_eq!(second.text.is_empty(), !is_done);
+    }
+    let Response::Result(later) = fixture.ask(CLIENT, result_after(&id, 2)).await else {
+        panic!("no result");
+    };
+    assert_eq!(later.status.state, TaskState::TASK_STATE_RUNNING);
+    assert_eq!((later.completed_turn, later.text.as_str()), (0, ""));
+}
+
+#[tokio::test]
+async fn only_accepted_messages_count_as_turns() {
+    let fixture = Fixture::new();
+    let id = fixture.finished("k1").await;
+    fixture.runner.fail(T3Error::Refused, false);
+    let refused = fixture.ask(CLIENT, send(&id, "more", "k2")).await;
+    assert_eq!(code(&refused), DenyCode::DENY_CODE_INTERNAL);
+    assert_eq!(turn_of(&fixture.ask(CLIENT, status_of(&id)).await), 1);
+    let second = fixture.ask(CLIENT, send(&id, "more", "k3")).await;
+    let third = fixture.ask(CLIENT, send(&id, "more", "k4")).await;
+    assert_eq!((turn_of(&second), turn_of(&third)), (2, 3));
+    let again = fixture.ask(CLIENT, send(&id, "more", "k3")).await;
+    assert_eq!(turn_of(&again), 2);
+    let started = fixture.ask(CLIENT, start(HOME, "do it", "k1")).await;
+    assert_eq!(turn_of(&started), 1);
 }
 
 #[tokio::test]

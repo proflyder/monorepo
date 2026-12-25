@@ -7,6 +7,9 @@ use home_runtime::{Supervisor, shutdown_signal};
 use home_telemetry::TelemetryBuilder;
 use tokio::net::TcpListener;
 
+use agent_work::AgentWork;
+use agent_work_hub::{HubState, HubWork};
+
 use crate::bb::{self, BbApi, BbResolver, Dispatcher};
 use crate::checks;
 use crate::config::Config;
@@ -30,6 +33,15 @@ use crate::voice;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub async fn enrol_at_hub() -> anyhow::Result<()> {
+    let directory = std::env::var("MCP_HUB_STATE_DIR")
+        .unwrap_or_else(|_| crate::config::DEFAULT_HUB_STATE_DIR.to_owned());
+    let state = HubState::open(std::path::Path::new(&directory))?;
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;
+    Ok(())
+}
 
 pub async fn run() -> anyhow::Result<()> {
     let config = Config::load()
@@ -154,6 +166,15 @@ pub async fn run() -> anyhow::Result<()> {
         )))
     };
 
+    let hub_work: Option<Arc<dyn AgentWork>> = match &config.hub_state_dir {
+        Some(directory) => {
+            let state = HubState::open(directory).context("agent hub state")?;
+            let work = HubWork::open(&state, bb::hub_speech).context("agent hub")?;
+            Some(Arc::new(work))
+        }
+        None => None,
+    };
+
     let deps = Arc::new(Deps {
         catalog,
         prom,
@@ -194,6 +215,7 @@ pub async fn run() -> anyhow::Result<()> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
+        hub_work,
         currency,
     });
 

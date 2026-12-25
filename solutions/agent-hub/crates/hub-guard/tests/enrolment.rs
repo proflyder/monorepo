@@ -225,3 +225,21 @@ async fn a_new_approval_key_replaces_the_old_one_and_closes_grants() {
     );
     owner.approve(&renewed, phone().open(HOUR)).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_assistant_enrols_without_an_approval_key() {
+    let node = TestNode::start().await;
+    for device in [phone(), viewer()] {
+        let bare = Device {
+            approval: None,
+            ..device
+        };
+        let (mut control, invite) = node.invite(&bare.enrol_command()).await;
+        let mut channel = node.connect(bare.seed, 1).await;
+        let request = bare.enrol_request(&invite.secret);
+        assert_eq!(channel.refused(request).await, REFUSED, "{}", bare.name);
+        assert!(control.receive().await.is_err(), "{}", bare.name);
+    }
+    assert!(node.access.enrolled_clients().is_empty());
+    node.enrol(&assistant()).await;
+}

@@ -1,3 +1,5 @@
+mod frames;
+
 use buffa::Message as _;
 use hub_identity::signer::Signer as _;
 use hub_protocol::channel::{
@@ -64,7 +66,7 @@ pub fn contract() -> Value {
         "statement": statement_case(),
         "rejected_statements": rejected_statements(),
         "envelopes": envelopes(),
-        "frames": frames(),
+        "frames": frame_cases(),
         "rejected_frames": rejected_frames(),
         "versions": versions(),
     })
@@ -266,7 +268,7 @@ fn open_app() -> ClientFrame {
     }
 }
 
-fn frames() -> Value {
+fn frame_cases() -> Value {
     let opened = GuardFrame {
         version: 1,
         request_id: 1,
@@ -306,13 +308,15 @@ fn frames() -> Value {
         ..NodeFrame::default()
     };
     let bytes = |frame: Result<Vec<u8>, frame::FrameError>| hex::encode(frame.expect("frame"));
-    json!([
-        {"name": "open app", "message": "ClientFrame", "frame": bytes(frame::encode(&open_app()))},
-        {"name": "opened", "message": "GuardFrame", "frame": bytes(frame::encode(&opened))},
-        {"name": "denied", "message": "GuardFrame", "frame": bytes(frame::encode(&denied))},
-        {"name": "relay hello", "message": "RelayFrame", "frame": bytes(frame::encode(&hello))},
-        {"name": "signal", "message": "NodeFrame", "frame": bytes(frame::encode(&node_signal))},
-    ])
+    let mut cases = vec![
+        json!({"name": "open app", "message": "ClientFrame", "frame": bytes(frame::encode(&open_app()))}),
+        json!({"name": "opened", "message": "GuardFrame", "frame": bytes(frame::encode(&opened))}),
+        json!({"name": "denied", "message": "GuardFrame", "frame": bytes(frame::encode(&denied))}),
+        json!({"name": "relay hello", "message": "RelayFrame", "frame": bytes(frame::encode(&hello))}),
+        json!({"name": "signal", "message": "NodeFrame", "frame": bytes(frame::encode(&node_signal))}),
+    ];
+    cases.extend(frames::added());
+    Value::Array(cases)
 }
 
 fn rejected_frames() -> Value {

@@ -85,9 +85,15 @@ fn node_menu(node: &NodeReport, routes: &[RouteState]) -> Entry {
         NodeState::Offline => "offline",
         NodeState::Refused => "refused",
     };
-    let mut entries: Vec<Entry> = node.problem.iter().cloned().map(Entry::Text).collect();
+    let problems = node.problem.iter().chain(&node.clock_problem);
+    let mut entries: Vec<Entry> = problems.cloned().map(Entry::Text).collect();
     for app in &node.apps {
         entries.push(app_menu(node, app, routes));
+    }
+    for assistant in &node.assistant_apps {
+        let longest = show_seconds(assistant.max_duration_s);
+        let text = format!("{} for the assistant, up to {longest}", assistant.app);
+        entries.push(Entry::Text(text));
     }
     if node.state == NodeState::Online {
         let node = node.alias.clone();
@@ -154,6 +160,7 @@ mod tests {
 
     use hub_connector::channels::Endpoint;
     use hub_connector::forward::{BindError, Route};
+    use hub_connector::report::AssistantReport;
     use hub_identity::signer::Signer as _;
     use hub_testing::signer;
 
@@ -168,6 +175,8 @@ mod tests {
                 node_id: key.into(),
                 state,
                 problem: None,
+                clock_problem: None,
+                assistant_apps: Vec::new(),
                 role: Some("owner"),
                 apps: vec![AppReport {
                     app: AppId::parse("terminal").expect("application"),
@@ -246,6 +255,19 @@ mod tests {
         };
         let shown = format!("{:?}", menu(Some(&report), &[state]));
         assert!(shown.contains("the port is taken by another program"));
+    }
+
+    #[test]
+    fn a_clock_problem_and_the_limit_of_the_assistant_are_visible() {
+        let mut report = report(NodeState::Online, None);
+        report.nodes[0].clock_problem = Some("the date on the node is wrong".to_owned());
+        report.nodes[0].assistant_apps = vec![AssistantReport {
+            app: AppId::parse("tasks").expect("application"),
+            max_duration_s: 7200,
+        }];
+        let shown = format!("{:?}", menu(Some(&report), &[]));
+        assert!(shown.contains("the date on the node is wrong"));
+        assert!(shown.contains("tasks for the assistant, up to 2 h"));
     }
 
     #[test]

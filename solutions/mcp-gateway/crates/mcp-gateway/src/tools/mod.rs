@@ -314,6 +314,7 @@ pub struct Deps {
     pub bb_targets: Option<Arc<crate::bb::BbResolver>>,
     pub bb_pending: Arc<KeyedStore<crate::bb::SpawnAction>>,
     pub bb_mode: Arc<AgentMode>,
+    pub hub_work: Option<Arc<dyn AgentWork>>,
     pub currency: Option<Arc<dyn crate::currency::CurrencyApi>>,
 }
 
@@ -366,6 +367,9 @@ impl Deps {
 
     #[must_use]
     pub fn agent_work(&self) -> Option<Arc<dyn AgentWork>> {
+        if let Some(work) = &self.hub_work {
+            return Some(Arc::clone(work));
+        }
         let api = self.bb.clone().filter(|backend| backend.configured())?;
         Some(Arc::new(crate::bb_work::BbWork::new(api)))
     }

@@ -1,0 +1,155 @@
+use hub_protocol::channel::client_frame::Request;
+use hub_protocol::channel::guard_frame::Response;
+use hub_protocol::channel::task_request::Request as TaskCall;
+use hub_protocol::channel::task_response::Response as TaskReply;
+use hub_protocol::channel::{
+    AppState, AppStatus, AuditAction, ClientFrame, ClockFault, GetTaskResult, GuardFrame,
+    HistoryEntry, HistoryPage, ListTasks, NodeStatus, Role, TaskList, TaskRequest, TaskResponse,
+    TaskResult, TaskState, TaskStatus,
+};
+use hub_protocol::contract::CHANNEL_VERSIONS;
+use hub_protocol::frame;
+use serde_json::{Value, json};
+
+use super::terms;
+
+const AT_UNIX_MS: i64 = 1_767_225_600_000;
+
+pub fn added() -> Vec<Value> {
+    vec![
+        answered("node status of a first guard", node_status()),
+        answered("node status", full_node_status()),
+        answered("history of a first guard", history(String::new())),
+        answered("history", history(terms().client.to_string())),
+        answered("task status of a first guard", reply(task(0))),
+        answered("task status", reply(task(2))),
+        answered("task list", reply(task_list())),
+        answered("task result", reply(task_result())),
+        asked(
+            "list tasks",
+            ListTasks {
+                page_size: 20,
+                ..ListTasks::default()
+            },
+        ),
+        asked(
+            "task result after a turn",
+            GetTaskResult {
+                task_id: "task-1".to_owned(),
+                after_turn: 1,
+                ..GetTaskResult::default()
+            },
+        ),
+    ]
+}
+
+fn answered(name: &str, response: impl Into<Response>) -> Value {
+    let message = GuardFrame {
+        version: 1,
+        request_id: 3,
+        response: Some(response.into()),
+        ..GuardFrame::default()
+    };
+    let bytes = frame::encode(&message).expect("frame");
+    json!({"name": name, "message": "GuardFrame", "frame": hex::encode(bytes)})
+}
+
+fn asked(name: &str, call: impl Into<TaskCall>) -> Value {
+    let task = TaskRequest {
+        request: Some(call.into()),
+        ..TaskRequest::default()
+    };
+    let message = ClientFrame {
+        versions: buffa::MessageField::some(CHANNEL_VERSIONS.into()),
+        request_id: 3,
+        request: Some(Request::from(task)),
+        ..ClientFrame::default()
+    };
+    let bytes = frame::encode(&message).expect("frame");
+    json!({"name": name, "message": "ClientFrame", "frame": hex::encode(bytes)})
+}
+
+fn app(app_id: &str, max_duration_s: u32) -> AppStatus {
+    AppStatus {
+        app_id: app_id.to_owned(),
+        state: AppState::APP_STATE_RUNNING.into(),
+        max_duration_s,
+        ..AppStatus::default()
+    }
+}
+
+fn node_status() -> NodeStatus {
+    NodeStatus {
+        node_id: terms().node.to_string(),
+        node_name: "node-a".to_owned(),
+        role: Role::ROLE_OWNER.into(),
+        policy_revision: 7,
+        apps: vec![app("terminal", 28_800)],
+        guard_version: "0.1.0".to_owned(),
+        ..NodeStatus::default()
+    }
+}
+
+fn full_node_status() -> NodeStatus {
+    NodeStatus {
+        at_unix_ms: AT_UNIX_MS,
+        clock_fault: ClockFault::CLOCK_FAULT_WALL_TIME.into(),
+        assistant_apps: vec![app("tasks", 2_592_000)],
+        ..node_status()
+    }
+}
+
+fn history(target_client_id: String) -> HistoryPage {
+    let entry = HistoryEntry {
+        sequence: 9,
+        at_unix_ms: AT_UNIX_MS,
+        client_id: terms().client.to_string(),
+        client_name: "phone".to_owned(),
+        app_id: "terminal".to_owned(),
+        action: AuditAction::AUDIT_ACTION_OPEN_GRANT.into(),
+        allowed: true,
+        duration_s: 3600,
+        target_client_id,
+        ..HistoryEntry::default()
+    };
+    HistoryPage {
+        entries: vec![entry],
+        next_before_sequence: 9,
+        ..HistoryPage::default()
+    }
+}
+
+fn reply(response: impl Into<TaskReply>) -> TaskResponse {
+    TaskResponse {
+        response: Some(response.into()),
+        ..TaskResponse::default()
+    }
+}
+
+fn task(turn: u64) -> TaskStatus {
+    TaskStatus {
+        task_id: "task-1".to_owned(),
+        alias: "home".to_owned(),
+        state: TaskState::TASK_STATE_FINISHED.into(),
+        started_at_unix_ms: AT_UNIX_MS,
+        updated_at_unix_ms: AT_UNIX_MS + 1000,
+        turn,
+        ..TaskStatus::default()
+    }
+}
+
+fn task_list() -> TaskList {
+    TaskList {
+        tasks: vec![task(2)],
+        ..TaskList::default()
+    }
+}
+
+fn task_result() -> TaskResult {
+    TaskResult {
+        status: buffa::MessageField::some(task(2)),
+        text: "done".to_owned(),
+        completed_turn: 2,
+        ..TaskResult::default()
+    }
+}

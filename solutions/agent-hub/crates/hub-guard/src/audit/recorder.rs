@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use hub_policy::AuditEvent;
 use hub_protocol::channel::DenyCode;
@@ -7,9 +8,11 @@ use hub_protocol::port::Clock;
 use super::AuditTrail;
 use super::throttle::Throttle;
 use crate::metrics::Metrics;
+use crate::unix_ms;
 
 pub struct Recorder {
     trail: Arc<dyn AuditTrail>,
+    latest_unix_ms: AtomicI64,
     throttle: Throttle,
     clock: Arc<dyn Clock>,
     metrics: Arc<Metrics>,
@@ -18,7 +21,12 @@ pub struct Recorder {
 impl Recorder {
     #[must_use]
     pub fn new(trail: Arc<dyn AuditTrail>, clock: Arc<dyn Clock>, metrics: Arc<Metrics>) -> Self {
+        let latest = trail
+            .page(None, 1)
+            .ok()
+            .and_then(|page| page.first().map(|(_, event)| event.at_unix_ms));
         Self {
+            latest_unix_ms: AtomicI64::new(latest.unwrap_or_default()),
             trail,
             throttle: Throttle::default(),
             clock,
@@ -29,6 +37,11 @@ impl Recorder {
     #[must_use]
     pub fn trail(&self) -> &dyn AuditTrail {
         &*self.trail
+    }
+
+    #[must_use]
+    pub fn latest_unix_ms(&self) -> i64 {
+        self.latest_unix_ms.load(Ordering::Relaxed)
     }
 
     pub fn require(&self, event: AuditEvent) -> Result<(), DenyCode> {
@@ -54,9 +67,12 @@ impl Recorder {
     }
 
     fn write(&self, event: AuditEvent) -> Result<(), DenyCode> {
+        let at = unix_ms(event.at);
         self.trail.record(event).map_err(|_| {
             self.metrics.audit_failure();
             DenyCode::DENY_CODE_AUDIT_UNAVAILABLE
-        })
+        })?;
+        self.latest_unix_ms.store(at, Ordering::Relaxed);
+        Ok(())
     }
 }

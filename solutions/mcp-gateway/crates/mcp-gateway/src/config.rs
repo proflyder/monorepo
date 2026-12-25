@@ -15,6 +15,7 @@ pub const DEFAULT_LOG_BYTE_CAP: usize = 64 << 10;
 pub const DEFAULT_TELEGRAM_API_URL: &str = "https://api.telegram.org";
 pub const DEFAULT_TIMEZONE: &str = "Asia/Almaty";
 pub const DEFAULT_BB_TIMEOUT: Duration = Duration::from_secs(15);
+pub const DEFAULT_HUB_STATE_DIR: &str = "/var/lib/mcp-gateway/hub";
 pub const DEFAULT_BB_USER: &str = "bb";
 pub const DEFAULT_CHAT_DB: &str = "/var/lib/mcp-gateway/chat.db";
 pub const DEFAULT_CHAT_MEDIA_DIR: &str = "/var/lib/mcp-gateway/media";
@@ -59,6 +60,7 @@ pub struct Config {
     pub bb_known_hosts_file: String,
     pub bb_timeout: Duration,
     pub bb_targets_file: String,
+    pub hub_state_dir: Option<std::path::PathBuf>,
 
     pub voice_token_file: String,
     pub voice_token: String,
@@ -131,6 +133,7 @@ impl Config {
             bb_known_hosts_file: trimmed(getenv, "MCP_BB_KNOWN_HOSTS_FILE"),
             bb_timeout: DEFAULT_BB_TIMEOUT,
             bb_targets_file: trimmed(getenv, "MCP_BB_TARGETS_FILE"),
+            hub_state_dir: hub_state_dir(getenv)?,
             voice_token_file: trimmed(getenv, "MCP_VOICE_TOKEN_FILE"),
             voice_token: String::new(),
             voice_routes: crate::voice::ProfileRoutes::parse(&value_or(
@@ -249,6 +252,16 @@ impl Config {
         load_bb_files(&mut cfg, read_file)?;
         load_chat_files(&mut cfg, read_file)?;
         Ok(cfg)
+    }
+}
+
+fn hub_state_dir(getenv: &Getenv<'_>) -> Result<Option<std::path::PathBuf>, String> {
+    match trimmed(getenv, "MCP_AGENT_WORK").as_str() {
+        "" | "bb" => Ok(None),
+        "hub" => Ok(Some(
+            value_or(getenv, "MCP_HUB_STATE_DIR", DEFAULT_HUB_STATE_DIR).into(),
+        )),
+        other => Err(format!("MCP_AGENT_WORK must be bb or hub, got {other:?}")),
     }
 }
 
@@ -539,6 +552,23 @@ mod tests {
         assert_eq!(config.log_byte_cap, 64 << 10);
         assert_eq!(config.auth_token, "secret");
         assert_eq!(config.timezone, "Asia/Almaty");
+    }
+
+    #[test]
+    fn agents_work_on_bb_until_the_hub_is_chosen() {
+        let read = |_path: &str| Ok(b"secret\n".to_vec());
+        let token = ("MCP_AUTH_TOKEN_FILE", "/token");
+        let groups = ("MCP_INFRA_CATALOG_FILE", "/catalog");
+        let state = |pairs: &[(&str, &str)]| {
+            Config::load_from(&env(pairs), &read).map(|config| config.hub_state_dir)
+        };
+        assert_eq!(state(&[token, groups]), Ok(None));
+        assert_eq!(state(&[token, groups, ("MCP_AGENT_WORK", "bb")]), Ok(None));
+        assert_eq!(
+            state(&[token, groups, ("MCP_AGENT_WORK", "hub")]),
+            Ok(Some(DEFAULT_HUB_STATE_DIR.into()))
+        );
+        assert!(state(&[token, groups, ("MCP_AGENT_WORK", "other")]).is_err());
     }
 
     #[test]

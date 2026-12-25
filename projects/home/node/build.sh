@@ -5,36 +5,35 @@ cd "$(dirname "$0")"
 
 ROOT="$(cd ../../.. && pwd)"
 CRATES="//projects/home/node/crates"
-PROGRAMS=(node-admin node-egress node-gitcred)
+HUB="//solutions/agent-hub"
+PROGRAMS=(
+  "$CRATES/node-admin:node-admin"
+  "$CRATES/node-egress:node-egress"
+  "$CRATES/node-gitcred:node-gitcred"
+  "$HUB/crates/hub-guard:hub-guard"
+  "$HUB/adapters/t3-adapter:t3-adapter"
+)
 BAZEL="${BAZELISK:-$(type -P bazel || type -P bazelisk || true)}"
 [[ -n "$BAZEL" ]] || { echo "build: bazel not found, run \`mise install\` or set BAZELISK" >&2; exit 1; }
 
 rm -rf out
 mkdir -p out/programs
 
+"$BAZEL" build "${PROGRAMS[@]/%/-linux-x86_64}"
 for program in "${PROGRAMS[@]}"; do
-  target="$CRATES/$program:$program-linux-x86_64"
-  "$BAZEL" build "$target"
-  cp "$ROOT/$("$BAZEL" cquery --output=files "$target" 2>/dev/null)" "out/programs/$program"
+  built="$("$BAZEL" cquery --output=files "$program-linux-x86_64" 2>/dev/null)"
+  install -m 0755 "$ROOT/$built" "out/programs/${program##*:}"
 done
-chmod 0755 out/programs/*
 
-if [[ -z "${HUB_GUARD:-}" || -z "${T3_ADAPTER:-}" ]]; then
-  echo "build: programs only; a bundle also needs HUB_GUARD, T3_ADAPTER and RELEASE_VERSION"
+if [[ -z "${RELEASE_VERSION:-}" ]]; then
+  echo "build: programs only; a bundle also needs RELEASE_VERSION"
   exit 0
 fi
-: "${RELEASE_VERSION:?a bundle needs a version}"
-
-install -m 0755 "$HUB_GUARD" out/programs/hub-guard
-install -m 0755 "$T3_ADAPTER" out/programs/t3-adapter
 
 "$BAZEL" build "$CRATES/node-admin:node-admin"
 packer="$ROOT/bazel-bin/projects/home/node/crates/node-admin/node-admin"
-mkdir out/downloads
-"$packer" downloads --components components.json | while read -r name url; do
-  curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-    --output "out/downloads/$name" "$url"
-done
-"$packer" pack --version "$RELEASE_VERSION" --components components.json \
-  --downloads out/downloads --programs out/programs --output out
-rm -rf out/downloads
+mkdir out/release
+bundle="$("$packer" pack --version "$RELEASE_VERSION" --components components.json \
+  --programs out/programs --output out)"
+mv "$bundle" out/release/node-bundle.tar.gz
+cp out/programs/node-admin out/release/node-admin

@@ -207,7 +207,7 @@ impl Access {
         }
         let enrols = match &invitation.purpose {
             Purpose::Enrol(client) => {
-                let complete = approval.is_some() || client.role != Role::ROLE_OWNER;
+                let complete = approval.is_some() || client.role == Role::ROLE_ASSISTANT;
                 if request.enrolled.is_some() || !complete {
                     return Err(DeskError::Keys);
                 }

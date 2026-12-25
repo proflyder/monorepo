@@ -71,4 +71,3 @@ internal class InstalledStockApps(context: Context) : StockApps {
 }
 
 internal const val T3_APP_ID = "t3-owner"
-internal const val ASSISTANT_APP_ID = "t3-assistant"

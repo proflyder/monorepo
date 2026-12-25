@@ -42,7 +42,8 @@
     <string name="nodes_close_for">Close access to %1$s</string>
     <string name="nodes_close_pending">Closed on this phone. The machine did not confirm; the app will repeat the request on the next connection.</string>
     <string name="nodes_open_until">Open until %1$s</string>
-    <string name="nodes_assistant_hint">Separate access</string>
+    <string name="nodes_assistant_missing">No app for the assistant</string>
+    <string name="nodes_up_to">up to %1$s</string>
     <string name="nodes_assistant_note">The assistant can start and follow only its own tasks.</string>
     <string name="nodes_forget">Forget this machine</string>
     <string name="nodes_forget_hint">Deletes its keys from this phone</string>
@@ -76,6 +77,10 @@
     <string name="nodes_revoke_question">Remove %1$s? Its access closes at once and it has to be enrolled again.</string>
     <string name="nodes_history_empty">No events yet</string>
     <string name="nodes_history_more">Show more</string>
+    <string name="nodes_history_for">Client: %1$s</string>
+    <string name="nodes_clock_boot">The machine cannot read its boot clock, so all access stays closed.</string>
+    <string name="nodes_clock_date">The date on the machine is wrong. Times in the history may be wrong too.</string>
+    <string name="nodes_clock_difference">The clocks of the phone and the machine differ by %1$s. Check the date on both.</string>
     <string name="nodes_history_refused">Refused</string>
     <string name="nodes_action_enrol">Adding a client</string>
     <string name="nodes_action_open">Opening access</string>

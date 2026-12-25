@@ -104,7 +104,9 @@ hub-guard verify-log
 one device; five wrong secrets end it. Compare the 8 digits with the device before
 typing `yes`. Without `--allow-unattested` the device must prove that its keys are
 in Android key hardware and that the approval key asks for a biometric check on
-each use. An owner needs an approval key, other roles do not.
+each use. The attestation certificate of the channel key is therefore not
+self-signed: its chain ends at a pinned Google root. Only the certificate of the TLS
+connection is. Only an assistant may enrol without an approval key.
 
 Only an owner approves grants, also those of viewers and the assistant. `lock`
 closes everything and survives a restart; only the local `unlock` ends it.
@@ -159,7 +161,7 @@ administrator who cuts off its end or replaces all of it.
 | Connections per client | 32 without a stream, 64 streams |
 | Streams | 256 in total; the relay allows 64 per node |
 | Unknown keys | 16 connections, one request each |
-| Handshakes | 32 at a time, 10 seconds |
+| Unfinished handshakes | 32 of the 64 places at the relay, 10 seconds; a new one replaces the oldest |
 
 Live streams close within 1 second after expiry, at once after a lock, close or
 revoke, and within 2 seconds after a change of the file.
@@ -174,6 +176,14 @@ revoke, and within 2 seconds after a change of the file.
   fails, the app sees a connection that closes without a byte.
 - The state of an app in `NodeStatus` comes from the last real connection. The
   guard never probes an app, because that would be traffic without a grant.
+- A boot clock that cannot be read returns `BootTime::UNKNOWN`. It is later than any
+  deadline, so every grant and challenge counts as expired.
+- After a jump of the date the state reports `WALL_TIME` only until the next record:
+  then the wrong date is the newest one in the log.
+- A task list is not written to the audit log. It starts nothing, and a client may ask
+  for it often.
+- `session/places.rs` keeps places free for new sessions. A handshake can lose its place
+  before it ends, and the connector tries again within its hold time.
 - `Access` serialises everything that opens or ends a grant with one mutex.
 - `clients.json` has a format number, and an unknown field is an error. A new field
   needs a new number, and a rollback needs a version that reads it.

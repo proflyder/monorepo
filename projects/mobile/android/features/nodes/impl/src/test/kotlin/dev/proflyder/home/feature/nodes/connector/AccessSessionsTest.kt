@@ -9,6 +9,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodeFixtures.SECOND_NANOS
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.vpn.VpnHoldState
 import java.net.ServerSocket
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +76,8 @@ class AccessSessionsTest {
         harness.clock.elapsedNanos = 2 * SECOND_NANOS
 
         assertNull(harness.session(key) { it == null })
-        assertEquals("release", harness.hold.calls.last())
+        withTimeout(NodesHarness.LIMIT) { harness.hold.state.first { it == VpnHoldState.RELEASED } }
+        assertEquals(listOf("acquire", "release"), harness.hold.calls)
     }
 
     @Test

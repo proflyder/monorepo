@@ -531,6 +531,7 @@ pub fn empty_deps() -> crate::tools::Deps {
         bb_targets: None,
         bb_pending: Arc::new(KeyedStore::new(Duration::from_secs(60), clock)),
         bb_mode: Arc::new(AgentMode::new()),
+        hub_work: None,
         currency: None,
         scheduler: None,
         push: None,

@@ -1,3 +1,4 @@
+mod places;
 mod pump;
 mod requests;
 mod tasks;
@@ -24,6 +25,7 @@ use crate::dial::AppDialer;
 use crate::metrics::{Metrics, Refused};
 use crate::state::Client;
 
+use places::Places;
 use wire::{FrameChannel, WireError};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,7 +39,7 @@ pub struct Sessions<D> {
     dialer: Arc<D>,
     adapters: Arc<AdapterLinks>,
     metrics: Arc<Metrics>,
-    handshakes: Semaphore,
+    handshakes: Places,
     strangers: Semaphore,
 }
 
@@ -127,7 +129,7 @@ impl<D: AppDialer> Sessions<D> {
             dialer,
             adapters,
             metrics,
-            handshakes: Semaphore::new(MAX_HANDSHAKES),
+            handshakes: Places::new(MAX_HANDSHAKES),
             strangers: Semaphore::new(MAX_STRANGERS),
         }
     }
@@ -137,12 +139,16 @@ impl<D: AppDialer> Sessions<D> {
         S: ByteStream,
         A: ChannelAcceptor<S>,
     {
-        let Ok(permit) = self.handshakes.try_acquire() else {
-            self.metrics.refused(Refused::Limit);
-            return;
+        let place = self.handshakes.take();
+        let secured = tokio::select! {
+            biased;
+            secured = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(raw)) => secured,
+            () = place.lost() => {
+                self.metrics.refused(Refused::Limit);
+                return;
+            }
         };
-        let secured = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(raw)).await;
-        drop(permit);
+        drop(place);
         let Ok(Ok(Secured {
             stream,
             peer,

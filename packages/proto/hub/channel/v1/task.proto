@@ -15,6 +15,7 @@ message TaskRequest {
     GetTaskResult result = 4;
     StopTask stop = 5;
     SendToTask send = 6;
+    ListTasks list = 7;
   }
 }
 
@@ -24,6 +25,7 @@ message TaskResponse {
     TaskStatus status = 2;
     TaskResult result = 3;
     Denied denied = 4;
+    TaskList list = 5;
   }
 }
 
@@ -45,6 +47,7 @@ message GetTaskStatus {
 
 message GetTaskResult {
   string task_id = 1;
+  uint64 after_turn = 2;
 }
 
 message StopTask {
@@ -55,6 +58,10 @@ message SendToTask {
   string task_id = 1;
   string text = 2;
   string idempotency_key = 3;
+}
+
+message ListTasks {
+  uint32 page_size = 1;
 }
 
 enum TaskState {
@@ -73,10 +80,16 @@ message TaskStatus {
   TaskState state = 3;
   int64 started_at_unix_ms = 4;
   int64 updated_at_unix_ms = 5;
+  uint64 turn = 6;
+}
+
+message TaskList {
+  repeated TaskStatus tasks = 1;
 }
 
 message TaskResult {
   TaskStatus status = 1;
   string text = 2;
   bool truncated = 3;
+  uint64 completed_turn = 4;
 }

@@ -12,10 +12,10 @@ import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.nodes.NodeFixtures
+import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
-import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.hub.Approval
@@ -172,7 +172,7 @@ class NodeViewModelTest {
         viewModel.dispatch(NodeIntent.ShowTab(NodeTab.CLIENTS))
         state { it.clients.items == listOf(assistant) }
         viewModel.dispatch(NodeIntent.ToggleClient(assistant.id))
-        viewModel.dispatch(NodeIntent.ChooseAssistantTime(GrantTimes.ASSISTANT.last()))
+        viewModel.dispatch(NodeIntent.ChooseAssistantTime(30 * 24 * HOUR))
         viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
         state { it.isFree && gateway.orders.size == 1 }
         viewModel.dispatch(NodeIntent.CloseForClient(assistant.id, ASSISTANT_APP_ID))
@@ -183,7 +183,7 @@ class NodeViewModelTest {
         state { it.isFree && gateway.orders.size == 3 }
 
         val expected = listOf(
-            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, GrantTimes.ASSISTANT.last()),
+            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, 30 * 24 * HOUR),
             GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, ASSISTANT_APP_ID),
             GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, assistant.id),
         )
@@ -196,7 +196,7 @@ class NodeViewModelTest {
         read()
         gateway.pages = { before -> HubResult.Success(if (before == 0L) page(9, 8, next = 8) else page(8, 7, next = 0)) }
         viewModel.dispatch(NodeIntent.ShowTab(NodeTab.HISTORY))
-        assertEquals(8L, state { it.history.isLoaded }.history.next)
+        assertEquals(8L, state { it.history.isLoaded && it.clients.isLoaded }.history.next)
         viewModel.dispatch(NodeIntent.MoreHistory)
         val all = state { it.history.next == 0L && it.history.items.size == 3 }.history
         assertEquals(listOf(9L, 8L, 7L), all.items.map { it.sequence })
@@ -224,6 +224,21 @@ class NodeViewModelTest {
         val state = NodeUiState(node = NodeFixtures.snapshot(), seconds = 100 * HOUR)
         assertEquals(8 * HOUR, state.chosenTime)
         assertEquals(StockAppState.UNKNOWN, state.phoneApp)
+    }
+
+    @Test
+    fun theAssistantTimeFollowsTheLimitAndNeedsAnApp() = runBlocking {
+        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = listOf(NodeFixtures.assistantApp(2 * HOUR))))
+        read()
+        viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
+        state { it.isFree && gateway.orders.size == 1 }
+        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, 2 * HOUR), gateway.orders.single())
+
+        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = emptyList()))
+        viewModel.dispatch(NodeIntent.Refresh)
+        state { it.assistantApp == null && !it.isPulled }
+        viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
+        assertEquals(1, gateway.orders.size)
     }
 
     private suspend fun read() {

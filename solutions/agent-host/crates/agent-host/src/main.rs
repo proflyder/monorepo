@@ -50,6 +50,10 @@ enum Command {
         #[arg(long, default_value_t = 240)]
         retry_window_s: u64,
     },
+    HubEnrol {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     Compact {
         #[arg(long)]
         config: PathBuf,
@@ -145,6 +149,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     ExitCode::FAILURE
                 },
             )
+        }
+        Command::HubEnrol { state_dir } => {
+            let state = agent_work_hub::HubState::open(&state_dir)?;
+            let mut input = std::io::BufReader::new(std::io::stdin());
+            agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Compact {
             config,

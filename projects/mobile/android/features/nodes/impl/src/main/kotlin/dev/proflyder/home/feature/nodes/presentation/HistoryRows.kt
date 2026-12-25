@@ -16,19 +16,34 @@ internal class HistoryRows(private val texts: NodeTexts) {
             problem,
             NodeRow.Note("loading", texts.text(R.string.nodes_loading)).takeIf { history.isLoading && !history.isLoaded },
             NodeRow.Note("empty", texts.text(R.string.nodes_history_empty)).takeIf { isEmpty },
-        ) + history.items.map { line(it, state.nowMillis) } + more(history)
+        ) + lines(state) + more(history)
     }
 
-    private fun line(line: HistoryLine, nowMillis: Long): Row = NodeRow.Entry(
+    private fun lines(state: NodeUiState): List<Row> {
+        val names = names(state)
+        return state.history.items.map { line(it, names, state.nowMillis) }
+    }
+
+    private fun names(state: NodeUiState): Map<String, String> {
+        val seen = state.history.items.filter { it.clientName.isNotEmpty() }.associate { it.clientId to it.clientName }
+        return seen + state.clients.items.associate { it.id to it.name }
+    }
+
+    private fun line(line: HistoryLine, names: Map<String, String>, nowMillis: Long): Row = NodeRow.Entry(
         key = "line:${line.sequence}",
         title = title(line),
-        subtitle = listOfNotNull(origin(line, nowMillis), reason(line)).joinToString("\n"),
+        subtitle = listOfNotNull(origin(line, nowMillis), target(line, names), reason(line)).joinToString("\n"),
         value = if (line.isAllowed) null else texts.text(R.string.nodes_history_refused),
         valueTone = Tone.ERROR,
     )
 
     private fun origin(line: HistoryLine, nowMillis: Long): String =
         texts.context.joinMeta(listOfNotNull(line.clientName.ifEmpty { null }, texts.moment(line.atMillis, nowMillis)))
+
+    private fun target(line: HistoryLine, names: Map<String, String>): String? {
+        val id = line.targetClientId.takeIf { it.isNotEmpty() && it != line.clientId } ?: return null
+        return texts.text(R.string.nodes_history_for, names[id] ?: id.take(SHORT_ID))
+    }
 
     private fun reason(line: HistoryLine): String? =
         if (line.isAllowed) null else texts.text(texts.refusal(line.denial))
@@ -54,6 +69,8 @@ internal class HistoryRows(private val texts: NodeTexts) {
     private fun actionText(action: AuditAction): Int = ACTIONS[action] ?: R.string.nodes_action_other
 
     private companion object {
+        const val SHORT_ID = 8
+
         val ACTIONS = mapOf(
             AuditAction.AUDIT_ACTION_ENROL to R.string.nodes_action_enrol,
             AuditAction.AUDIT_ACTION_OPEN_GRANT to R.string.nodes_action_open,

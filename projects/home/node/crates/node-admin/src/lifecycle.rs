@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::{Context, bail, ensure};
 
 use crate::activation::{shared_units, written};
@@ -29,6 +31,7 @@ impl Lifecycle<'_> {
     pub fn install(
         &self,
         source: &Source<'_>,
+        downloads: &Path,
         provenance: &dyn Provenance,
     ) -> anyhow::Result<(Version, String)> {
         ensure!(
@@ -36,7 +39,7 @@ impl Lifecycle<'_> {
             "a version is already installed: use update"
         );
         NodeConfig::load(&self.root.path(CONFIG))?;
-        let version = stage(self.root, source, provenance)?;
+        let version = stage(self.root, source, downloads, provenance)?;
         State::default().save(self.root)?;
         self.switch(version)?;
         Ok((version, self.apply()?))
@@ -53,6 +56,7 @@ impl Lifecycle<'_> {
     pub fn update(
         &self,
         source: &Source<'_>,
+        downloads: &Path,
         provenance: &dyn Provenance,
         options: UpdateOptions,
     ) -> anyhow::Result<Version> {
@@ -65,7 +69,7 @@ impl Lifecycle<'_> {
         );
         self.refuse_running_agents(options.force)?;
         let state = State::load(self.root)?;
-        stage(self.root, source, provenance)?;
+        stage(self.root, source, downloads, provenance)?;
 
         let copied = self.stop().and_then(|()| self.databases("backup", current));
         if let Err(error) = copied {
@@ -346,6 +350,7 @@ mod tests {
                         bundle: &bundle,
                         attestation: &attestation,
                     },
+                    &node.workshop.downloads(),
                     &FakeProvenance { accepts: true },
                 )
                 .expect("install");
@@ -384,8 +389,12 @@ mod tests {
                 bundle: &bundle,
                 attestation: &attestation,
             };
-            self.lifecycle()
-                .update(&source, &FakeProvenance { accepts }, options)
+            self.lifecycle().update(
+                &source,
+                &self.workshop.downloads(),
+                &FakeProvenance { accepts },
+                options,
+            )
         }
 
         fn allow_assistant(&self) {
@@ -577,7 +586,11 @@ mod tests {
             attestation: &attestation,
         };
         let provenance = FakeProvenance { accepts: true };
-        assert!(node.lifecycle().install(&source, &provenance).is_err());
+        assert!(
+            node.lifecycle()
+                .install(&source, &node.workshop.downloads(), &provenance)
+                .is_err()
+        );
         assert_eq!(node.current(), "0.1.0");
     }
 }

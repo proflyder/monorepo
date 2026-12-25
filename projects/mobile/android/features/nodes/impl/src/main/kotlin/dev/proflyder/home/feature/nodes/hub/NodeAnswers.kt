@@ -9,6 +9,7 @@ import agenthub.proto.channel.v1.HistoryPage
 import agenthub.proto.channel.v1.NodeStatus
 import agenthub.protocol.KeyIds
 import dev.proflyder.home.core.model.Clock
+import dev.proflyder.home.feature.nodes.model.ClockTrouble
 import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.NodeApp
@@ -22,9 +23,11 @@ internal class NodeAnswers(private val clock: Clock) {
         name = plainName(status.nodeName),
         isLocked = status.locked,
         role = status.role,
-        apps = status.appsList.filter { KeyIds.isAppId(it.appId) }.map(::app),
+        apps = apps(status.appsList),
         grants = grants.map(::grant),
         guardVersion = plainName(status.guardVersion),
+        assistantApps = apps(status.assistantAppsList),
+        clock = ClockTrouble.of(status.clockFault, status.atUnixMs, clock.wallMillis()),
     )
 
     fun grant(grant: Grant): NodeGrant = NodeGrant(
@@ -40,6 +43,8 @@ internal class NodeAnswers(private val clock: Clock) {
     fun history(page: HistoryPage): HistorySlice =
         HistorySlice(page.entriesList.map(::line), page.nextBeforeSequence)
 
+    private fun apps(statuses: List<AppStatus>): List<NodeApp> = statuses.filter { KeyIds.isAppId(it.appId) }.map(::app)
+
     private fun app(status: AppStatus): NodeApp =
         NodeApp(status.appId, status.state == AppState.APP_STATE_RUNNING, status.maxDurationS.coerceAtLeast(0))
 
@@ -52,8 +57,12 @@ internal class NodeAnswers(private val clock: Clock) {
         isAllowed = entry.allowed,
         denial = entry.denyCode,
         seconds = entry.durationS.coerceAtLeast(0),
+        clientId = clientId(entry.clientId),
+        targetClientId = clientId(entry.targetClientId),
     )
 }
+
+private fun clientId(text: String): String = text.takeIf(KeyIds::isId).orEmpty()
 
 internal fun plainName(text: String): String =
     text.filterNot(::isHidden).trim().take(MAX_NAME_CHARS)

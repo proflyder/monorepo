@@ -4,8 +4,9 @@ use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
 
-use super::archive::{Hashing, unpack};
-use super::{Manifest, PROGRAMS, version_of};
+use super::archive::{Hashing, Kind, unpack, visit};
+use super::components::{self, Component};
+use super::{Manifest, PROGRAMS, supply, version_of};
 use crate::layout::{INCOMING, Root, VERSIONS};
 use crate::provenance::Provenance;
 use crate::system::remove_if_present;
@@ -50,16 +51,32 @@ pub fn verify(source: &Source<'_>, provenance: &dyn Provenance) -> anyhow::Resul
     Ok(version)
 }
 
+pub fn listed(bundle: &Path) -> anyhow::Result<Vec<Component>> {
+    let mut text = Vec::new();
+    let file = File::open(bundle).context("cannot open the bundle")?;
+    visit(file, |path, kind, _, contents| {
+        if path == Path::new("manifest.json") && matches!(kind, Kind::File { .. }) {
+            contents.read_to_end(&mut text)?;
+        }
+        Ok(())
+    })?;
+    let manifest: Manifest =
+        serde_json::from_slice(&text).context("the manifest does not parse")?;
+    components::check(&manifest.components)?;
+    Ok(manifest.components)
+}
+
 pub fn stage(
     root: &Root,
     source: &Source<'_>,
+    downloads: &Path,
     provenance: &dyn Provenance,
 ) -> anyhow::Result<Version> {
     let version = source.version()?;
     let incoming = root.path(INCOMING);
     remove_if_present(&incoming)?;
     create_private(&incoming)?;
-    let staged = stage_in(root, source, provenance, version, &incoming);
+    let staged = stage_in(root, source, downloads, provenance, version, &incoming);
     let removed = remove_if_present(&incoming);
     staged?;
     removed?;
@@ -75,6 +92,7 @@ fn create_private(path: &Path) -> std::io::Result<()> {
 fn stage_in(
     root: &Root,
     source: &Source<'_>,
+    downloads: &Path,
     provenance: &dyn Provenance,
     version: Version,
     incoming: &Path,
@@ -94,7 +112,8 @@ fn stage_in(
     let tree = incoming.join("tree");
     std::fs::create_dir(&tree)?;
     unpack(&copy, &tree)?;
-    check_tree(&tree, version)?;
+    supply::add(&manifest(&tree, version)?.components, downloads, &tree)?;
+    check_tree(&tree)?;
     set_traversable(&tree)?;
 
     let versions = root.path(VERSIONS);
@@ -112,7 +131,7 @@ fn set_traversable(path: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
-fn check_tree(tree: &Path, version: Version) -> anyhow::Result<()> {
+fn manifest(tree: &Path, version: Version) -> anyhow::Result<Manifest> {
     let text = std::fs::read(tree.join("manifest.json")).context("the bundle has no manifest")?;
     let manifest: Manifest =
         serde_json::from_slice(&text).context("the manifest does not parse")?;
@@ -121,6 +140,11 @@ fn check_tree(tree: &Path, version: Version) -> anyhow::Result<()> {
         "the manifest is for version {}",
         manifest.version
     );
+    components::check(&manifest.components)?;
+    Ok(manifest)
+}
+
+fn check_tree(tree: &Path) -> anyhow::Result<()> {
     let programs = PROGRAMS.iter().map(|program| format!("bin/{program}"));
     for path in programs.chain(["bin/claude", "bin/codex", "t3/t3"].map(str::to_owned)) {
         ensure!(tree.join(&path).is_file(), "the bundle has no {path}");
@@ -177,10 +201,14 @@ pub(crate) mod tests {
         let (_directory, root) = node();
         let provenance = FakeProvenance { accepts: true };
         assert!(verify(&source, &provenance).is_ok());
-        stage(&root, &source, &provenance).expect("stage");
+        assert_eq!(listed(&bundle).expect("list"), workshop.components);
+        let downloads = workshop.downloads();
+        stage(&root, &source, &downloads, &provenance).expect("stage");
         assert!(root.path("/opt/node/versions/0.1.2/t3/t3").is_file());
+        let claude = root.path("/opt/node/versions/0.1.2/bin/claude");
+        assert_eq!(std::fs::read(claude).expect("read"), b"claude");
         assert!(!root.path(INCOMING).exists());
-        assert!(stage(&root, &source, &provenance).is_err());
+        assert!(stage(&root, &source, &downloads, &provenance).is_err());
     }
 
     #[test]
@@ -189,12 +217,13 @@ pub(crate) mod tests {
         let bundle = workshop.pack("0.1.2").expect("pack");
         let attestation = signed(&bundle);
         let (_directory, root) = node();
+        let downloads = workshop.downloads();
         let refuse = |bundle: &Path, accepts: bool| {
             let source = Source {
                 bundle,
                 attestation: &attestation,
             };
-            assert!(stage(&root, &source, &FakeProvenance { accepts }).is_err());
+            assert!(stage(&root, &source, &downloads, &FakeProvenance { accepts }).is_err());
             assert!(
                 !root.path("/opt/node").exists() || {
                     std::fs::read_dir(root.path(VERSIONS))

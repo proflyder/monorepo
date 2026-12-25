@@ -162,6 +162,7 @@ fn base_deps(clock: Arc<dyn Clock>) -> Arc<Deps> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
+        hub_work: None,
         currency: None,
     })
 }

@@ -240,8 +240,13 @@ Only for the voice proxy in the same namespace.
 
 Voice and `bb_confirm` start and follow agents through the trait `AgentWork`
 (`../agent-host/crates/agent-work`), implemented for bb in `src/bb_work.rs`;
-`Deps::agent_work` chooses the implementation. Target names, validation and
-thread lists use the bb client directly.
+`Deps::agent_work` chooses the implementation. `MCP_AGENT_WORK` is `bb` (default)
+or `hub`. With `hub`, `bb_prepare_spawn` also asks the hub for its projects and
+refuses a model or effort, while `bb_status` and the panel still show bb threads.
+The steps before `hub` are the ones in the
+[agent-host README](../agent-host/README.md); here the command is
+`mcp-gateway hub-enrol` and the directory is `MCP_HUB_STATE_DIR`
+(`/var/lib/mcp-gateway/hub`).
 
 Utterance routes, in order:
 

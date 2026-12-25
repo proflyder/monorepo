@@ -11,6 +11,7 @@ use crate::approval::{ApprovalFailure, Ask, Consent, ConsentingApprover, approve
 use crate::channels::{Channels, RelayDialers};
 use crate::control::{self, ClientView, NodeView};
 use crate::enrolment::{EnrolledNode, Enrolment};
+use crate::history::{HistoryLine, history};
 use crate::keys::ClientKeys;
 use crate::registry::{Alias, Node, RegistryError, RegistryStore, StoreError};
 use crate::report::{NodeReport, Report};
@@ -93,7 +94,7 @@ impl<K: ClientKeys, C: Consent, D: RelayDialers> Toolkit<K, C, D> {
 
     async fn begin(&self, invite: Invite) -> Result<Enrolment<D>, ActionError> {
         let approval = self.approval_key().await?.key().clone();
-        Ok(Enrolment::begin(&self.channels, invite, approval).await?)
+        Ok(Enrolment::begin(&self.channels, invite, Some(approval)).await?)
     }
 
     pub async fn ask(&self, alias: &Alias, ask: &Ask) -> Result<Option<Grant>, ActionError> {
@@ -123,6 +124,16 @@ impl<K: ClientKeys, C: Consent, D: RelayDialers> Toolkit<K, C, D> {
         let node = self.node(alias)?;
         let mut session = self.channels.session(&node.endpoint).await?;
         Ok(control::clients(&mut session).await?)
+    }
+
+    pub async fn history(
+        &self,
+        alias: &Alias,
+        before: u64,
+    ) -> Result<Vec<HistoryLine>, ActionError> {
+        let node = self.node(alias)?;
+        let mut session = self.channels.session(&node.endpoint).await?;
+        Ok(history(&mut session, before).await?)
     }
 
     pub async fn report(&self) -> Result<Report, ActionError> {

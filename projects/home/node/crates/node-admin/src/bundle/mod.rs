@@ -2,9 +2,11 @@ pub mod archive;
 pub mod components;
 pub mod pack;
 pub mod stage;
+pub mod supply;
 
 use serde::{Deserialize, Serialize};
 
+use self::components::Component;
 use crate::version::Version;
 
 pub const PROGRAMS: &[&str] = &[
@@ -19,15 +21,7 @@ pub const PROGRAMS: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub version: Version,
-    pub components: Vec<Included>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Included {
-    pub name: String,
-    pub version: String,
-    pub sha256: String,
+    pub components: Vec<Component>,
 }
 
 #[must_use]

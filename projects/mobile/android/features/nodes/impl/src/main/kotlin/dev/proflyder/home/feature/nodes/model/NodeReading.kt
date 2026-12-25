@@ -29,6 +29,8 @@ internal data class NodeReading(
     val apps: List<NodeApp>,
     val grants: List<NodeGrant>,
     val guardVersion: String,
+    val assistantApps: List<NodeApp> = emptyList(),
+    val clock: ClockTrouble? = null,
 )
 
 internal data class NodeClient(
@@ -47,6 +49,8 @@ internal data class HistoryLine(
     val isAllowed: Boolean,
     val denial: DenyCode,
     val seconds: Int,
+    val clientId: String = "",
+    val targetClientId: String = "",
 )
 
 internal data class HistorySlice(val lines: List<HistoryLine>, val nextBefore: Long)

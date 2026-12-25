@@ -1,5 +1,5 @@
 use hub_protocol::channel::{
-    Denied, DenyCode, TargetList, TaskResponse, TaskResult, TaskState, TaskStatus,
+    Denied, DenyCode, TargetList, TaskList, TaskResponse, TaskResult, TaskState, TaskStatus,
 };
 
 use super::AllowList;
@@ -76,8 +76,34 @@ pub fn status(task: &Task) -> TaskStatus {
         state: state.into(),
         started_at_unix_ms: task.started_at_ms,
         updated_at_unix_ms: task.updated_at_ms,
+        turn: turn(task),
         ..TaskStatus::default()
     }
+}
+
+fn turn(task: &Task) -> u64 {
+    u64::try_from(task.turn).unwrap_or_default()
+}
+
+pub fn ended_turn(task: &Task) -> u64 {
+    if task.phase.is_final() { turn(task) } else { 0 }
+}
+
+pub fn list(tasks: &[Task]) -> TaskResponse {
+    respond(TaskList {
+        tasks: tasks.iter().map(status).collect(),
+        ..TaskList::default()
+    })
+}
+
+pub fn unfinished(task: &Task) -> TaskResponse {
+    respond(TaskResult {
+        status: buffa::MessageField::some(TaskStatus {
+            state: TaskState::TASK_STATE_RUNNING.into(),
+            ..status(task)
+        }),
+        ..TaskResult::default()
+    })
 }
 
 pub fn result(task: &Task, answer: Option<Answer>) -> TaskResponse {
@@ -87,6 +113,7 @@ pub fn result(task: &Task, answer: Option<Answer>) -> TaskResponse {
         status: buffa::MessageField::some(status(task)),
         text,
         truncated,
+        completed_turn: ended_turn(task),
         ..TaskResult::default()
     })
 }

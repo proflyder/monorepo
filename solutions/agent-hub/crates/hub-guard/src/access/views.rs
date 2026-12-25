@@ -6,7 +6,7 @@ use hub_protocol::channel::{
 use hub_protocol::contract::{MAX_HISTORY_PAGE, MAX_LIST_ENTRIES};
 use hub_protocol::key::AppId;
 
-use super::{Access, Refusal};
+use super::{Access, Refusal, clock};
 use crate::audit::StoredEvent;
 use crate::state::Client;
 use crate::{unix_ms, whole_seconds};
@@ -14,8 +14,8 @@ use crate::{unix_ms, whole_seconds};
 impl Access {
     pub fn status(&self, client: &Client) -> NodeStatus {
         let config = self.config.current();
-        let app_status = |app: &AppId| {
-            let limit = config.rules.max_duration(client.role, app)?;
+        let app_status = |role: Role, app: &AppId| {
+            let limit = config.rules.max_duration(role, app)?;
             Some(AppStatus {
                 app_id: app.to_string(),
                 state: self.app_health.state(app).into(),
@@ -23,13 +23,26 @@ impl Access {
                 ..AppStatus::default()
             })
         };
+        let assistant_apps = if client.role == Role::ROLE_OWNER {
+            let status = |app| app_status(Role::ROLE_ASSISTANT, app);
+            config.apps.keys().filter_map(status).collect()
+        } else {
+            Vec::new()
+        };
         NodeStatus {
             node_id: self.node_id.to_string(),
             node_name: config.node_name.clone(),
             locked: self.node_lock.is_locked(),
             role: client.role.into(),
             policy_revision: config.rules.revision(),
-            apps: client.apps.iter().filter_map(app_status).collect(),
+            apps: client
+                .apps
+                .iter()
+                .filter_map(|app| app_status(client.role, app))
+                .collect(),
+            assistant_apps,
+            at_unix_ms: unix_ms(self.clock.wall_time()),
+            clock_fault: clock::fault(&*self.clock, self.recorder.latest_unix_ms()).into(),
             guard_version: env!("CARGO_PKG_VERSION").to_owned(),
             ..NodeStatus::default()
         }
@@ -140,6 +153,7 @@ fn history_entry((sequence, event): (u64, StoredEvent)) -> HistoryEntry {
         client_id: event.client.unwrap_or_default(),
         client_name: event.client_name.unwrap_or_default(),
         app_id: event.app.unwrap_or_default(),
+        target_client_id: event.target.unwrap_or_default(),
         duration_s: event
             .duration_s
             .and_then(|seconds| u32::try_from(seconds).ok())

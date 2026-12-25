@@ -5,8 +5,9 @@ terminal, through an own relay. A node opens no inbound port, the relay cannot
 read the traffic, and nothing reaches a program without a time-limited grant
 that the node checks itself.
 
-State: contracts, interfaces and test fakes. The network code, the binaries and
-the deployment are open work (`docs/PENDING.md`).
+State: guard, relay, connectors for Windows and Android and the T3 Code adapter
+exist and are tested against each other. Nothing has run on a real node, and the
+relay is not switched on (`docs/PENDING.md`).
 
 ## Architecture
 
@@ -48,7 +49,7 @@ the one exception to end-to-end confidentiality.
 |---|---|
 | `packages/proto/hub/` | schemas: `common`, `tunnel` (guard and relay), `channel` (client and guard), `adapter` (guard and adapter) |
 | `crates/hub-protocol` | generated messages, constants, codec, version choice, identifiers, statements, enrolment values; `port` has `Clock` and `SignalSink`. No I/O |
-| `crates/hub-transport` | `Tunnel` (guard side), `RelayDialer` (connector side) |
+| `crates/hub-transport` | `Tunnel` (guard side), `RelayDialer` (connector side). Takes its key as a `Signer` and answers the join challenge of the relay with `join::prove`, so it never holds a private key |
 | `crates/hub-identity` | `Signer`, `ApprovalSigner`, `KeyStore`; verification of approvals and node joins |
 | `crates/hub-policy` | `Policy`, `GrantStore`, `AuditSink` |
 | `crates/hub-guard` | `AppDialer` |
@@ -92,6 +93,10 @@ guard and the connector combine them.
 - Certificates are self-signed containers. Both sides compare the public key with
   the enrolled one and still verify the handshake signature. Dates and names in
   the certificate have no meaning. No 0-RTT and no resumption.
+- The channel key of a phone has a second certificate, the leaf of its key
+  attestation. That one is not self-signed: the Android key hardware issues it and
+  its chain ends at a root of Google. It travels in `Enrol` and is checked once; the
+  TLS certificate of the same key is self-signed like all others.
 - Key exchange: prefer X25519MLKEM768, then X25519, then P-256. The classical
   groups must stay enabled, since Android offers the hybrid group only from API
   37. Put X25519 before P-384 to save a round trip.
@@ -105,6 +110,10 @@ guard and the connector combine them.
    attestation uses `attestation_challenge(secret)`.
 3. Both sides show the 8-digit code over the node, channel and approval keys, and
    the administrator confirms it on the node. The answer is `Enrolled`.
+
+An assistant sends no approval key, because it must not approve anything. The
+guard refuses every other role without one, and the connector library gives up if
+a node answers with another role.
 
 `ReplaceApprovalKey` repeats these steps for an enrolled client whose approval
 key is gone, for example after a new fingerprint was added. It needs a new
@@ -149,6 +158,28 @@ open. All refusals look the same: `ENROLMENT_REFUSED`.
 - Task text is at most 12 KiB, a result at most 2000 characters. `start` and
   `send` carry an idempotency key: a repeat returns the first answer, the same key
   with other content gives `IDEMPOTENCY_CONFLICT`.
+- `turn` is 1 after `start` and grows by one with each accepted `send`.
+  `GetTaskResult.after_turn` asks for a result later than that turn; until one
+  exists the answer is `RUNNING` without text. `completed_turn` names the turn the
+  result belongs to and is 0 while there is none.
+- `ListTasks` returns the tasks of the calling client only, newest first, at most 64.
+
+### Node state
+
+- `clock_fault` names the clock that is wrong. `BOOT_TIME`: the clock since boot
+  cannot be read, and all access is closed, because no deadline can be checked.
+  `WALL_TIME`: the date is before 2026 or more than 5 minutes behind the newest
+  audit record; access works, but times in the log are wrong.
+- `at_unix_ms` is the date of the node at the answer. A client reports a difference
+  of more than 5 minutes to its own date. An older guard sends 0, which means that
+  nothing is compared.
+- `assistant_apps` holds the app of the assistant role and its longest grant. Only an
+  owner receives it.
+- `target_client_id` in a history entry is the client an action was for. It is empty
+  when there was none and in records without one.
+- The adapter listens nowhere. The guard has one socket per app and mode:
+  `/run/hub-guard/adapters/<app-id>.<mode>.sock`, where the mode is `signals` or
+  `tasks`.
 
 ### Where the drafts disagreed
 

@@ -3,7 +3,7 @@ use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::task_response::Response as TaskReply;
 use hub_protocol::channel::{Denied, DenyCode, TaskRequest, TaskResponse};
 use hub_protocol::contract::{
-    MAX_IDEMPOTENCY_KEY_CHARS, MAX_TASK_RESULT_CHARS, MAX_TASK_TEXT_BYTES,
+    MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS, MAX_TASK_TEXT_BYTES,
 };
 use hub_transport::ByteStream;
 
@@ -65,7 +65,7 @@ fn check_request(request: &TaskRequest) -> Result<(), DenyCode> {
     };
     let valid = match &request.request {
         None => return Err(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED),
-        Some(Request::Targets(_)) => true,
+        Some(Request::Targets(_) | Request::List(_)) => true,
         Some(Request::Start(start)) => {
             !start.alias.is_empty() && fits(&start.text, &start.idempotency_key)
         }
@@ -95,6 +95,9 @@ fn checked_response(response: TaskResponse) -> Result<TaskResponse, DenyCode> {
             ..TaskResponse::default()
         }),
         Some(TaskReply::Result(result)) if result.text.chars().count() > MAX_TASK_RESULT_CHARS => {
+            Err(DenyCode::DENY_CODE_INTERNAL)
+        }
+        Some(TaskReply::List(list)) if list.tasks.len() > MAX_LIST_ENTRIES => {
             Err(DenyCode::DENY_CODE_INTERNAL)
         }
         Some(_) => Ok(response),

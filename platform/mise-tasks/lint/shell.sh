@@ -9,6 +9,8 @@ exec shellcheck -S error \
   platform/quality/*.sh \
   platform/ci/*.sh \
   platform/deploy/*.sh \
+  projects/home/node/*.sh \
+  projects/home/proxmox/node/*.sh \
   projects/home/kubernetes/scheduler/*.sh \
   projects/home/kubernetes/scheduler/nft/*.sh \
   projects/home/kubernetes/currency-bot/nft/*.sh \

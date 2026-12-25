@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::{Context, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Component {
     pub name: String,
@@ -13,7 +13,7 @@ pub struct Component {
     pub content: ContentKind,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum ContentKind {
     Tree { strip: String, into: String },
@@ -28,8 +28,13 @@ pub fn load(path: &Path) -> anyhow::Result<Vec<Component>> {
 
 pub fn parse(text: &[u8]) -> anyhow::Result<Vec<Component>> {
     let components: Vec<Component> = serde_json::from_slice(text)?;
+    check(&components)?;
+    Ok(components)
+}
+
+pub fn check(components: &[Component]) -> anyhow::Result<()> {
     ensure!(!components.is_empty(), "no components");
-    for component in &components {
+    for component in components {
         let name = &component.name;
         ensure!(
             !name.is_empty()
@@ -51,7 +56,7 @@ pub fn parse(text: &[u8]) -> anyhow::Result<Vec<Component>> {
             "{name}: sha256 is not a digest"
         );
     }
-    Ok(components)
+    Ok(())
 }
 
 #[cfg(test)]

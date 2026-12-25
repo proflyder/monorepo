@@ -5,8 +5,8 @@ use agent_host::config::BbDefaults;
 use agent_host::runner::BoxFuture;
 use agent_host::work_tools;
 use agent_work::{
-    AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
-    WorkState, WorkStatus,
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
+    WorkList, WorkResult, WorkState, WorkStatus,
 };
 use serde_json::{Value, json};
 
@@ -204,7 +204,11 @@ impl FakeWork {
 
 impl AgentWork for FakeWork {
     fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
-        self.note("targets".to_owned(), Vec::new())
+        let lab = Target {
+            id: "lab".to_owned(),
+            name: "lab".to_owned(),
+        };
+        self.note("targets".to_owned(), vec![lab])
     }
 
     fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
@@ -247,6 +251,13 @@ impl AgentWork for FakeWork {
     fn stop<'a>(&'a self, _: &'a str) -> WorkFuture<'a, Value> {
         self.calls.lock().expect("calls").push("stop".to_owned());
         Box::pin(async { Err(WorkError::new("code", "not yours")) })
+    }
+}
+
+impl WorkList for FakeWork {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
+        let call = format!("list {} {:?}", query.limit, query.recent_hours);
+        self.note(call, json!("list"))
     }
 }
 
@@ -312,4 +323,48 @@ async fn bb_fills_the_typed_answers() {
         ..StartWork::default()
     };
     assert_eq!(work.start(request).await.expect("start").id, "thr_1");
+}
+
+#[tokio::test]
+async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
+    let bridge = Arc::new(RecordingBridge::default());
+    let work = Arc::new(FakeWork::default());
+    let tools = BbTools::new(
+        Arc::clone(&bridge) as Arc<dyn Bridge>,
+        BbDefaults::default(),
+        "token".into(),
+    )
+    .with_hub(work.clone());
+    let started = tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "project": "Lab", "prompt": "fix" }),
+        )
+        .await;
+    assert_eq!(started, Ok(json!("started")));
+    for (name, args) in [
+        ("bb_thread_start", json!({ "prompt": "fix" })),
+        (
+            "bb_thread_start",
+            json!({ "project": "garden", "prompt": "fix" }),
+        ),
+        ("bb_thread_approve", json!({ "thread_id": "task" })),
+    ] {
+        assert!(tools.call_tool(name, &args).await.is_err(), "{name}");
+    }
+    for args in [json!({}), json!({ "limit": 1000, "recent_hours": 24 })] {
+        let listed = tools.call_tool("bb_threads", &args).await;
+        assert_eq!(listed, Ok(json!("list")));
+    }
+    assert_eq!(
+        *work.calls.lock().expect("calls"),
+        [
+            "targets",
+            "start Some(\"lab\") fix",
+            "targets",
+            "list 20 None",
+            "list 100 Some(24)"
+        ]
+    );
+    assert!(bridge.requests.lock().expect("requests").is_empty());
 }

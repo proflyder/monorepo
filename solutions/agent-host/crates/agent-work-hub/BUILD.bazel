@@ -1,0 +1,76 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//solutions/agent-host/crates/agent-work:agent_work",
+    "//solutions/agent-hub/crates/hub-connector:hub_connector",
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
+    "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "@crates//:serde_json",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tracing",
+]
+
+rust_library(
+    name = "agent_work_hub",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":agent_work_hub",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+)
+
+rust_test(
+    name = "guard_tests",
+    size = "small",
+    srcs = ["tests/guard.rs"],
+    crate_root = "tests/guard.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_work_hub",
+        "//solutions/agent-hub/crates/hub-guard:hub_guard",
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:hex",
+        "@crates//:sha2",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":agent_work_hub",
+        ":unit_tests",
+        ":guard_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":agent_work_hub",
+        ":unit_tests",
+        ":guard_tests",
+    ],
+)

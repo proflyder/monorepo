@@ -29,6 +29,13 @@ pub struct AppReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AssistantReport {
+    #[serde(serialize_with = "as_text")]
+    pub app: AppId,
+    pub max_duration_s: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NodeReport {
     #[serde(serialize_with = "as_text")]
     pub alias: Alias,
@@ -36,8 +43,10 @@ pub struct NodeReport {
     pub node_id: NodeId,
     pub state: NodeState,
     pub problem: Option<String>,
+    pub clock_problem: Option<String>,
     pub role: Option<&'static str>,
     pub apps: Vec<AppReport>,
+    pub assistant_apps: Vec<AssistantReport>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -77,13 +86,25 @@ impl NodeReport {
                 }
             })
             .collect();
+        let assistant_apps = known
+            .iter()
+            .flat_map(|view| &view.assistant)
+            .map(|assistant| AssistantReport {
+                app: assistant.app.clone(),
+                max_duration_s: assistant.max_duration_s,
+            })
+            .collect();
         Self {
             alias: node.alias.clone(),
             node_id: node.endpoint.node(),
             state,
             problem: view.as_ref().err().map(ToString::to_string),
+            clock_problem: known
+                .and_then(|view| view.clock)
+                .map(|problem| problem.to_string()),
             role: known.map(|view| role_name(view.role)),
             apps,
+            assistant_apps,
         }
     }
 }
@@ -106,8 +127,19 @@ impl fmt::Display for Report {
                 write!(formatter, ": {problem}")?;
             }
             writeln!(formatter)?;
+            if let Some(problem) = &node.clock_problem {
+                writeln!(formatter, "  clock: {problem}")?;
+            }
             for app in &node.apps {
                 writeln!(formatter, "  {} {} {}", app.app, app.address, access(app))?;
+            }
+            for assistant in &node.assistant_apps {
+                let longest = show_seconds(assistant.max_duration_s);
+                writeln!(
+                    formatter,
+                    "  {} for the assistant, up to {longest}",
+                    assistant.app
+                )?;
             }
         }
         Ok(())

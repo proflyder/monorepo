@@ -28,6 +28,8 @@ pub enum CallError {
     Timeout,
     #[error("the node broke the protocol")]
     Protocol,
+    #[error("only an assistant works without an approval key")]
+    NoApprovalKey,
     #[error("{}", denial_text(*.0))]
     Denied(DenyCode),
 }

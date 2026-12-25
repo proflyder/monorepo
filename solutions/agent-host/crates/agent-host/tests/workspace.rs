@@ -518,6 +518,17 @@ fn apply_locked_overlay(text: &str) -> (InstanceConfig, overlay::Outcome) {
 }
 
 #[test]
+fn a_locked_instance_cannot_use_the_hub() {
+    let state = tempfile::tempdir().unwrap();
+    let mut config = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    config.bb.as_mut().unwrap().hub_state_dir = Some(state.path().join("hub"));
+    config.validate().unwrap();
+    config.bb.as_mut().unwrap().locked = true;
+    let error = config.validate().unwrap_err().to_string();
+    assert!(error.contains("bb.hub_state_dir"), "{error}");
+}
+
+#[test]
 fn locked_bb_is_validated_after_the_overlay_merge() {
     let (base, outcome) = apply_locked_overlay(VALID_OVERLAY);
     base.validate().unwrap();

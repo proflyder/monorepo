@@ -20,6 +20,7 @@ import java.security.spec.ECGenParameterSpec
 internal object NodeFixtures {
     const val HOUR = 3_600
     const val SECOND_NANOS = 1_000_000_000L
+    const val ASSISTANT_APP_ID = "t3-assistant"
     const val ASSISTANT_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
     val identity = ChannelIdentity(certificate(), keyPair().private)
@@ -52,7 +53,9 @@ internal object NodeFixtures {
         apps: List<NodeApp> = listOf(NodeApp(T3_APP_ID, isRunning = true, maxSeconds = 8 * HOUR)),
         grants: List<NodeGrant> = emptyList(),
         isLocked: Boolean = false,
-    ) = NodeReading(name, isLocked, Role.ROLE_OWNER, apps, grants, "1.0")
+    ) = NodeReading(name, isLocked, Role.ROLE_OWNER, apps, grants, "1.0", listOf(assistantApp()))
+
+    fun assistantApp(seconds: Int = 30 * 24 * HOUR) = NodeApp(ASSISTANT_APP_ID, isRunning = false, maxSeconds = seconds)
 
     fun grant(seconds: Int = HOUR, client: String = clientId, app: String = T3_APP_ID, role: Role = Role.ROLE_OWNER) =
         NodeGrant(client, app, role, seconds * SECOND_NANOS)

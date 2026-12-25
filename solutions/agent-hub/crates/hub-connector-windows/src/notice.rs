@@ -141,6 +141,8 @@ mod tests {
                 node_id: signer(1).public_key().digest().into(),
                 state: NodeState::Online,
                 problem: None,
+                clock_problem: None,
+                assistant_apps: Vec::new(),
                 role: None,
                 apps: vec![AppReport {
                     app: app(),

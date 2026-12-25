@@ -57,6 +57,7 @@ test("deploy images and native publish repositories of units.mjs are considered"
     "hub-relay",
     "intercom",
     "mcp-gateway",
+    "node-bundle",
     "phone-push",
     "pulsar-firmware",
     "scheduler",
