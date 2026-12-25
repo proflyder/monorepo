@@ -12,8 +12,9 @@ class DeepLinkResolver(
     private val targets: NotificationTargets,
     private val access: AppAccessSource,
 ) {
-    fun open(intent: Intent?, navigator: Navigator): Boolean {
-        val link = intent?.let { source -> sources.firstNotNullOfOrNull { it.take(source) } } ?: return false
+    fun take(intent: Intent): String? = sources.firstNotNullOfOrNull { it.take(intent) }
+
+    fun open(link: String, navigator: Navigator): Boolean {
         val route = targets.of(link)?.routeWhenAllowed(access.state.value) ?: return false
         navigator.open(route)
         return true

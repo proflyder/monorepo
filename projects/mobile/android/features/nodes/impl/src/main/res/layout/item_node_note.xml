@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/node_note_text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="@dimen/ds_space_l"
+    android:paddingTop="@dimen/ds_space_s"
+    android:paddingEnd="@dimen/ds_space_l"
+    android:paddingBottom="@dimen/ds_space_s"
+    android:textAppearance="?attr/textAppearanceBodyMedium"
+    tools:ignore="SelectableText"
+    tools:text="@string/nodes_clients_hint" />

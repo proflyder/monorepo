@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dev.proflyder.home.core.designsystem.ListRow xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/node_entry_row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="@dimen/ds_space_s"
+    android:paddingBottom="@dimen/ds_space_s"
+    app:rowTitle="@string/nodes_title"
+    tools:rowSubtitle="@string/nodes_stage_closed" />

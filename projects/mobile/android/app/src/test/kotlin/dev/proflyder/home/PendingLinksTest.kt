@@ -130,6 +130,15 @@ class PendingLinksTest {
         assertEquals(listOf("music"), navigator.opened)
     }
 
+    @Test
+    fun theSavedStateHasTheRouteAndNothingElseOfTheIntent() {
+        links.open(link("secrets").putExtra("token", "one-time"))
+        val state = Bundle().also(links::save)
+
+        assertEquals(setOf("pending_link"), state.keySet())
+        assertEquals("home://secrets", state.getString("pending_link"))
+    }
+
     private companion object {
         const val LINK = "link"
     }

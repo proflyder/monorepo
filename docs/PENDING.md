@@ -266,14 +266,20 @@ Each stage is its own PR with its own checks; software facts are in
 ### Agent hub
 
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
-      messages, interfaces, fakes and fixtures. Open: guard
-      with enrolment, grants and audit; connector for Windows; Android connector
-      and screens; node package; app adapter; push and assistant routes in the
-      home services; relay deployment; attack and compatibility tests.
+      messages, interfaces, fakes and fixtures. Open: guard with enrolment,
+      grants and audit; connector for Windows; node package; app adapter; push
+      and assistant routes in the home services; relay deployment; attack and
+      compatibility tests.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
+- [ ] **Android client on a real phone.** Not proven without a device and a guard:
+      the TLS exporter and hybrid group of the system Conscrypt, the owner check
+      at home under the own VPN, separate T3 Code sessions on `127.0.0.2` and
+      `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
+      approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
+      app targets API 37.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

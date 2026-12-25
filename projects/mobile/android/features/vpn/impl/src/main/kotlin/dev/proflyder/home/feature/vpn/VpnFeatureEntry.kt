@@ -12,7 +12,7 @@ import dev.zacsweers.metro.Inject
 
 internal object VpnDestination : Destination {
     override val featureId: String = "vpn"
-    override val route: String = "vpn/main"
+    override val route: String = VpnRoutes.MAIN
 }
 
 @ContributesIntoSet(AppScope::class)

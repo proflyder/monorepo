@@ -10,6 +10,8 @@
     <string name="system_card_access_subtitle">Application tokens and their modules</string>
     <string name="system_card_secrets">Secrets</string>
     <string name="system_card_secrets_subtitle">Owner-only OpenBao paths, versions and values</string>
+    <string name="system_card_machines">Machines</string>
+    <string name="system_card_machines_subtitle">Access to coding agents on own computers</string>
     <string name="system_card_assistant_panel">Assistant</string>
     <string name="system_card_assistant_panel_subtitle">Agents, /report answers and voice requests</string>
     <string name="system_status_ok">All systems normal</string>

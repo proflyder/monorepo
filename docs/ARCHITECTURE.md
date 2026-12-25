@@ -62,7 +62,8 @@ router/DNS 192.0.2.1
   created. There is no fixed work thread and no `updates` feed (decision 83).
 - The Mac handles control, tests and recovery, and is a bb machine.
 - agent-hub (`solutions/agent-hub`) is planned as the own way to agent machines:
-  connector, blind relay in K3s, guard on each node. Only its contracts exist;
+  connector, blind relay in K3s, guard on each node. The Android client is in
+  the app (`features/nodes`) and connects to nothing until a node is enrolled;
   nothing is deployed and bb stays in use (decision 90).
 
 ## Flows

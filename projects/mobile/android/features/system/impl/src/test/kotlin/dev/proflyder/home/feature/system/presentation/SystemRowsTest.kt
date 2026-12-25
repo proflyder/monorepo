@@ -5,6 +5,7 @@ import dev.proflyder.home.core.model.HealthLevel
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
+import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
 import dev.proflyder.home.feature.system.SystemFixtures
@@ -63,6 +64,11 @@ class SystemRowsTest {
         val assistant = withAssistant.last() as SystemRow.Link
         assertEquals("Assistant", assistant.title)
         assertEquals(Route.Link(AssistantPanelRoutes.OVERVIEW), assistant.route)
+
+        assertTrue(withAssistant.none { it.key == "machines" })
+        val machines = rows.overview(loaded, SystemLinks(machines = true)).last() as SystemRow.Link
+        assertEquals("Machines", machines.title)
+        assertEquals(Route.Link(NodesRoutes.MACHINES), machines.route)
     }
 
     @Test

@@ -195,6 +195,7 @@ projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/LightSheetScreenshotTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/resources/fixtures/control_speak_payload.json  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/music/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/nodes/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/push/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushPayloadsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushChannelsTest.kt  tests asserting Russian Android UI behaviour

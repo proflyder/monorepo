@@ -28,6 +28,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
 
     <application
         android:name=".HomeApplication"
@@ -46,7 +47,14 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="agenthub1" />
+            </intent-filter>
+        </activity>
         <activity-alias
             android:name="dev.proflyder.home.launcher.Emerald"
             android:enabled="true"
