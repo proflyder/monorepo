@@ -8,7 +8,7 @@ use hub_protocol::contract::{
 use hub_transport::ByteStream;
 
 use super::{Session, blocking, denied};
-use crate::access::Refusal;
+use crate::access::{Refusal, TaskWeight};
 use crate::dial::AppDialer;
 use crate::state::Client;
 
@@ -27,13 +27,14 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
     ) -> Result<TaskResponse, Refusal> {
         let id = client.id();
         let caller = client.clone();
-        let changes = is_change(&request);
+        let weight = change_weight(&request);
         let checked = check_request(&request);
         let app = blocking(&self.sessions.access, move |access| {
             let app = access.task_grant(&caller);
             let outcome = app.as_ref().map(|_| ()).map_err(|code| *code).and(checked);
-            if changes || outcome.is_err() {
-                access.record_task(&caller, app.as_ref().ok(), outcome)?;
+            if weight.is_some() || outcome.is_err() {
+                let weight = weight.unwrap_or(TaskWeight::Light);
+                access.record_task(&caller, app.as_ref().ok(), outcome, weight)?;
             }
             outcome.and(app).map_err(Refusal::from)
         })
@@ -42,7 +43,7 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
         let result = response.map_err(DenyCode::from).and_then(checked_response);
         if let Err(code) = result {
             blocking(&self.sessions.access, move |access| {
-                access.record_task(&client, Some(&app), Err(code))?;
+                access.record_task(&client, Some(&app), Err(code), TaskWeight::Light)?;
                 Ok(())
             })
             .await?;
@@ -51,11 +52,12 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
     }
 }
 
-const fn is_change(request: &TaskRequest) -> bool {
-    matches!(
-        request.request,
-        Some(Request::Start(_) | Request::Stop(_) | Request::Send(_))
-    )
+const fn change_weight(request: &TaskRequest) -> Option<TaskWeight> {
+    match request.request {
+        Some(Request::Start(_) | Request::Send(_)) => Some(TaskWeight::Starts),
+        Some(Request::Stop(_)) => Some(TaskWeight::Light),
+        _ => None,
+    }
 }
 
 fn check_request(request: &TaskRequest) -> Result<(), DenyCode> {

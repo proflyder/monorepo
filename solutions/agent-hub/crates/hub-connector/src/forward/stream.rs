@@ -11,11 +11,11 @@ use crate::owner::{LoopbackPeer, Owner, OwnerCheck};
 pub(super) async fn serve<D: RelayDialers>(
     forwarder: &Forwarder<D>,
     route: &Route,
-    mut local: TcpStream,
+    local: &mut TcpStream,
 ) {
-    let result = connect(forwarder, route, &mut local).await;
+    let result = connect(forwarder, route, local).await;
     if let Err(refusal) = result {
-        reset(&local);
+        reset(local);
         forwarder.report(route, refusal);
     }
 }

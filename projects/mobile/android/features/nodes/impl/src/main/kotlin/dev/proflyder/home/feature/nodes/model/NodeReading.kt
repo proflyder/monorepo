@@ -58,6 +58,7 @@ internal data class HistorySlice(val lines: List<HistoryLine>, val nextBefore: L
 internal data class GrantOrder(
     val action: GrantAction,
     val targetClientId: String,
+    val targetRole: Role,
     val appId: String = "",
     val seconds: Int = 0,
 )

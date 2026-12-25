@@ -16,7 +16,7 @@ use hub_protocol::channel::client_frame::Request;
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
     CloseGrant, DenyCode, Enrol, GetNodeStatus, GrantAction, ListClients, ListGrants, ListHistory,
-    Lock, ReplaceApprovalKey, Role, SignedEnvelope, TaskRequest,
+    Lock, PrepareEnrolment, ReplaceApprovalKey, Role, SignedEnvelope, TaskRequest,
 };
 use hub_protocol::contract::{GRANT_PAYLOAD_TYPE, JOIN_PAYLOAD_TYPE};
 use hub_protocol::dsse::pre_authentication_encoding;
@@ -258,6 +258,7 @@ fn every_request(device: &Device) -> Vec<Request> {
         ListClients::default().into(),
         ListHistory::default().into(),
         TaskRequest::default().into(),
+        PrepareEnrolment::default().into(),
         Enrol::default().into(),
         ReplaceApprovalKey::default().into(),
     ]
@@ -307,7 +308,7 @@ async fn a_stranger_is_refused_whatever_it_asks() {
         let code = channel.refused(request).await;
         let expected = [
             DenyCode::DENY_CODE_NOT_ENROLLED,
-            DenyCode::DENY_CODE_ENROLMENT_REFUSED,
+            DenyCode::DENY_CODE_PROTOCOL_VIOLATION,
         ];
         assert!(expected.contains(&code), "{name} {code:?}");
     }

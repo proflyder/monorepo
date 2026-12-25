@@ -28,6 +28,7 @@ message ClientFrame {
     ListHistory list_history = 19;
     TaskRequest task = 20;
     ReplaceApprovalKey replace_approval_key = 21;
+    PrepareEnrolment prepare_enrolment = 22;
   }
 }
 
@@ -48,6 +49,7 @@ message GuardFrame {
     HistoryPage history = 19;
     TaskResponse task = 20;
     ApprovalKeyReplaced approval_key_replaced = 21;
+    EnrolmentPrepared enrolment_prepared = 22;
   }
 }
 

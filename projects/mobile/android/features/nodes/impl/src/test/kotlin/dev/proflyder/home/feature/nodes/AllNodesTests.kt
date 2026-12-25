@@ -9,6 +9,7 @@ import dev.proflyder.home.feature.nodes.enrol.InviteTest
 import dev.proflyder.home.feature.nodes.hub.HubNodeGatewayTest
 import dev.proflyder.home.feature.nodes.identity.AndroidNodeKeysTest
 import dev.proflyder.home.feature.nodes.model.NodeRecordTest
+import dev.proflyder.home.feature.nodes.presentation.ApprovalTextsTest
 import dev.proflyder.home.feature.nodes.presentation.EnrolViewModelTest
 import dev.proflyder.home.feature.nodes.presentation.MachinesViewModelTest
 import dev.proflyder.home.feature.nodes.presentation.NodeRowsTest
@@ -38,6 +39,7 @@ import org.junit.runners.Suite
     NodeViewModelTest::class,
     EnrolViewModelTest::class,
     NodeRowsTest::class,
+    ApprovalTextsTest::class,
     NodesFragmentTest::class,
     NodesScreenshotTest::class,
 )

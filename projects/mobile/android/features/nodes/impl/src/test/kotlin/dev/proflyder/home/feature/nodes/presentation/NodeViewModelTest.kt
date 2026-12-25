@@ -75,7 +75,7 @@ class NodeViewModelTest {
         viewModel.dispatch(NodeIntent.OpenAccess)
 
         val state = state { it.canOpenApp && it.isFree }
-        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, T3_APP_ID, 4 * HOUR), gateway.orders.single())
+        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, Role.ROLE_OWNER, T3_APP_ID, 4 * HOUR), gateway.orders.single())
         assertEquals("http://127.0.0.1:${record.ports[T3_APP_ID]}", state.session?.address)
 
         viewModel.dispatch(NodeIntent.LaunchApp)
@@ -108,6 +108,15 @@ class NodeViewModelTest {
 
         assertEquals(NodeEvent.Failure(NodeProblem.Refused(DenyCode.DENY_CODE_DURATION_NOT_ALLOWED)), event())
         assertTrue(state { it.isFree }.isFree)
+    }
+
+    @Test
+    fun anotherRoleInTheStatementIsReported() = runBlocking {
+        read()
+        gateway.approving = { _, _, _ -> HubResult.Success(Approval.OtherRole) }
+        viewModel.dispatch(NodeIntent.OpenAccess)
+
+        assertEquals(NodeEvent.Message(R.string.nodes_other_role), event())
     }
 
     @Test
@@ -183,9 +192,9 @@ class NodeViewModelTest {
         state { it.isFree && gateway.orders.size == 3 }
 
         val expected = listOf(
-            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, 30 * 24 * HOUR),
-            GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, ASSISTANT_APP_ID),
-            GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, assistant.id),
+            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID, 30 * 24 * HOUR),
+            GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID),
+            GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, assistant.id, Role.ROLE_ASSISTANT),
         )
         assertEquals(expected, gateway.orders)
         assertEquals(setOf(record.id), harness.store.records.value.orEmpty().map { it.id }.toSet())
@@ -232,7 +241,7 @@ class NodeViewModelTest {
         read()
         viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
         state { it.isFree && gateway.orders.size == 1 }
-        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, ASSISTANT_APP_ID, 2 * HOUR), gateway.orders.single())
+        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID, 2 * HOUR), gateway.orders.single())
 
         gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = emptyList()))
         viewModel.dispatch(NodeIntent.Refresh)

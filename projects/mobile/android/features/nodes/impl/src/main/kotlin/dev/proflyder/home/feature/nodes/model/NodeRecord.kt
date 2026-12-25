@@ -22,6 +22,8 @@ internal data class NodeRecord(
     val approvalAlias: String,
     val seenAtMillis: Long = 0,
 ) {
+    val storedRole: Role get() = Role.entries.firstOrNull { it.name == role } ?: Role.ROLE_UNSPECIFIED
+
     val isOwner: Boolean get() = role == Role.ROLE_OWNER.name
 
     val loopbackHost: String get() = "127.0.0.$hostNumber"

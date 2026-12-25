@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.nodes.access
 
 import agenthub.proto.channel.v1.DenyCode
 import agenthub.proto.channel.v1.GrantAction
+import agenthub.proto.channel.v1.Role
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.feature.nodes.NodeFixtures
@@ -15,6 +16,10 @@ import dev.proflyder.home.feature.nodes.identity.ApprovalKeyState
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -167,9 +172,32 @@ class NodeBoardTest {
 
     @Test
     fun removingThisPhoneOnTheMachineForgetsItHere() = runBlocking {
-        board.approve(record.id, GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, record.clientId), noSigner)
+        board.approve(record.id, GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, record.clientId, Role.ROLE_OWNER), noSigner)
 
         assertTrue(harness.store.records.value.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun theRoleOfTheEnrolmentStaysAlsoWhenTheMachineNamesAnother() = runBlocking {
+        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(role = Role.ROLE_ASSISTANT))
+        board.refresh(record.id)
+
+        assertEquals(Role.ROLE_OWNER, harness.store.records.value.orEmpty().single().storedRole)
+    }
+
+    @Test
+    fun aStartHoldsTheAddressOfEveryMachineAndForgettingFreesIt() = runBlocking {
+        val address = checkNotNull(record.loopback(T3_APP_ID))
+        board.start()
+        awaitBound(address, isBound = true)
+
+        assertTrue(harness.sessions.state.value.isEmpty())
+        board.forget(record.id)
+        awaitBound(address, isBound = false)
+    }
+
+    private suspend fun awaitBound(address: InetSocketAddress, isBound: Boolean) = withTimeout(NodesHarness.LIMIT) {
+        while ((runCatching { Socket(address.address, address.port).close() }.exceptionOrNull() !is ConnectException) != isBound) delay(10)
     }
 
     @Test
@@ -190,7 +218,7 @@ class NodeBoardTest {
         assertTrue(key in harness.sessions.state.value)
     }
 
-    private fun order(action: GrantAction) = GrantOrder(action, record.clientId, T3_APP_ID, HOUR)
+    private fun order(action: GrantAction) = GrantOrder(action, record.clientId, Role.ROLE_OWNER, T3_APP_ID, HOUR)
 
     private suspend fun node(isReached: (NodeSnapshot) -> Boolean): NodeSnapshot = withTimeout(NodesHarness.LIMIT) {
         board.nodes.first { nodes -> nodes.orEmpty().any { it.id == record.id && isReached(it) } }

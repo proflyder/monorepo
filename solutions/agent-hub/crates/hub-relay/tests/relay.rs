@@ -6,10 +6,12 @@ use std::time::Duration;
 use hub_protocol::tunnel::ErrorCode;
 use hub_relay::relay::RelayLimits;
 use hub_testing::signal;
+use hub_transport::channel::ChannelAcceptor;
 use hub_transport::channel::ChannelError;
+use hub_transport::tls::AnyKey;
 use hub_transport::tunnel::TunnelStatus;
 use hub_transport::{TransportError, Tunnel as _};
-use support::{PATIENCE, echo, node_id, serve_echo, start, start_at, wait_for};
+use support::{PATIENCE, echo, identity, node_id, serve_echo, start, start_at, wait_for};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::Instant;
 
@@ -127,6 +129,32 @@ async fn a_signal_is_acknowledged_only_after_delivery() {
             .is_err()
     );
     assert_eq!(relay.signals.0.delivered().len(), 1);
+}
+
+#[tokio::test]
+async fn a_stream_that_the_node_ended_gives_its_place_back() {
+    let relay = start(RelayLimits::default()).await;
+    let tunnel = relay.joined(1).await;
+    let acceptor = ChannelAcceptor::new(&identity(1), Arc::new(AnyKey)).expect("acceptor");
+    let ending = tokio::spawn(async move {
+        let stream = tunnel.accept().await.expect("stream");
+        let mut secured = acceptor.accept(stream).await.expect("channel");
+        secured.shutdown().await.expect("shutdown");
+        drop(secured);
+        tunnel
+    });
+    let kept = relay.connect(1).await;
+    let _tunnel = ending.await.expect("node");
+    let router = relay.relay.router().clone();
+    let freed = async {
+        while router.active_streams() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, freed)
+        .await
+        .expect("a free place");
+    drop(kept);
 }
 
 #[tokio::test]

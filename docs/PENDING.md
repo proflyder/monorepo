@@ -275,9 +275,10 @@ Each stage is its own PR with its own checks; software facts are in
       `projects/home/e2e/agent-hub/README.md`.
 - [ ] **First agent node.** Next: after the first release of `node-bundle` check
       that its package can be pulled, create CT 104, install, and pass `node-admin
-      self-check`. Not tried on a machine yet: the units and namespaces in an
-      unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
-      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
+      self-check`. Not tried on a machine yet: `node-admin revocations` against
+      the published list, the units and namespaces in an unprivileged CT, the
+      Codex sandbox and Chromium inside the T3 unit, T3 with only
+      `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation

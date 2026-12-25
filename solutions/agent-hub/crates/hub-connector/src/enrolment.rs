@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use hub_identity::approval::ApprovalKey;
 use hub_protocol::channel::guard_frame::Response;
-use hub_protocol::channel::{Enrol, Enrolled, ReplaceApprovalKey, Role};
+use hub_protocol::channel::{Enrol, Enrolled, PrepareEnrolment, ReplaceApprovalKey, Role};
 use hub_protocol::contract::{MAX_LIST_ENTRIES, MAX_NAME_BYTES};
-use hub_protocol::enrolment::{Invite, confirmation_code};
+use hub_protocol::enrolment::{EnrolmentKeys, Invite};
 use hub_protocol::key::{AppId, ClientId};
 
 use crate::channels::{Channels, Endpoint, RelayDialers, StreamOf};
@@ -43,12 +43,22 @@ impl<D: RelayDialers> Enrolment<D> {
         invite: Invite,
         approval: Option<ApprovalKey>,
     ) -> Result<Self, CallError> {
-        let session = channels.session(&endpoint(&invite)).await?;
-        let code = confirmation_code(
-            session.node_key(),
-            channels.key(),
-            approval.as_ref().map(ApprovalKey::public_key),
-        );
+        let mut session = channels.session(&endpoint(&invite)).await?;
+        let node_key = session.node_key().clone();
+        let keys = EnrolmentKeys {
+            node: &node_key,
+            channel: channels.key(),
+            approval: approval.as_ref().map(ApprovalKey::public_key),
+        };
+        let request = PrepareEnrolment {
+            key_commitment: keys.commitment().to_vec(),
+            ..PrepareEnrolment::default()
+        };
+        let Response::EnrolmentPrepared(prepared) = session.call(request).await? else {
+            return Err(CallError::Protocol);
+        };
+        let nonce = prepared.nonce.try_into().map_err(|_| CallError::Protocol)?;
+        let code = keys.confirmation_code(&nonce);
         Ok(Self {
             session,
             invite,

@@ -5,6 +5,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
+use hub_guard::control::Command;
 use hub_protocol::adapter::guard_to_adapter::Body as FromGuard;
 use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskCall};
 use hub_protocol::channel::guard_frame::Response;
@@ -30,10 +31,26 @@ impl TestAdapter {
     }
 
     async fn tasks(node: &TestNode) -> Self {
-        let adapter = Self::connect(node, "tasks.tasks.sock").await;
+        Self::tasks_with_access(node).await.0
+    }
+
+    async fn tasks_with_access(node: &TestNode) -> (Self, Vec<String>) {
+        let mut adapter = Self::connect(node, "tasks.tasks.sock").await;
+        let clients = adapter.access().await;
         let second = Self::connect(node, "tasks.tasks.sock").await;
         second.expect_refusal().await;
-        adapter
+        (adapter, clients)
+    }
+
+    async fn access(&mut self) -> Vec<String> {
+        let frame = timeout(PATIENCE, self.receive())
+            .await
+            .expect("access in time")
+            .expect("frame");
+        match frame.body {
+            Some(FromGuard::TaskAccess(access)) => access.client_ids,
+            body => panic!("{body:?}"),
+        }
     }
 
     async fn expect_refusal(mut self) {
@@ -184,6 +201,9 @@ async fn an_adapter_needs_a_version_the_right_mode_and_the_right_account() {
             ..AdapterToGuard::default()
         };
         let bytes = frame::encode(&frame).expect("frame");
+        if name == "tasks.tasks.sock" {
+            silent.access().await;
+        }
         silent.0.write_all(&bytes).await.expect("write");
         silent.expect_refusal().await;
     }
@@ -380,4 +400,56 @@ async fn a_task_needs_a_role_a_grant_a_form_and_an_adapter() {
         tasks.refused(start("text")).await,
         DenyCode::DENY_CODE_AUDIT_UNAVAILABLE
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_adapter_learns_every_end_of_access() {
+    let client = assistant().id().to_string();
+    let mut endings = tokio::task::JoinSet::new();
+    for ending in ["expiry", "close", "revoke", "approver", "lock", "damage"] {
+        let client = client.clone();
+        endings.spawn(async move {
+            let (node, _tasks) = with_task_grant().await;
+            let (mut adapter, clients) = TestAdapter::tasks_with_access(&node).await;
+            assert_eq!(clients, std::slice::from_ref(&client), "{ending}");
+            match ending {
+                "expiry" => node.clock.advance(Duration::from_secs(u64::from(HOUR))),
+                "close" => {
+                    let app = TASKS.to_owned();
+                    node.command(Command::CloseGrant { client, app }).await;
+                }
+                "revoke" => {
+                    node.command(Command::Revoke { client }).await;
+                }
+                "approver" => {
+                    let client = phone().id().to_string();
+                    node.command(Command::Revoke { client }).await;
+                }
+                "lock" => {
+                    node.command(Command::Lock).await;
+                }
+                _ => node.config.set("node_name: ["),
+            }
+            assert!(adapter.access().await.is_empty(), "{ending}");
+        });
+    }
+    while let Some(ended) = endings.join_next().await {
+        ended.expect("ended");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_adapter_that_was_away_learns_the_state_first() {
+    let (node, mut tasks) = with_task_grant().await;
+    drop(TestAdapter::tasks(&node).await);
+    node.command(Command::Lock).await;
+    let (mut adapter, clients) = TestAdapter::tasks_with_access(&node).await;
+    assert!(clients.is_empty());
+
+    node.command(Command::Unlock).await;
+    let mut owner = node.connect(phone().seed, 9).await;
+    owner.approve(&phone(), assistant().open(HOUR)).await;
+    tasks.send(targets()).await;
+    assert_eq!(adapter.access().await, [assistant().id().to_string()]);
+    adapter.call().await;
 }

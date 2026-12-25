@@ -1,3 +1,4 @@
+use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
@@ -10,24 +11,49 @@ const CHUNK: usize = 16 * 1024;
 
 #[derive(Debug)]
 pub struct LinkStream {
-    sender: SendStream<Bytes>,
+    reader: LinkReader,
+    writer: LinkWriter,
+}
+
+#[derive(Debug)]
+pub struct LinkReader {
     receiver: RecvStream,
     unread: Bytes,
+}
+
+#[derive(Debug)]
+pub struct LinkWriter {
+    sender: SendStream<Bytes>,
     finished: bool,
 }
 
 impl LinkStream {
     pub(super) const fn new(sender: SendStream<Bytes>, receiver: RecvStream) -> Self {
         Self {
-            sender,
-            receiver,
-            unread: Bytes::new(),
-            finished: false,
+            reader: LinkReader {
+                receiver,
+                unread: Bytes::new(),
+            },
+            writer: LinkWriter {
+                sender,
+                finished: false,
+            },
         }
     }
 
     pub fn reset(mut self) {
-        self.sender.send_reset(Reason::CANCEL);
+        self.writer.sender.send_reset(Reason::CANCEL);
+    }
+
+    #[must_use]
+    pub fn into_split(self) -> (LinkReader, LinkWriter) {
+        (self.reader, self.writer)
+    }
+}
+
+impl LinkWriter {
+    pub async fn released(&mut self) {
+        let _reason = poll_fn(|context| self.sender.poll_reset(context)).await;
     }
 
     fn poll_capacity(
@@ -56,7 +82,7 @@ fn broken(error: &h2::Error) -> io::Error {
     kind.into()
 }
 
-impl AsyncRead for LinkStream {
+impl AsyncRead for LinkReader {
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -77,7 +103,7 @@ impl AsyncRead for LinkStream {
     }
 }
 
-impl AsyncWrite for LinkStream {
+impl AsyncWrite for LinkWriter {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -104,5 +130,33 @@ impl AsyncWrite for LinkStream {
         self.finished = true;
         let sent = self.sender.send_data(Bytes::new(), true);
         Poll::Ready(sent.map_err(|error| broken(&error)))
+    }
+}
+
+impl AsyncRead for LinkStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.reader).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for LinkStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.writer).poll_write(context, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.writer).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.writer).poll_shutdown(context)
     }
 }

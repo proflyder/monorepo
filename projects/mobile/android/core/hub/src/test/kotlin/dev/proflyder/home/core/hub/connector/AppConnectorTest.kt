@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -66,6 +67,7 @@ class AppConnectorTest {
     private val loopback = InetAddress.getByName("127.0.0.1")
     private val events = Events()
     private val dials = AtomicInteger()
+    private val hasAccess = AtomicBoolean(true)
     private val policy = ConnectorPolicy(maxConnections = 2, redialDelays = listOf(10.milliseconds, 20.milliseconds))
     private val address = InetSocketAddress(loopback, ServerSocket(0, 1, loopback).use { it.localPort })
     private val echo = ServerSocket(0, 8, loopback)
@@ -83,6 +85,40 @@ class AppConnectorTest {
         assertEnded(client)
         assertEquals(listOf("NOT_THE_APP"), events.log)
         assertEquals(0, dials.get())
+    }
+
+    @Test
+    fun withoutAccessTheAddressStaysBoundAndEveryConnectionIsReset() = runBlocking {
+        hasAccess.set(false)
+        connected { assertRefusedOnABoundAddress(it) }
+    }
+
+    private fun assertRefusedOnABoundAddress(client: Socket) {
+        assertEnded(client)
+        assertThrows(java.net.BindException::class.java) { ServerSocket().use { it.bind(address) } }
+        assertEquals(listOf("NO_ACCESS"), events.log)
+        assertEquals(0, dials.get())
+    }
+
+    @Test
+    fun theEndOfAccessEndsLiveConnectionsAndANewAccessServesAgain() = runBlocking {
+        val connector = connector({ _, _ -> true }, ::opened)
+        launch(Dispatchers.IO) { runCatching { while (true) echoTo(echo.accept()) } }
+        val running = launch(Dispatchers.IO) { connector.run() }
+        withTimeout(10.seconds) { events.listening.await() }
+        echo.use {
+            dialled().use { client -> assertEndsWithAccess(connector, client) }
+            hasAccess.set(true)
+            dialled().use(::ping)
+        }
+        running.cancelAndJoin()
+    }
+
+    private fun assertEndsWithAccess(connector: AppConnector, client: Socket) {
+        ping(client)
+        hasAccess.set(false)
+        connector.endConnections()
+        assertEnded(client)
     }
 
     @Test
@@ -191,7 +227,7 @@ class AppConnectorTest {
     }
 
     private fun connector(owner: OwnerCheck, open: suspend () -> HubResult<AppStream>) =
-        AppConnector(address, owner, events, Dispatchers.IO, policy) {
+        AppConnector(address, owner, events, Dispatchers.IO, policy, hasAccess::get) {
             dials.incrementAndGet()
             open()
         }

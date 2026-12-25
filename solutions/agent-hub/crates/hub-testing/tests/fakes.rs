@@ -37,6 +37,7 @@ fn a_wall_clock_change_does_not_extend_a_grant() {
         role: Role::ROLE_OWNER,
         opened_at: clock.wall_time(),
         deadline: clock.boot_time().saturating_add(HOUR),
+        approved_by: client("a"),
     });
     assert!(grants.active(&key, clock.boot_time()).is_some());
     clock.advance(HOUR);
@@ -58,6 +59,7 @@ fn closing_a_client_leaves_the_others() {
             role: Role::ROLE_OWNER,
             opened_at: clock.wall_time(),
             deadline: clock.boot_time().saturating_add(HOUR),
+            approved_by: client(letter),
         });
     }
     assert_eq!(grants.close_client(&client("a")), 1);

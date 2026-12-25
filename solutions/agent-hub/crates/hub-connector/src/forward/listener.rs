@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::stream::{reset, serve};
-use super::{Observer, Refusal, Route};
+use super::{Gate, Observer, Refusal, Route};
 use crate::channels::{Channels, RelayDialers};
 use crate::owner::OwnerCheck;
 
@@ -54,6 +54,7 @@ pub struct Forwarder<D> {
     owner: Arc<dyn OwnerCheck>,
     binder: Arc<dyn LoopbackBinder>,
     observer: Arc<dyn Observer>,
+    gate: Gate,
 }
 
 impl<D: RelayDialers> Forwarder<D> {
@@ -69,7 +70,13 @@ impl<D: RelayDialers> Forwarder<D> {
             owner,
             binder,
             observer,
+            gate: Gate::default(),
         }
+    }
+
+    #[must_use]
+    pub const fn gate(&self) -> &Gate {
+        &self.gate
     }
 
     pub(super) fn channels(&self) -> &Channels<D> {
@@ -102,13 +109,18 @@ impl<D: RelayDialers> Forwarder<D> {
         let slots = Arc::new(Semaphore::new(MAX_STREAMS_PER_ROUTE));
         let streams = TaskTracker::new();
         while let Some(accepted) = stop.run_until_cancelled(listener.accept()).await {
-            let local = match accepted {
+            let mut local = match accepted {
                 Ok((local, _)) => local,
                 Err(error) => {
                     tracing::debug!(%error, "a local connection was not accepted");
                     tokio::time::sleep(ACCEPT_PAUSE).await;
                     continue;
                 }
+            };
+            let Some(access) = self.gate.pass() else {
+                reset(&local);
+                self.report(&route, Refusal::Suspended);
+                continue;
             };
             let Ok(slot) = slots.clone().try_acquire_owned() else {
                 reset(&local);
@@ -118,9 +130,11 @@ impl<D: RelayDialers> Forwarder<D> {
             let (forwarder, route, stop) = (self.clone(), route.clone(), stop.clone());
             streams.spawn(async move {
                 let _slot = slot;
-                let _ended = stop
-                    .run_until_cancelled(serve(&forwarder, &route, local))
-                    .await;
+                tokio::select! {
+                    () = serve(&forwarder, &route, &mut local) => {}
+                    () = stop.cancelled() => reset(&local),
+                    () = access.cancelled() => reset(&local),
+                }
             });
         }
         drop(listener);

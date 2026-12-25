@@ -13,6 +13,7 @@ pub mod probe;
 pub mod provenance;
 pub mod removal;
 pub mod render;
+pub mod revocations;
 pub mod state;
 pub mod system;
 pub mod version;

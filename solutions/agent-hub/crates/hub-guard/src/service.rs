@@ -61,6 +61,8 @@ pub enum StartError {
     AdapterSocket,
     #[error(transparent)]
     Relay(#[from] RelayError),
+    #[error("the metrics address {0} is not a loopback address")]
+    MetricsAddress(SocketAddr),
 }
 
 pub struct Settings {
@@ -114,6 +116,9 @@ pub fn initialise(state: &Path, entropy: &dyn Entropy) -> Result<FileNodeKey, St
 
 impl Guard {
     pub fn open(settings: Settings, system: System) -> Result<Self, StartError> {
+        if let Some(address) = settings.metrics_listen.filter(|it| !it.ip().is_loopback()) {
+            return Err(StartError::MetricsAddress(address));
+        }
         check_private_directory(&settings.state)?;
         let instance = claim_instance(&settings.state)?;
         check_shared_directory(&settings.adapters)?;
@@ -231,6 +236,7 @@ impl Guard {
             self.access.node_id().clone(),
             TunnelSignals(tunnel.clone()),
             links.clone(),
+            self.access.task_grants(),
             self.metrics.clone(),
         );
         if !adapters.reconcile(&self.config.current()) {

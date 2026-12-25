@@ -69,7 +69,7 @@ async fn newer_and_older_clients_agree_on_a_version_or_learn_the_range() {
     let ours = CHANNEL_VERSIONS;
     let bytes = frame::encode(&with_versions(1, 9)).expect("frame");
     let answer = exchange(&node, &bytes).await;
-    assert_eq!(answer.version, 1);
+    assert_eq!(answer.version, VersionRange::from(ours).max);
     assert!(matches!(answer.response, Some(Response::NodeStatus(_))));
     let bytes = frame::encode(&with_versions(8, 9)).expect("frame");
     let answer = exchange(&node, &bytes).await;

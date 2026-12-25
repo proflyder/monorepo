@@ -14,6 +14,7 @@ message GuardToAdapter {
   oneof body {
     TaskCall task = 10;
     hub.common.v1.SignalAck signal_ack = 11;
+    TaskAccess task_access = 12;
   }
 }
 
@@ -29,6 +30,10 @@ message AdapterToGuard {
 message TaskCall {
   string client_id = 1;
   hub.channel.v1.TaskRequest request = 2;
+}
+
+message TaskAccess {
+  repeated string client_ids = 1;
 }
 
 message AdapterSignal {

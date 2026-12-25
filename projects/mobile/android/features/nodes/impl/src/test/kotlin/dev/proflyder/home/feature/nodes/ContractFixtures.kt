@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 internal object ContractFixtures {
-    private val contract = Json.parseToJsonElement(File("solutions/agent-hub/testdata/contract/hub-v1.json").readText()).jsonObject
+    private val contract = Json.parseToJsonElement(File("solutions/agent-hub/testdata/contract/hub-v2.json").readText()).jsonObject
 
     val nodeId: String = key("node", "id")
 

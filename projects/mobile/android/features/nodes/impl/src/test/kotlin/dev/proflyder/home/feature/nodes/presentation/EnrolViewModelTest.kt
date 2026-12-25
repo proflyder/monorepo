@@ -2,8 +2,10 @@ package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.DenyCode
 import agenthub.proto.channel.v1.Enrolled
+import agenthub.proto.channel.v1.EnrolmentPrepared
 import agenthub.proto.channel.v1.GuardFrame
 import agenthub.proto.channel.v1.Role
+import com.google.protobuf.ByteString
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.testing.FakeAppLogger
@@ -43,7 +45,7 @@ class EnrolViewModelTest {
     private val inbox = InviteInbox()
     private val keys = FakeNodeKeys()
     private val answer = CompletableDeferred<HubResult<GuardFrame>>()
-    private val hub = FakeHub { answer.await() }
+    private val hub = FakeHub { if (it.hasPrepareEnrolment()) prepared() else answer.await() }
     private var store = FakeNodeStore()
     private val invite = ContractFixtures.enrolment("invite")
     private val viewModel by lazy {
@@ -135,6 +137,9 @@ class EnrolViewModelTest {
         viewModel.dispatch(EnrolIntent.Edit(invite))
         viewModel.dispatch(EnrolIntent.Start)
     }
+
+    private fun prepared(): HubResult<GuardFrame> =
+        guard { setEnrolmentPrepared(EnrolmentPrepared.newBuilder().setNonce(ByteString.copyFrom(ByteArray(32)))) }
 
     private fun enrolled(): Enrolled.Builder =
         Enrolled.newBuilder().setClientId(NodeFixtures.clientId).setRole(Role.ROLE_OWNER).setNodeName("studio").addAppIds("t3-owner")

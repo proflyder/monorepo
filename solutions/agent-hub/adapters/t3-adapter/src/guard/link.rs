@@ -132,7 +132,7 @@ mod tests {
     async fn frames_split_anywhere_arrive_whole() {
         let (guard, adapter) = duplex(1);
         let mut link = Link::new(adapter);
-        let bytes = [message(7, Some((1, 1))), message(8, None)].concat();
+        let bytes = [message(7, Some((2, 2))), message(8, None)].concat();
         tokio::spawn(async move {
             let mut guard = guard;
             guard.write_all(&bytes).await.expect("write");
@@ -144,7 +144,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_frame_must_carry_a_common_version() {
-        for versions in [None, Some((2, 3)), Some((0, 1))] {
+        for versions in [None, Some((3, 4)), Some((1, 1)), Some((0, 2))] {
             let (mut guard, adapter) = duplex(1024);
             guard.write_all(&message(5, versions)).await.expect("write");
             assert!(matches!(

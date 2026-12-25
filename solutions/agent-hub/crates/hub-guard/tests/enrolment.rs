@@ -5,12 +5,9 @@ mod support;
 use std::time::Duration;
 
 use hub_guard::control::{Command, EnrolmentStep, Reply, RoleName};
-use hub_identity::node_key::FileNodeKey;
-use hub_identity::signer::Signer as _;
 use hub_protocol::channel::guard_frame::Response;
-use hub_protocol::channel::{DenyCode, Enrol, ListGrants, ReplaceApprovalKey};
-use hub_protocol::enrolment::confirmation_code;
-use hub_testing::{TestApproval, signer};
+use hub_protocol::channel::{DenyCode, Enrol, ListGrants, PrepareEnrolment, ReplaceApprovalKey};
+use hub_testing::TestApproval;
 
 use support::*;
 
@@ -39,22 +36,13 @@ async fn both_sides_show_the_same_code() {
     let node = TestNode::start().await;
     let (control, invite) = node.invite(&phone().enrol_command()).await;
     let mut channel = node.connect(phone().seed, 1).await;
+    let expected = node.prepare(&mut channel, &phone()).await;
     channel.send(phone().enrol_request(&invite.secret)).await;
     let shown = confirm(control).await;
     let Response::Enrolled(enrolled) = channel.receive().await else {
         panic!("not enrolled");
     };
-    let node_key = FileNodeKey::load(&node.directory.path().join("node.key")).expect("key");
-    assert_eq!(invite.node_key, node_key.public_key().digest());
-    let approval = hub_identity::approval::ApprovalKey::from_message(
-        &phone().approval_message().expect("approval key"),
-    )
-    .expect("approval key");
-    let expected = confirmation_code(
-        node_key.public_key(),
-        signer(phone().seed).public_key(),
-        Some(approval.public_key()),
-    );
+    assert_eq!(invite.node_key, node.node_key.digest());
     assert_eq!(shown, expected);
     assert_eq!(enrolled.client_id, phone().id().to_string());
     assert_eq!(enrolled.app_ids, [APP]);
@@ -66,6 +54,7 @@ async fn a_device_that_nobody_confirms_stays_out() {
     let node = TestNode::start().await;
     let (mut control, invite) = node.invite(&phone().enrol_command()).await;
     let mut channel = node.connect(phone().seed, 1).await;
+    node.prepare(&mut channel, &phone()).await;
     channel.send(phone().enrol_request(&invite.secret)).await;
     let reply = control.receive().await.expect("candidate");
     assert!(matches!(
@@ -74,6 +63,7 @@ async fn a_device_that_nobody_confirms_stays_out() {
     ));
 
     let mut second = node.connect(laptop().seed, 1).await;
+    node.prepare(&mut second, &laptop()).await;
     let request = laptop().enrol_request(&invite.secret);
     assert_eq!(second.refused(request).await, REFUSED);
 
@@ -82,6 +72,7 @@ async fn a_device_that_nobody_confirms_stays_out() {
     assert!(channel.is_closed().await);
     assert!(node.access.enrolled_clients().is_empty());
     let mut again = node.connect(phone().seed, 1).await;
+    node.prepare(&mut again, &phone()).await;
     let request = phone().enrol_request(&invite.secret);
     assert_eq!(again.refused(request).await, REFUSED);
 }
@@ -91,16 +82,10 @@ async fn a_wrong_late_or_missing_invite_is_refused() {
     let node = TestNode::start().await;
     let attempt = async |secret: &[u8; 16]| {
         let mut channel = node.connect(phone().seed, 1).await;
+        node.prepare(&mut channel, &phone()).await;
         channel.refused(phone().enrol_request(secret)).await
     };
     assert_eq!(attempt(&[1; 16]).await, REFUSED);
-
-    let (mut control, invite) = node.invite(&phone().enrol_command()).await;
-    for _ in 0..5 {
-        assert_eq!(attempt(&[1; 16]).await, REFUSED);
-    }
-    assert_eq!(attempt(&invite.secret).await, REFUSED);
-    assert!(control.receive().await.is_err());
 
     let (_control, invite) = node.invite(&phone().enrol_command()).await;
     node.clock.advance(Duration::from_secs(300));
@@ -138,13 +123,25 @@ async fn unsuitable_keys_and_proofs_are_refused() {
         let (mut control, invite) = node.invite(&phone().enrol_command()).await;
         let mut request = phone().enrol_request(&invite.secret);
         change(&mut request);
+        let key = request.approval_key.as_option().cloned();
+        let used = key == laptop().approval_message();
+        let device = Device {
+            approval: match key {
+                None => None,
+                Some(_) if used => laptop().approval,
+                Some(_) => phone().approval,
+            },
+            ..phone()
+        };
         let mut channel = node.connect(phone().seed, 1).await;
+        node.prepare(&mut channel, &device).await;
         assert_eq!(channel.refused(request).await, REFUSED, "{name}");
         assert!(control.receive().await.is_err(), "{name}");
     }
 
     let (_control, invite) = node.invite(&phone().enrol_command()).await;
     let mut known = node.connect(laptop().seed, 1).await;
+    node.prepare(&mut known, &phone()).await;
     let request = phone().enrol_request(&invite.secret);
     assert_eq!(known.refused(request).await, REFUSED);
     assert_eq!(node.access.enrolled_clients().len(), 1);
@@ -204,10 +201,12 @@ async fn a_new_approval_key_replaces_the_old_one_and_closes_grants() {
 
     let (_other, invite) = node.invite(&replacement(&phone())).await;
     let mut foreign = node.connect(laptop().seed, 1).await;
+    node.prepare(&mut foreign, &renewed).await;
     let request = replace_request(&renewed, &invite.secret);
     assert_eq!(foreign.refused(request).await, REFUSED);
 
     let (control, invite) = node.invite(&replacement(&phone())).await;
+    node.prepare(&mut owner, &renewed).await;
     owner.send(replace_request(&renewed, &invite.secret)).await;
     confirm(control).await;
     assert!(matches!(
@@ -236,10 +235,122 @@ async fn only_an_assistant_enrols_without_an_approval_key() {
         };
         let (mut control, invite) = node.invite(&bare.enrol_command()).await;
         let mut channel = node.connect(bare.seed, 1).await;
+        node.prepare(&mut channel, &bare).await;
         let request = bare.enrol_request(&invite.secret);
         assert_eq!(channel.refused(request).await, REFUSED, "{}", bare.name);
         assert!(control.receive().await.is_err(), "{}", bare.name);
     }
     assert!(node.access.enrolled_clients().is_empty());
     node.enrol(&assistant()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_secret_leaves_the_invite_open() {
+    let node = TestNode::start().await;
+    let (control, invite) = node.invite(&phone().enrol_command()).await;
+    for _ in 0..40 {
+        node.clock.advance(Duration::from_secs(1));
+        let mut channel = node.connect(laptop().seed, 1).await;
+        node.prepare(&mut channel, &laptop()).await;
+        let request = laptop().enrol_request(&[1; 16]);
+        assert_eq!(channel.refused(request).await, REFUSED);
+    }
+    let mut channel = node.connect(phone().seed, 1).await;
+    node.prepare(&mut channel, &phone()).await;
+    channel.send(phone().enrol_request(&invite.secret)).await;
+    confirm(control).await;
+    assert!(matches!(channel.receive().await, Response::Enrolled(_)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_keys_than_the_committed_ones_are_refused() {
+    let node = TestNode::start().await;
+    let other = Device {
+        approval: Some(TestApproval::ecdsa(120)),
+        ..phone()
+    };
+    let (mut control, invite) = node.invite(&phone().enrol_command()).await;
+    let mut channel = node.connect(phone().seed, 1).await;
+    node.prepare(&mut channel, &other).await;
+    let request = phone().enrol_request(&invite.secret);
+    assert_eq!(channel.refused(request).await, REFUSED);
+    assert!(control.receive().await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_are_committed_once_and_before_the_secret() {
+    let node = TestNode::start().await;
+    let violation = DenyCode::DENY_CODE_PROTOCOL_VIOLATION;
+    let (control, invite) = node.invite(&phone().enrol_command()).await;
+    let mut hasty = node.connect(phone().seed, 1).await;
+    let request = phone().enrol_request(&invite.secret);
+    assert_eq!(hasty.refused(request.clone()).await, violation);
+
+    let mut twice = node.connect(phone().seed, 1).await;
+    node.prepare(&mut twice, &phone()).await;
+    let commitment = |length| PrepareEnrolment {
+        key_commitment: vec![1; length],
+        ..PrepareEnrolment::default()
+    };
+    assert_eq!(twice.refused(commitment(32)).await, violation);
+    assert!(twice.is_closed().await);
+    for length in [0, 31, 33] {
+        let mut channel = node.connect(phone().seed, 1).await;
+        assert_eq!(channel.refused(commitment(length)).await, violation);
+    }
+
+    drop(control);
+    let mut known = node.enrol(&laptop()).await;
+    let request = replace_request(&laptop(), &[1; 16]);
+    assert_eq!(known.refused(request).await, violation);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_preparation_gives_another_code_at_a_limited_rate() {
+    let node = TestNode::start().await;
+    let mut codes = std::collections::BTreeSet::new();
+    for _ in 0..16 {
+        let mut channel = node.connect(phone().seed, 1).await;
+        codes.insert(node.prepare(&mut channel, &phone()).await);
+    }
+    assert_eq!(codes.len(), 16);
+    let mut channel = node.connect(phone().seed, 1).await;
+    let request = PrepareEnrolment {
+        key_commitment: vec![1; 32],
+        ..PrepareEnrolment::default()
+    };
+    assert_eq!(
+        channel.refused(request).await,
+        DenyCode::DENY_CODE_RATE_LIMITED
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_keys_share_places_and_take_none_from_clients_or_a_claimed_invite() {
+    let node = TestNode::start().await;
+    let mut owner = node.enrol(&laptop()).await;
+    let (mut control, invite) = node.invite(&phone().enrol_command()).await;
+    let mut claiming = node.connect(phone().seed, 1).await;
+    node.prepare(&mut claiming, &phone()).await;
+    claiming.send(phone().enrol_request(&invite.secret)).await;
+    node.clock.advance(Duration::from_secs(20));
+    let reply = control.receive().await.expect("candidate");
+    assert!(matches!(
+        reply,
+        Reply::Enrolment(EnrolmentStep::Candidate { .. })
+    ));
+
+    let mut oldest = node.connect(60, 1).await;
+    node.prepare(&mut oldest, &assistant()).await;
+    let mut others = Vec::new();
+    for seed in 61..77 {
+        node.clock.advance(Duration::from_secs(1));
+        let mut other = node.connect(seed, 1).await;
+        node.prepare(&mut other, &assistant()).await;
+        others.push(other);
+    }
+    assert!(oldest.is_closed().await);
+    owner.status().await;
+    control.call(&Command::Confirm).await.expect("finished");
+    assert!(matches!(claiming.receive().await, Response::Enrolled(_)));
 }

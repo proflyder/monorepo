@@ -89,6 +89,8 @@ common version.
 
 ## Code notes
 
+- When the node gives up a stream, the client gets 15 seconds to read what is left, and
+  then the relay closes its side. A client cannot keep a place that the node has left.
 - `rustls` parses the ClientHello (`Acceptor`); the relay only collects bytes and
   replays them. The tests feed it 40,000 damaged and random inputs.
 - An unknown or offline name is answered with the TLS alert `unrecognized_name`,

@@ -1,7 +1,5 @@
 package dev.proflyder.home.feature.nodes.presentation
 
-import agenthub.proto.channel.v1.GrantAction
-import agenthub.proto.channel.v1.GrantStatement
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -15,7 +13,6 @@ import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
 import dev.proflyder.home.core.devicekey.DeviceSignatureResult
 import dev.proflyder.home.core.devicekey.KeyAuthentication
 import dev.proflyder.home.core.devicekey.PlatformBiometricLauncher
-import dev.proflyder.home.core.devicekey.PromptText
 import dev.proflyder.home.core.devicekey.SigningRequest
 import dev.proflyder.home.core.presentation.PillSegmentsBinder
 import dev.proflyder.home.core.presentation.ScreenFragment
@@ -26,7 +23,6 @@ import dev.proflyder.home.core.ui.setupPullToRefresh
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.impl.databinding.FragmentNodeBinding
 import dev.proflyder.home.feature.nodes.model.NodeClient
-import kotlin.time.Duration.Companion.seconds
 
 private val CANCEL = dev.proflyder.home.core.designsystem.R.string.ds_action_cancel
 
@@ -97,34 +93,11 @@ internal class NodeFragment :
         executor = requireContext().mainExecutor,
     )
 
-    private fun promptText(prompt: SignaturePrompt) = PromptText(
-        title = getString(promptTitle(prompt.statement.action)),
-        subtitle = prompt.nodeName,
-        cancel = getString(CANCEL),
-        description = promptDescription(prompt.statement),
-    )
-
-    private fun promptDescription(statement: GrantStatement): String {
-        val target = statement.targetClientId.takeIf { it != statement.clientId }?.let(::clientName)
-        val app = statement.appId.ifEmpty { null }?.let(texts::app)
-        val duration = statement.durationS.takeIf { it > 0 }?.let { texts.duration(it.seconds) }
-        return listOfNotNull(
-            target?.let { getString(R.string.nodes_prompt_client, it) },
-            app?.let { getString(R.string.nodes_prompt_app, it) },
-            getString(R.string.nodes_prompt_role, texts.role(statement.role)),
-            duration?.let { getString(R.string.nodes_prompt_duration, it) },
-        ).joinToString("\n")
-    }
+    private fun promptText(prompt: SignaturePrompt) =
+        ApprovalTexts(texts).of(prompt.nodeName, prompt.statement, ::clientName)
 
     private fun clientName(clientId: String): String =
         viewModel.state.value.clients.items.firstOrNull { it.id == clientId }?.name ?: clientId
-
-    private fun promptTitle(action: GrantAction): Int = when (action) {
-        GrantAction.GRANT_ACTION_RENEW -> R.string.nodes_renew_access
-        GrantAction.GRANT_ACTION_CLOSE -> R.string.nodes_close_access
-        GrantAction.GRANT_ACTION_REVOKE_CLIENT -> R.string.nodes_revoke
-        else -> R.string.nodes_open_access
-    }
 
     private fun cancelPrompt() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) signing?.cancel()

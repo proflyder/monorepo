@@ -1,6 +1,8 @@
+mod gate;
 mod listener;
 mod stream;
 
+pub use gate::Gate;
 pub use listener::{BindError, Forwarder, LoopbackBinder, StdBinder};
 
 use std::net::SocketAddrV4;
@@ -39,6 +41,8 @@ pub enum Refusal {
     ForeignProgram,
     #[error("the program behind a connection could not be determined")]
     UnknownProgram,
+    #[error("the list of nodes cannot be read")]
+    Suspended,
     #[error("too many connections")]
     Busy,
     #[error(transparent)]

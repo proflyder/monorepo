@@ -8,6 +8,9 @@ node_name: lab
 relay_address: 192.0.2.10:7443
 relay_key: abababababababababababababababababababababababababababababababab
 client_relay_address: relay.example.com:7444
+android_app:
+  package: org.example.app
+  signing_certificate_sha256: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
 apps:
   terminal:
     connect: tcp:127.0.0.1:8080
@@ -29,6 +32,13 @@ fn app(name: &str) -> AppId {
 fn a_full_configuration_is_read() {
     let config = NodeConfig::parse(VALID.as_bytes()).expect("config");
     assert_eq!(config.node_name, "lab");
+    assert_eq!(
+        config.android_app,
+        Some(AndroidApp {
+            package: "org.example.app".to_owned(),
+            signing_certificate: [0xcd; 32],
+        })
+    );
     assert_eq!(
         config.apps[&app("terminal")].endpoint,
         Some(Endpoint::Tcp("127.0.0.1:8080".parse().expect("address")))
@@ -87,6 +97,13 @@ fn a_doubtful_configuration_is_refused() {
         ("192.0.2.10:7443", "relay.example.com:7443"),
         ("192.0.2.10:7443", "192.0.2.10:0"),
         ("192.0.2.10:7443", "192.0.2.10"),
+        ("package: org.example.app", "package: ''"),
+        ("package: org.example.app", "package: app"),
+        ("package: org.example.app", "package: org..app"),
+        ("package: org.example.app", "package: org.example/app"),
+        ("sha256: cdcd", "sha256: cd"),
+        ("sha256: cd", "sha256: xd"),
+        ("  package: org.example.app\n", ""),
         ("relay_key: ab", "relay_key: xb"),
         ("relay_key: abab", "relay_key: ab"),
         ("relay.example.com:7444", "'a b'"),

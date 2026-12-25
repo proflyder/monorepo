@@ -40,7 +40,7 @@ internal class FakeHub(private val serve: suspend (ClientFrame) -> HubResult<Gua
     val nodes = CopyOnWriteArrayList<HubNode>()
     val timeouts = CopyOnWriteArrayList<Duration>()
     val exporter = ByteArray(32) { 7 }
-    var app: () -> HubResult<AppStream> = { HubResult.Failed(HubFailure.INTERNAL) }
+    var app: suspend () -> HubResult<AppStream> = { HubResult.Failed(HubFailure.INTERNAL) }
     var failure: HubFailure? = null
 
     private val channel = object : HubChannel {

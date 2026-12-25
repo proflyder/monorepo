@@ -77,6 +77,7 @@ guard and the connector combine them.
   Without one the peer gets `VERSION_UNSUPPORTED` with the supported range. The
   first `ClientFrame` carries the range and a request in one round trip, so the
   request must be valid in every version of the range.
+- The channel and the adapter protocol speak version 2, the tunnel version 1.
 - The fixture file of a released version stays as it is. A new version gets a
   new file next to it.
 - `GrantStatement` and `JoinStatement` are the exception: they are frozen. A new
@@ -105,11 +106,20 @@ guard and the connector combine them.
 
 1. A node administrator starts it locally. The node prints an invite: node key
    digest, relay address and a 128-bit secret for one use.
-2. The client checks the node key and sends `Enrol` with the secret and its
-   approval key. The channel key is the one of the TLS connection. A key
-   attestation uses `attestation_challenge(secret)`.
-3. Both sides show the 8-digit code over the node, channel and approval keys, and
-   the administrator confirms it on the node. The answer is `Enrolled`.
+2. The client checks the node key, creates its keys and sends `PrepareEnrolment`
+   with a commitment to the node, channel and approval keys. The channel key is the
+   one of the TLS connection.
+3. The guard answers `EnrolmentPrepared` with 32 fresh random bytes. The client
+   computes the 8-digit code over the commitment, this answer and all three keys and
+   shows it.
+4. Only now the client sends `Enrol` with the secret and the approval key. The guard
+   accepts exactly the keys of the commitment. A key attestation uses
+   `attestation_challenge(secret)`.
+5. The node shows the same code, and the administrator confirms it there. The answer
+   is `Enrolled`.
+
+One connection prepares one enrolment. `Enrol` without a prepared one is a protocol
+violation.
 
 An assistant sends no approval key, because it must not approve anything. The
 guard refuses every other role without one, and the connector library gives up if
@@ -119,8 +129,13 @@ a node answers with another role.
 key is gone, for example after a new fingerprint was added. It needs a new
 invite from the local administrator. Existing grants of the client close.
 
-An unknown client key may send only `Enrol`, and only while an enrolment is
-open. All refusals look the same: `ENROLMENT_REFUSED`.
+An unknown client key may send only `PrepareEnrolment` and `Enrol`. All refusals of
+an enrolment look the same: `ENROLMENT_REFUSED`. A wrong secret never closes an
+invite; the invite ends when it is used, cancelled or expired.
+
+A key attestation must name the application of the node configuration, package and
+signing certificate, and no certificate of its chain may be on the revocation list
+of Google. A list that is missing or older than 24 hours refuses the enrolment.
 
 ### Grants
 
@@ -139,6 +154,9 @@ open. All refusals look the same: `ENROLMENT_REFUSED`.
 - `CloseGrant` (the own grant) and `Lock` need only the channel key, because they
   only take access away. Closing a grant of another client and revoking a client
   need a signature. Unlocking is local to the node and has no message.
+- A grant keeps the client that approved it; a renewal makes the last approver that
+  client. Revoking a client or replacing its approval key closes every grant it
+  approved, with its streams.
 - A deadline is a `BootTime`, which counts suspend. Wall time is for logs only.
   Grants live in memory, so a guard restart closes them.
 - Policy decides the maximum duration; `MAX_GRANT_SECONDS` is the outer limit of
@@ -158,6 +176,12 @@ open. All refusals look the same: `ENROLMENT_REFUSED`.
 - Task text is at most 12 KiB, a result at most 2000 characters. `start` and
   `send` carry an idempotency key: a repeat returns the first answer, the same key
   with other content gives `IDEMPOTENCY_CONFLICT`.
+- The guard tells the tasks adapter which clients have access: right after the
+  adapter connects and after each change. While a client has none, the adapter
+  refuses `start` and `send` and stops its running tasks, whether access ended by
+  time, `Lock`, a closed grant or a revoked client. An adapter that was away learns
+  the state when it connects. What a stop does is in the
+  [adapter README](adapters/t3-adapter/README.md#end-of-access).
 - `turn` is 1 after `start` and grows by one with each accepted `send`.
   `GetTaskResult.after_turn` asks for a result later than that turn; until one
   exists the answer is `RUNNING` without text. `completed_turn` names the turn the
@@ -204,8 +228,8 @@ open. All refusals look the same: `ENROLMENT_REFUSED`.
   version is unreleased:
 
 ```bash
-bazel run //solutions/agent-hub/crates/hub-testing:contract_fixtures > /tmp/hub-v1.json
-mv /tmp/hub-v1.json solutions/agent-hub/testdata/contract/hub-v1.json
+bazel run //solutions/agent-hub/crates/hub-testing:contract_fixtures > /tmp/hub-v2.json
+mv /tmp/hub-v2.json solutions/agent-hub/testdata/contract/hub-v2.json
 ```
 
 ## Tests
@@ -227,8 +251,9 @@ mise run test agent-hub-kotlin
   repository has no coverage-guided fuzzer.
 - Exporter labels start with `EXPERIMENTAL`, the prefix RFC 5705 gives to labels
   without registration.
-- The confirmation code identifies a device to a person. It is short, so it does
-  not authenticate anything; the pinned key and the secret do.
+- The confirmation code compares the keys of both sides. Eight digits are enough
+  because the client is bound to its keys before it learns the answer of the guard,
+  so there is one try per connection.
 - `Signer` is synchronous because `rustls` signs that way. `ApprovalSigner` is
   asynchronous because it waits for a person.
 - `hub-testing` signs with fixed scalars and uses deterministic ECDSA, so the

@@ -3,20 +3,34 @@ use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_request::Request as TaskCall;
 use hub_protocol::channel::task_response::Response as TaskReply;
 use hub_protocol::channel::{
-    AppState, AppStatus, AuditAction, ClientFrame, ClockFault, GetTaskResult, GuardFrame,
-    HistoryEntry, HistoryPage, ListTasks, NodeStatus, Role, TaskList, TaskRequest, TaskResponse,
-    TaskResult, TaskState, TaskStatus,
+    AppState, AppStatus, AuditAction, ClientFrame, ClockFault, EnrolmentPrepared, GetTaskResult,
+    GuardFrame, HistoryEntry, HistoryPage, ListTasks, NodeStatus, PrepareEnrolment, Role, TaskList,
+    TaskRequest, TaskResponse, TaskResult, TaskState, TaskStatus,
 };
-use hub_protocol::contract::CHANNEL_VERSIONS;
+use hub_protocol::contract::{CHANNEL_VERSIONS, ENROLMENT_NONCE_BYTES, KEY_COMMITMENT_BYTES};
 use hub_protocol::frame;
 use serde_json::{Value, json};
 
-use super::terms;
+use super::{CHANNEL_VERSION, terms};
 
 const AT_UNIX_MS: i64 = 1_767_225_600_000;
 
 pub fn added() -> Vec<Value> {
     vec![
+        requested(
+            "prepare enrolment",
+            PrepareEnrolment {
+                key_commitment: vec![0x35; KEY_COMMITMENT_BYTES],
+                ..PrepareEnrolment::default()
+            },
+        ),
+        answered(
+            "enrolment prepared",
+            EnrolmentPrepared {
+                nonce: vec![0x24; ENROLMENT_NONCE_BYTES],
+                ..EnrolmentPrepared::default()
+            },
+        ),
         answered("node status of a first guard", node_status()),
         answered("node status", full_node_status()),
         answered("history of a first guard", history(String::new())),
@@ -45,7 +59,7 @@ pub fn added() -> Vec<Value> {
 
 fn answered(name: &str, response: impl Into<Response>) -> Value {
     let message = GuardFrame {
-        version: 1,
+        version: CHANNEL_VERSION,
         request_id: 3,
         response: Some(response.into()),
         ..GuardFrame::default()
@@ -59,10 +73,14 @@ fn asked(name: &str, call: impl Into<TaskCall>) -> Value {
         request: Some(call.into()),
         ..TaskRequest::default()
     };
+    requested(name, task)
+}
+
+fn requested(name: &str, request: impl Into<Request>) -> Value {
     let message = ClientFrame {
         versions: buffa::MessageField::some(CHANNEL_VERSIONS.into()),
         request_id: 3,
-        request: Some(Request::from(task)),
+        request: Some(request.into()),
         ..ClientFrame::default()
     };
     let bytes = frame::encode(&message).expect("frame");

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use hub_protocol::port::{BootTime, Clock};
 use sha2::{Digest as _, Sha256};
 use tracing::{info, warn};
 
+use super::access::Access;
 use super::answer::{Refusal, ended_turn, list, result, status, targets, unfinished};
 use super::store::{Call, Phase, Task, TaskStore, UNCERTAIN};
 use super::{AllowList, Target};
@@ -28,6 +29,7 @@ const MAX_STARTS_A_DAY: usize = 20;
 const DAY: Duration = Duration::from_hours(24);
 const LONGEST_RUN: Duration = Duration::from_hours(2);
 const WATCH_EVERY: Duration = Duration::from_secs(30);
+const STOP_AGAIN: Duration = Duration::from_secs(5);
 
 type Answered<T> = Result<T, Refusal>;
 
@@ -63,11 +65,16 @@ pub struct Tasks<R, C> {
     allowed: AllowList,
     clock: Arc<C>,
     metrics: Metrics,
+    access: Access,
     admission: tokio::sync::Mutex<()>,
     deadlines: Mutex<HashMap<String, (i64, BootTime)>>,
 }
 
 impl<R: ThreadRunner, C: Clock> TaskHandler for Tasks<R, C> {
+    fn set_access(&self, clients: BTreeSet<String>) {
+        self.access.set(clients);
+    }
+
     async fn handle(&self, call: TaskCall) -> TaskResponse {
         let request = call
             .request
@@ -113,6 +120,7 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             allowed,
             clock,
             metrics,
+            access: Access::default(),
             admission: tokio::sync::Mutex::new(()),
             deadlines: Mutex::new(HashMap::new()),
         }
@@ -120,13 +128,21 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
 
     pub async fn watch(&self) {
         loop {
-            if let Err(refusal) = self.look_after().await {
-                warn!(
-                    reason = refusal.label(),
-                    "the running tasks were not checked"
-                );
+            let pause = match self.look_after().await {
+                Ok(true) => WATCH_EVERY,
+                Ok(false) => STOP_AGAIN,
+                Err(refusal) => {
+                    warn!(
+                        reason = refusal.label(),
+                        "the running tasks were not checked"
+                    );
+                    STOP_AGAIN
+                }
+            };
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = self.access.changed() => {}
             }
-            tokio::time::sleep(WATCH_EVERY).await;
         }
     }
 
@@ -150,6 +166,7 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             ["start", &start.alias, &start.text],
         )?;
         let _admission = self.admission.lock().await;
+        self.check_access(client)?;
         if let Some(call) = self.repeated(&order).await? {
             if call.answered_at_ms.is_some() {
                 return self.first_answer(&call).await;
@@ -293,6 +310,7 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             ["send", &send.task_id, &send.text],
         )?;
         let _admission = self.admission.lock().await;
+        self.check_access(client)?;
         if let Some(call) = self.repeated(&order).await? {
             return self.repeat_send(&call, &order.prompt).await;
         }
@@ -396,6 +414,14 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             .await?)
     }
 
+    fn check_access(&self, client: &str) -> Answered<()> {
+        if self.access.is_open(client) {
+            Ok(())
+        } else {
+            Err(Refusal::UNAVAILABLE)
+        }
+    }
+
     async fn check_limits(&self) -> Answered<()> {
         let mut usage = self.store.usage(self.now()).await?;
         if usage.active >= MAX_ACTIVE {
@@ -418,12 +444,16 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
         Ok(())
     }
 
-    async fn look_after(&self) -> Answered<()> {
+    async fn look_after(&self) -> Answered<bool> {
         let active = self.store.active().await?;
         self.forget_deadlines(&active);
+        let mut settled = true;
         for task in active {
             let id = task.id.clone();
-            let checked = if task.thread.is_some() {
+            let ended = self.access.is_ended(&task.client);
+            let checked = if ended {
+                self.end(&task).await
+            } else if task.thread.is_some() {
                 self.enforce_deadline(task).await
             } else {
                 self.recover_idle(&task).await
@@ -434,8 +464,30 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
                     reason = refusal.label(),
                     "a task was not checked"
                 );
+                settled &= !ended;
             }
         }
+        Ok(settled)
+    }
+
+    async fn end(&self, task: &Task) -> Answered<()> {
+        let _admission = self.admission.lock().await;
+        let mut current = self.store.task(&task.client, &task.id).await?;
+        if let Some(lost) = current.take_if(|task| task.thread.is_none()) {
+            self.recover(&lost).await?;
+            current = self.store.task(&task.client, &task.id).await?;
+        }
+        let Some(current) = current else {
+            return Ok(());
+        };
+        if current.phase.is_final() || !self.access.is_ended(&task.client) {
+            return Ok(());
+        }
+        if current.thread.is_none() {
+            return Err(Refusal::UNAVAILABLE);
+        }
+        self.halt(&current).await?;
+        info!(task = task.id, "the access ended and a task is stopped");
         Ok(())
     }
 
@@ -454,6 +506,12 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
         if !self.is_overdue(&task) {
             return self.refreshed(task).await.map(drop);
         }
+        self.halt(&task).await?;
+        info!(task = task.id, "a task ran too long and is stopped");
+        Ok(())
+    }
+
+    async fn halt(&self, task: &Task) -> Answered<()> {
         let Some(thread) = task.thread.clone() else {
             return Ok(());
         };
@@ -469,7 +527,6 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             Err(error) => return Err(error.into()),
         }
         self.store.stopped(&task.id, self.now()).await?;
-        info!(task = task.id, "a task ran too long and is stopped");
         Ok(())
     }
 

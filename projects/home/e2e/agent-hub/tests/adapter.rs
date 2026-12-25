@@ -6,6 +6,7 @@ use agent_hub_e2e::client::{Channel, TASKS, assistant, denial, is_cut, open_app,
 use agent_hub_e2e::node::{NodeClock, NodeSetup, TestNode};
 use agent_hub_e2e::relay::RelayProcess;
 use agent_hub_e2e::{CANARY, HOUR, PATIENCE, contains, eventually, logs};
+use hub_guard::control::Command;
 use hub_protocol::channel::__buffa::oneof::{task_request, task_response};
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
@@ -198,6 +199,26 @@ async fn an_assistant_reaches_only_its_own_tasks_and_answers_no_question() {
     let code = first.refused(open_app(TASKS)).await;
     assert_ne!(code, DenyCode::DENY_CODE_UNSPECIFIED);
     node.app.assert_untouched();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_node_stops_the_tasks_of_its_assistants() {
+    let relay = RelayProcess::start().await;
+    let node = node_on(&relay, 0).await;
+    let [mut first, mut second] = assistants(&node).await;
+    let adapter = TestAdapter::start(node.folder(), user_of(&node)).await;
+    until_ready(&mut first, "one").await;
+    started(&ask(&mut second, start("two")).await);
+    node.command(Command::Lock).await;
+    let stops = || {
+        let tools = adapter.tools();
+        let stops = tools.iter().filter(|tool| *tool == "t3_thread_interrupt");
+        stops.count()
+    };
+    eventually("both tasks stop", PATIENCE, async || stops() == 2).await;
+    let answer = ask(&mut first, start("again")).await;
+    assert_eq!(refusal(&answer), DenyCode::DENY_CODE_LOCKED);
+    adapter.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

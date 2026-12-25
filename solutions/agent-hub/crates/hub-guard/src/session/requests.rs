@@ -4,7 +4,7 @@ use hub_protocol::channel::{DenyCode, Enrol, ReplaceApprovalKey};
 use hub_transport::ByteStream;
 use tokio::time::sleep;
 
-use super::{Next, Session, blocking, denied, violation};
+use super::{Next, Session, Standing, blocking, denied, violation};
 use crate::access::{
     Access, Caller, EnrolmentRequest, Finished, PendingEnrolment, Refusal, Registration,
 };
@@ -16,6 +16,7 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
         &mut self,
         first: bool,
         registration: &Registration,
+        standing: &mut Standing<'_>,
         request: Request,
     ) -> Next {
         let access = &self.sessions.access;
@@ -39,9 +40,10 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
                 }
             }
             Request::OpenApp(_) => Next::Last(violation()),
-            Request::Enrol(request) => self.enrol(Some(client), *request).await,
+            Request::PrepareEnrolment(request) => self.prepare(&Some(client.id()), &request),
+            Request::Enrol(request) => self.enrol(standing, Some(client), *request).await,
             Request::ReplaceApprovalKey(request) => {
-                self.replace_approval_key(&client, *request).await
+                self.replace_approval_key(standing, &client, *request).await
             }
             Request::Task(request) => Next::Reply(self.task(client, *request).await),
             request => {
@@ -56,28 +58,49 @@ impl<D: AppDialer, S: ByteStream> Session<'_, D, S> {
         }
     }
 
-    pub(super) async fn enrol(&mut self, known: Option<Client>, request: Enrol) -> Next {
+    pub(super) async fn enrol(
+        &mut self,
+        standing: &mut Standing<'_>,
+        known: Option<Client>,
+        request: Enrol,
+    ) -> Next {
+        let Some(keys) = self.prepared.take() else {
+            return Next::Last(violation());
+        };
         let peer = self.peer.clone();
         let prepared = blocking(&self.sessions.access, move |access| {
             let enrolled = known.map(|client| client.id());
-            access.prepare_enrolment(&EnrolmentRequest::enrol(&peer, enrolled, &request))
+            access.prepare_enrolment(&EnrolmentRequest::enrol(keys, &peer, enrolled, &request))
         });
-        self.confirm(prepared.await).await
+        self.confirm(standing, prepared.await).await
     }
 
-    async fn replace_approval_key(&mut self, client: &Client, request: ReplaceApprovalKey) -> Next {
+    async fn replace_approval_key(
+        &mut self,
+        standing: &mut Standing<'_>,
+        client: &Client,
+        request: ReplaceApprovalKey,
+    ) -> Next {
+        let Some(keys) = self.prepared.take() else {
+            return Next::Last(violation());
+        };
         let (peer, id) = (self.peer.clone(), client.id());
         let prepared = blocking(&self.sessions.access, move |access| {
-            access.prepare_enrolment(&EnrolmentRequest::replace(&peer, id, &request))
+            access.prepare_enrolment(&EnrolmentRequest::replace(keys, &peer, id, &request))
         });
-        self.confirm(prepared.await).await
+        self.confirm(standing, prepared.await).await
     }
 
-    async fn confirm(&mut self, prepared: Result<PendingEnrolment, Refusal>) -> Next {
+    async fn confirm(
+        &mut self,
+        standing: &mut Standing<'_>,
+        prepared: Result<PendingEnrolment, Refusal>,
+    ) -> Next {
         let mut pending = match prepared {
             Ok(pending) => pending,
             Err(refusal) => return Next::Last(denied(refusal)),
         };
+        standing.keep();
         let confirmed = tokio::select! {
             confirmed = &mut pending.confirmed => confirmed.ok(),
             () = sleep(pending.time_left) => None,
@@ -107,6 +130,7 @@ fn answer(access: &Access, caller: &Caller, request: Request) -> Result<Response
         Request::ListClients(_) => access.list_clients(client).map(Response::from),
         Request::ListHistory(request) => access.history(client, &request).map(Response::from),
         Request::OpenApp(_)
+        | Request::PrepareEnrolment(_)
         | Request::Enrol(_)
         | Request::ReplaceApprovalKey(_)
         | Request::Task(_) => Err(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED.into()),

@@ -22,9 +22,15 @@ pub struct Grant {
     pub role: Role,
     pub opened_at: SystemTime,
     pub deadline: BootTime,
+    pub approved_by: ClientId,
 }
 
 impl Grant {
+    #[must_use]
+    pub fn depends_on(&self, client: &ClientId) -> bool {
+        self.key.client == *client || self.approved_by == *client
+    }
+
     #[must_use]
     pub fn remaining(&self, now: BootTime) -> Option<Duration> {
         let remaining = self.deadline.saturating_since(now);
@@ -125,6 +131,7 @@ mod tests {
         let deadline = BootTime::since_boot(Duration::from_secs(10));
         let client = ClientId::parse(&"a".repeat(32)).expect("client");
         let grant = Grant {
+            approved_by: client.clone(),
             key: GrantKey {
                 client,
                 app: AppId::parse("terminal").expect("app"),

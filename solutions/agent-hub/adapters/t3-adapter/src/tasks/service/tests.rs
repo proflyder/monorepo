@@ -161,6 +161,7 @@ impl Fixture {
             Arc::new(SharedClock(Arc::clone(&clock))),
             Metrics::new(),
         );
+        tasks.set_access(clients(&[CLIENT, STRANGER]));
         Self {
             runner,
             clock,
@@ -195,6 +196,10 @@ impl Fixture {
         assert_eq!(self.status(&id).await, TaskState::TASK_STATE_FINISHED);
         id
     }
+}
+
+fn clients(ids: &[&str]) -> BTreeSet<String> {
+    ids.iter().map(ToString::to_string).collect()
 }
 
 fn start(alias: &str, text: &str, key: &str) -> StartTask {
@@ -651,4 +656,102 @@ async fn a_refused_message_that_began_anyway_stays_supervised() {
     fixture.runner.fail(T3Error::Refused, true);
     state_of(&fixture.ask(CLIENT, send(&id, "more", "k3")).await);
     assert_eq!(fixture.tasks.store.active().await.expect("active").len(), 1);
+}
+
+#[tokio::test]
+async fn the_end_of_access_stops_the_tasks_of_that_client_only() {
+    let fixture = Fixture::new();
+    let ended = fixture.start("k").await;
+    let answer = fixture.ask(STRANGER, start(HOME, "do it", "other")).await;
+    let kept = state_of(&answer).0;
+    fixture.tasks.set_access(clients(&[STRANGER]));
+    assert!(fixture.tasks.look_after().await.expect("watch"));
+    assert_eq!(fixture.runner.world().stops.len(), 1);
+    assert_eq!(fixture.status(&ended).await, TaskState::TASK_STATE_STOPPED);
+    let answer = fixture.ask(STRANGER, status_of(&kept)).await;
+    assert_eq!(state_of(&answer).1, TaskState::TASK_STATE_RUNNING);
+    for request in [
+        Request::from(start(HOME, "again", "k2")),
+        start(HOME, "do it", "k").into(),
+        send(&ended, "go on", "k3").into(),
+    ] {
+        let answer = fixture.ask(CLIENT, request).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_APP_UNAVAILABLE);
+    }
+    assert_eq!(fixture.runner.world().launches.len(), 2);
+}
+
+#[tokio::test]
+async fn a_task_that_waits_for_the_owner_is_stopped_too() {
+    let fixture = Fixture::new();
+    let id = fixture.start("k").await;
+    fixture
+        .runner
+        .set(Activity::Running, Some(WaitKind::Approval));
+    assert_eq!(
+        fixture.status(&id).await,
+        TaskState::TASK_STATE_NEEDS_APPROVAL
+    );
+    fixture.tasks.set_access(clients(&[]));
+    fixture.tasks.look_after().await.expect("watch");
+    assert_eq!(fixture.status(&id).await, TaskState::TASK_STATE_STOPPED);
+}
+
+#[tokio::test]
+async fn an_adapter_that_does_not_know_the_access_stops_and_starts_nothing() {
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("tasks.db");
+    let before = Fixture::with(TaskStore::open(&path).expect("store"));
+    let id = before.start("k").await;
+    let after = Tasks::new(
+        Arc::clone(&before.runner),
+        TaskStore::open(&path).expect("store"),
+        AllowList::parse(LIST).expect("list"),
+        Arc::new(SharedClock(Arc::clone(&before.clock))),
+        Metrics::new(),
+    );
+    assert!(after.look_after().await.expect("watch"));
+    assert!(before.runner.world().stops.is_empty());
+    let refused = after.start(CLIENT, &start(HOME, "do it", "k2")).await;
+    assert!(refused.is_err());
+    after.set_access(clients(&[]));
+    assert!(after.look_after().await.expect("watch"));
+    assert_eq!(before.runner.world().stops.len(), 1);
+    assert_eq!(before.status(&id).await, TaskState::TASK_STATE_STOPPED);
+}
+
+#[tokio::test]
+async fn a_launch_without_an_answer_is_stopped_once_it_is_found() {
+    let fixture = Fixture::new();
+    fixture.runner.fail(T3Error::Interrupted, false);
+    fixture.ask(CLIENT, start(HOME, "do it", "k")).await;
+    let lost = fixture.tasks.store.active().await.expect("active");
+    fixture.tasks.set_access(clients(&[]));
+    assert!(!fixture.tasks.look_after().await.expect("watch"));
+    fixture.runner.world().threads.push(Thread {
+        title: title(&lost[0].id),
+        state: RUNNING,
+    });
+    assert!(fixture.tasks.look_after().await.expect("watch"));
+    assert_eq!(fixture.runner.world().stops.len(), 1);
+}
+
+#[tokio::test]
+async fn the_watch_reacts_to_the_end_of_access_at_once() {
+    let fixture = Fixture::new();
+    fixture.start("k").await;
+    let runner = Arc::clone(&fixture.runner);
+    let tasks = Arc::new(fixture.tasks);
+    let watched = Arc::clone(&tasks);
+    let watch = tokio::spawn(async move { watched.watch().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tasks.set_access(clients(&[]));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while runner.world().stops.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("stopped soon");
+    watch.abort();
 }

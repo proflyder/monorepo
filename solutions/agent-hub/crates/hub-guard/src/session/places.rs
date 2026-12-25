@@ -53,6 +53,10 @@ impl Places {
 }
 
 impl Place<'_> {
+    pub fn token(&self) -> CancellationToken {
+        self.lost.clone()
+    }
+
     pub async fn lost(&self) {
         self.lost.cancelled().await;
     }

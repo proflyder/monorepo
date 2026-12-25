@@ -28,7 +28,8 @@ at the next start and deletes it once the relay has accepted the node.
 | `--state-dir` | `HUB_GUARD_STATE_DIR` | `/var/lib/node-guard` |
 | `--control-socket` | `HUB_GUARD_CONTROL_SOCKET` | `/run/node-guard/control.sock` |
 | `--adapters-dir` | `HUB_GUARD_ADAPTERS_DIR` | `/run/hub-guard/adapters` |
-| `--metrics-listen` | `HUB_GUARD_METRICS_LISTEN` | none; `/healthz`, `/readyz`, `/metrics` |
+| `--revocations` | `HUB_GUARD_REVOCATIONS` | `/var/lib/hub-guard-attestation/revocations.json` |
+| `--metrics-listen` | `HUB_GUARD_METRICS_LISTEN` | none; loopback only; `/healthz`, `/readyz`, `/metrics` |
 
 `RUST_LOG` sets the log level. Logs are JSON on standard output.
 
@@ -51,6 +52,10 @@ may write to them. The guard account needs read access, for example `root:node-g
   "relay_address": "192.0.2.10:7443",
   "relay_key": "abababababababababababababababababababababababababababababababab",
   "client_relay_address": "relay.example.com:7444",
+  "android_app": {
+    "package": "com.example.app",
+    "signing_certificate_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
   "apps": {
     "t3-owner": {
       "connect": "unix:/run/node/apps/t3-owner.sock",
@@ -70,6 +75,7 @@ may write to them. The guard account needs read access, for example `root:node-g
 | `relay_address` | IP address and port for guards; a name is refused, the guard has no DNS |
 | `relay_key` | output of `hub-relay key show` |
 | `client_relay_address` | address that goes into invites |
+| `android_app` | the only application whose key attestation is accepted; without it an enrolment needs `--allow-unattested` |
 | `connect` | `tcp:<loopback>:<port>` or `unix:<absolute path>`; needed for `owner` and `viewer` |
 | `adapter` | account of the app and its sockets; `tasks` goes with the `assistant` role and only with it |
 | `max_duration_s` | longest grant per role, at most 30 days; a role that is not listed gets no access |
@@ -101,14 +107,20 @@ hub-guard verify-log
 ```
 
 `enrol` prints an invite as a QR code and as text. It is valid for 5 minutes and
-one device; five wrong secrets end it. Compare the 8 digits with the device before
-typing `yes`. Without `--allow-unattested` the device must prove that its keys are
+one device. A wrong secret is refused and leaves the invite open. Compare the 8
+digits with the device before typing `yes`; both sides show them only after the
+device has committed to its keys. Without `--allow-unattested` the device must prove that its keys are
 in Android key hardware and that the approval key asks for a biometric check on
-each use. The attestation certificate of the channel key is therefore not
+each use, that they belong to `android_app`, and that no certificate of the chain is
+revoked. The guard reads the revocation list from `--revocations`: root owns the file
+and its directory, and the file is not older than 24 hours. The guard has no way to
+fetch it; on a node `node-admin revocations` does. The attestation certificate of the channel key is therefore not
 self-signed: its chain ends at a pinned Google root. Only the certificate of the TLS
 connection is. Only an assistant may enrol without an approval key.
 
-Only an owner approves grants, also those of viewers and the assistant. `lock`
+Only an owner approves grants, also those of viewers and the assistant. A grant ends
+with its approver: `revoke` and `replace-approval-key` close every grant the client
+approved. `lock`
 closes everything and survives a restart; only the local `unlock` ends it.
 Locking, closing and revoking work even if the disk is full. The guard then
 repeats the write every second, and the client sees `INTERNAL`.
@@ -129,6 +141,8 @@ The guard listens on `<adapters-dir>/<app>.<mode>.sock`, where the mode is
 - A signal is acknowledged after the relay has delivered it. Without an
   acknowledgement within 10 seconds the adapter sends it again.
 - A task call waits 30 seconds for its answer.
+- On a tasks socket the guard first sends `TaskAccess` with the clients that have
+  access, and again after every change. Task calls follow.
 
 Remaining risk: the adapter runs as the account of its app. A compromised app
 account can forge signals or task answers of its own instance, but not of another
@@ -142,7 +156,12 @@ is a size and not a number of days. The log has names, identifiers, durations,
 byte counts and signed approvals, but no content and no secrets.
 
 - No grant, enrolment, stream or task start happens without a written record.
-- Equal refusals of one client within 60 seconds become one record with `repeated`.
+- `lock` writes a record when the state changes. Equal repeated requests and refusals
+  of one client become one record with `repeated`; the time they are collected for
+  starts at 1 minute and grows to 1 hour.
+- One client has a budget of 128 records, and one more every 5 minutes. Without budget
+  an approval that opens or renews a grant and the start of a task get `RATE_LIMITED`.
+  Locking, closing and stopping always work and are collected instead.
 - The guard checks the whole chain at the start and does not run with a broken
   one. A last line without its end is a write that never finished and is removed.
 - A line that another program adds or edits stops writing, and with it new access.
@@ -160,7 +179,8 @@ administrator who cuts off its end or replaces all of it.
 | Requests per client | burst of 200, then 20 per second |
 | Connections per client | 32 without a stream, 64 streams |
 | Streams | 256 in total; the relay allows 64 per node |
-| Unknown keys | 16 connections, one request each |
+| Unknown keys | 16 own places; a new one replaces the oldest |
+| Answers to `PrepareEnrolment` | burst of 16, then 1 per second, per client; unknown keys share one |
 | Unfinished handshakes | 32 of the 64 places at the relay, 10 seconds; a new one replaces the oldest |
 
 Live streams close within 1 second after expiry, at once after a lock, close or

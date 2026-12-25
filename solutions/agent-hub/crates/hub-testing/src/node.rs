@@ -16,10 +16,10 @@ use crate::lock;
 pub struct MemoryGrants(Mutex<HashMap<GrantKey, Grant>>);
 
 impl MemoryGrants {
-    fn remove_where(&self, matches: impl Fn(&GrantKey) -> bool) -> usize {
+    fn remove_where(&self, matches: impl Fn(&Grant) -> bool) -> usize {
         let mut grants = lock(&self.0);
         let before = grants.len();
-        grants.retain(|key, _| !matches(key));
+        grants.retain(|_, grant| !matches(grant));
         before - grants.len()
     }
 }
@@ -49,7 +49,7 @@ impl GrantStore for MemoryGrants {
     }
 
     fn close_client(&self, client: &ClientId) -> usize {
-        self.remove_where(|key| key.client == *client)
+        self.remove_where(|grant| grant.depends_on(client))
     }
 
     fn close_all(&self) -> usize {

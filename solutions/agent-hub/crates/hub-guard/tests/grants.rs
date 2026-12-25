@@ -357,3 +357,32 @@ async fn a_restart_leaves_clients_but_no_grant() {
     assert_eq!(open_grants(&mut channel).await, 0);
     channel.approve(&phone(), phone().open(HOUR)).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_approvals_do_not_grow_the_log_without_bound() {
+    let node = TestNode::start().await;
+    let mut channel = node.enrol(&phone()).await;
+    let mut limited = false;
+    for _ in 0..200 {
+        node.clock.advance(Duration::from_millis(100));
+        let challenge = channel.challenge(phone().open(HOUR)).await;
+        if let Response::Denied(denied) = channel.ask(phone().sign(&challenge)).await {
+            assert_eq!(denied.code, DenyCode::DENY_CODE_RATE_LIMITED);
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited);
+    let close = CloseGrant {
+        app_id: APP.to_owned(),
+        ..CloseGrant::default()
+    };
+    channel.ask(close).await;
+    let before = node.log().lines().count();
+    let close = phone().wish(GrantAction::GRANT_ACTION_CLOSE, 0);
+    for _ in 0..50 {
+        node.clock.advance(Duration::from_millis(100));
+        channel.approve(&phone(), close.clone()).await;
+    }
+    assert!(node.log().lines().count() <= before + 1);
+}

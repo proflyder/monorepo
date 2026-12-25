@@ -334,13 +334,17 @@ fn guard_config(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> V
             (format!("t3-{instance}"), app)
         })
         .collect();
-    json!({
+    let mut guard = json!({
         "node_name": config.node,
         "relay_address": config.relay_address.to_string(),
         "relay_key": config.relay_key,
         "client_relay_address": config.client_relay_address,
         "apps": apps,
-    })
+    });
+    if let Some(app) = &config.android_app {
+        guard["android_app"] = json!(app);
+    }
+    guard
 }
 
 fn claude_settings() -> Value {

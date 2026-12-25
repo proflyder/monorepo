@@ -75,7 +75,7 @@ async fn a_broken_or_misplaced_frame_ends_the_connection() {
     assert!(channel.is_closed().await);
 
     let mut channel = node.connect(phone().seed, 1).await;
-    let mut unknown = status_frame(Some((1, 1)));
+    let mut unknown = status_frame(Some((2, 2)));
     unknown.request = None;
     channel.send_frame(&unknown).await;
     let answer = channel.receive_frame().await.expect("frame");
@@ -111,7 +111,7 @@ async fn random_bytes_never_stop_the_guard() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stranger_gets_one_answer_and_few_places() {
+async fn a_stranger_gets_one_answer_and_a_new_one_takes_the_oldest_place() {
     let node = TestNode::start().await;
     let mut stranger = node.connect(99, 1).await;
     assert_eq!(
@@ -127,10 +127,7 @@ async fn a_stranger_gets_one_answer_and_few_places() {
         waiting.spawn(async move { channel.receive_frame().await });
     }
     let first = waiting.join_next().await.expect("one").expect("joined");
-    assert_eq!(
-        denied(&first.expect("frame").response.expect("response")),
-        DenyCode::DENY_CODE_LIMIT_REACHED
-    );
+    assert!(first.is_none());
     assert_eq!(waiting.len(), 16);
     waiting.abort_all();
 }

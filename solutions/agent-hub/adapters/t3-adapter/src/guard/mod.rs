@@ -3,6 +3,7 @@ mod signals;
 mod socket;
 mod tasks;
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use hub_protocol::adapter::TaskCall;
@@ -15,6 +16,8 @@ pub use socket::GuardSocket;
 pub use tasks::TaskLink;
 
 pub trait TaskHandler: Send + Sync + 'static {
+    fn set_access(&self, clients: BTreeSet<String>);
+
     fn handle(&self, call: TaskCall) -> impl Future<Output = TaskResponse> + Send;
 }
 

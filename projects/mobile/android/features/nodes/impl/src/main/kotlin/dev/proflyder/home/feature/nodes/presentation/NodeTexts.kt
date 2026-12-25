@@ -40,6 +40,15 @@ internal class NodeTexts(val context: Context) {
         }
     }
 
+    fun exactDuration(span: Duration): String = span.toComponents { days, hours, minutes, seconds, _ ->
+        listOf(
+            R.string.nodes_days to days,
+            R.string.nodes_hours to hours,
+            R.string.nodes_minutes to minutes,
+            R.string.nodes_seconds to seconds,
+        ).filter { (_, count) -> count.toLong() > 0 }.joinToString(" ") { (unit, count) -> text(unit, count) }
+    }
+
     fun moment(millis: Long, nowMillis: Long): String {
         val time = DateFormat.getTimeFormat(context).format(Date(millis))
         if (nowMillis - millis in 0 until DateUtils.DAY_IN_MILLIS) return time

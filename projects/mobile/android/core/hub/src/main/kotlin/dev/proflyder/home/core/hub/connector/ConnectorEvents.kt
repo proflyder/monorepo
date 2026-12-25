@@ -4,6 +4,7 @@ import agenthub.proto.channel.v1.DenyCode
 import dev.proflyder.home.core.hub.HubFailure
 
 enum class RefusedConnection {
+    NO_ACCESS,
     NOT_THE_APP,
     TOO_MANY,
 }

@@ -6,7 +6,7 @@ use hub_protocol::channel::DenyCode;
 use hub_protocol::port::Clock;
 
 use super::AuditTrail;
-use super::throttle::Throttle;
+use super::throttle::{Source, Throttle};
 use crate::metrics::Metrics;
 use crate::unix_ms;
 
@@ -53,11 +53,32 @@ impl Recorder {
         let _ = self.require(event);
     }
 
-    pub fn refusal(&self, event: AuditEvent) {
+    pub fn change(&self, source: Source, event: AuditEvent) {
+        self.throttle.begin(source, &event, self.clock.boot_time());
+        self.note(event);
+    }
+
+    pub fn repeatable(&self, source: &Source, event: AuditEvent) -> Result<(), DenyCode> {
         self.metrics.decision(event.action, event.outcome);
-        if self.throttle.admit(&event, self.clock.boot_time()) {
-            let _ = self.write(event);
+        if self.throttle.admit(source, &event, self.clock.boot_time()) {
+            self.write(event)
+        } else if self.trail.is_writable() {
+            Ok(())
+        } else {
+            Err(DenyCode::DENY_CODE_AUDIT_UNAVAILABLE)
         }
+    }
+
+    pub fn limited(&self, source: &Source, event: AuditEvent) -> Result<(), DenyCode> {
+        if self.throttle.allow(source, self.clock.boot_time()) {
+            self.require(event)
+        } else {
+            Err(DenyCode::DENY_CODE_RATE_LIMITED)
+        }
+    }
+
+    pub fn refusal(&self, source: &Source, event: AuditEvent) {
+        let _ = self.repeatable(source, event);
     }
 
     pub fn flush(&self) {

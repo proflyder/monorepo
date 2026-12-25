@@ -17,6 +17,7 @@
     <string name="nodes_hours">%1$d h</string>
     <string name="nodes_minutes">%1$d min</string>
     <string name="nodes_hours_minutes">%1$d h %2$d min</string>
+    <string name="nodes_seconds">%1$d s</string>
     <string name="nodes_date_time">%1$s, %2$s</string>
     <string name="nodes_role_owner">Owner</string>
     <string name="nodes_role_viewer">Viewer</string>
@@ -94,9 +95,16 @@
     <string name="nodes_action_task">Assistant task</string>
     <string name="nodes_action_key">Replacing the approval key</string>
     <string name="nodes_action_other">Other event</string>
+    <string name="nodes_open_tasks">Allow assistant tasks</string>
+    <string name="nodes_renew_tasks">Extend assistant tasks</string>
+    <string name="nodes_close_tasks">End assistant tasks</string>
+    <string name="nodes_scope_owner">full access of the owner</string>
+    <string name="nodes_scope_viewer">view only</string>
+    <string name="nodes_scope_assistant">only the assistant’s own tasks</string>
+    <string name="nodes_other_role">The machine named another role than the one known here. Nothing was signed.</string>
     <string name="nodes_prompt_client">Client: %1$s</string>
     <string name="nodes_prompt_app">App: %1$s</string>
-    <string name="nodes_prompt_role">Role: %1$s</string>
+    <string name="nodes_prompt_role">Allows: %1$s</string>
     <string name="nodes_prompt_duration">Duration: %1$s</string>
     <string name="nodes_problem_offline">The machine is not reachable</string>
     <string name="nodes_problem_other_key">The machine answered with another key. The connection is closed.</string>

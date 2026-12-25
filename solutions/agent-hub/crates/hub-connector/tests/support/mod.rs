@@ -23,10 +23,12 @@ use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
     AppState, AppStatus, ApprovalAccepted, ApprovalKeyReplaced, AuditAction, Challenge,
     ChallengeRequest, ClientFrame, ClientList, ClockFault, CloseGrantResult, Denied, DenyCode,
-    Enrolled, EnrolledClient, Grant, GrantAction, GrantList, GuardFrame, HistoryEntry, HistoryPage,
-    LockResult, NodeStatus, Opened, Role, SignedEnvelope,
+    Enrolled, EnrolledClient, EnrolmentPrepared, Grant, GrantAction, GrantList, GuardFrame,
+    HistoryEntry, HistoryPage, LockResult, NodeStatus, Opened, Role, SignedEnvelope,
 };
-use hub_protocol::enrolment::{Invite, confirmation_code};
+use hub_protocol::common;
+use hub_protocol::contract::CHANNEL_VERSIONS;
+use hub_protocol::enrolment::{EnrolmentKeys, Invite};
 use hub_protocol::key::{AppId, ClientId, NodeId, PublicKey};
 use hub_protocol::statement::GrantTerms;
 use hub_testing::{FixedOwner, TestApproval, TestSigner, signer};
@@ -41,6 +43,7 @@ use tokio::time::{Instant, timeout_at};
 pub const CLIENT: u8 = 12;
 pub const APPROVAL: u8 = 13;
 pub const SECRET: [u8; 16] = [0x42; 16];
+pub const NONCE: [u8; 32] = [0x24; 32];
 pub const PATIENCE: Duration = Duration::from_secs(10);
 pub const HOLD: Duration = Duration::from_secs(8);
 
@@ -81,6 +84,7 @@ struct Peer {
     id: ClientId,
     exporter: [u8; 32],
     issued: Option<Vec<u8>>,
+    commitment: Vec<u8>,
 }
 
 impl FakeNode {
@@ -176,6 +180,7 @@ impl FakeNode {
             id: secured.peer_key().digest().into(),
             exporter: *secured.exporter(),
             issued: None,
+            commitment: Vec::new(),
         };
         let mut framed = Framed::new(secured);
         loop {
@@ -187,7 +192,7 @@ impl FakeNode {
             };
             let response = self.answer(&mut peer, request).unwrap_or_else(denied);
             let answer = GuardFrame {
-                version: 1,
+                version: common::VersionRange::from(CHANNEL_VERSIONS).max,
                 request_id: frame.request_id,
                 response: Some(response),
                 ..GuardFrame::default()
@@ -216,6 +221,14 @@ impl FakeNode {
     }
 
     fn answer(&self, peer: &mut Peer, request: Request) -> Result<Response, DenyCode> {
+        if let Request::PrepareEnrolment(prepare) = request {
+            peer.commitment = prepare.key_commitment;
+            return Ok(EnrolmentPrepared {
+                nonce: NONCE.to_vec(),
+                ..EnrolmentPrepared::default()
+            }
+            .into());
+        }
         if let Request::Enrol(enrol) = &request {
             self.use_invite(&enrol.secret)?;
             match enrol.approval_key.as_option() {
@@ -300,8 +313,13 @@ impl FakeNode {
     }
 
     fn note_code(&self, peer: &Peer, approval: Option<&PublicKey>) {
-        let code = confirmation_code(self.key.public_key(), &peer.key, approval);
-        self.state().codes.push(code);
+        let keys = EnrolmentKeys {
+            node: self.key.public_key(),
+            channel: &peer.key,
+            approval,
+        };
+        assert_eq!(peer.commitment, keys.commitment());
+        self.state().codes.push(keys.confirmation_code(&NONCE));
     }
 
     fn challenge(&self, peer: &mut Peer, request: &ChallengeRequest) -> Challenge {

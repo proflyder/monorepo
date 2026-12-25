@@ -17,6 +17,15 @@ The port does not move by itself. If another program holds it, the application i
 shown with that problem and the connector tries again every 2 seconds; `port`
 chooses another one.
 
+While the connector runs it holds the address of every application of every enrolled
+node, also without a grant, and resets the connections. This keeps other programs of
+the computer off an address that a stock app trusts. It ends where the process ends:
+
+- Before the connector starts, after it stops and before the first enrolment, any
+  local program can take the port. The connector then shows the problem, but it
+  cannot warn the stock app.
+- `forget` frees the port of the node.
+
 ## What a local connection goes through
 
 1. The owner check runs right after accept, before a byte is read or the relay is
@@ -35,8 +44,8 @@ it when the grant expires.
 
 The directory of the connector holds `nodes.json`: node keys, relay addresses,
 names, hosts and ports, no secrets. Commands and the running agent share it; the
-agent reads changes every 2 seconds. A damaged file closes all local addresses. A
-second agent for the same directory does not start.
+agent reads changes every 2 seconds. With a damaged file the addresses stay held and
+every connection is reset; at the start nothing is known to hold. A second agent for the same directory does not start.
 
 `history <node>` prints the audit log of a node, newest first, with the client an
 action was for; `--before <number>` continues. `status` names the app of the assistant

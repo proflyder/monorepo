@@ -1,4 +1,6 @@
+mod application;
 mod description;
+mod revocation;
 mod roots;
 
 use base64::Engine as _;
@@ -10,7 +12,12 @@ use x509_parser::certificate::X509Certificate;
 use x509_parser::parse_x509_certificate;
 use x509_parser::time::ASN1Time;
 
+pub use crate::application::ApplicationId;
 use crate::description::{KeyDescription, UserAuthenticator, attestation_oid, key_description};
+pub use crate::revocation::{
+    MAX_REVOCATION_LIST_AGE, MAX_REVOCATION_LIST_BYTES, REVOCATION_LIST_URL, RevocationError,
+    RevocationList,
+};
 pub use crate::roots::Roots;
 
 const MIN_CHAIN_CERTIFICATES: usize = 2;
@@ -84,6 +91,8 @@ pub struct Attestation {
     pub verified_boot: String,
     pub device_locked: bool,
     pub fingerprint: String,
+    pub application: Option<ApplicationId>,
+    pub serials: Vec<String>,
 }
 
 pub fn decode_chain(chain: &[String]) -> Result<Vec<Vec<u8>>, Error> {
@@ -132,6 +141,11 @@ fn verify_chain(
         verified_boot: description.enforced.verified_boot.to_owned(),
         device_locked: description.enforced.device_locked,
         fingerprint: fingerprint(chain, &description),
+        application: description.application,
+        serials: certificates
+            .iter()
+            .map(|certificate| revocation::serial_text(certificate.raw_serial()))
+            .collect(),
     })
 }
 

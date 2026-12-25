@@ -7,11 +7,12 @@ use hub_protocol::channel::client_frame::Request;
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
     Challenge, ChallengeRequest, ClientFrame, DenyCode, Enrol, GrantAction, GuardFrame, OpenApp,
-    SignedEnvelope,
+    PrepareEnrolment, SignedEnvelope,
 };
 use hub_protocol::contract::{CHANNEL_VERSIONS, GRANT_PAYLOAD_TYPE};
+use hub_protocol::enrolment::EnrolmentKeys;
 use hub_protocol::frame;
-use hub_protocol::key::{ClientId, KeyDigest, NodeId};
+use hub_protocol::key::{ClientId, KeyDigest, NodeId, PublicKey};
 use hub_testing::{TestApproval, signer};
 use hub_transport::ByteStream;
 use hub_transport::framed::Framed;
@@ -145,6 +146,7 @@ impl Device {
 
 pub struct Channel<S> {
     framed: Framed<Secured<S>>,
+    node_key: PublicKey,
     last_request: u64,
 }
 
@@ -178,6 +180,7 @@ impl<S: ByteStream> Channel<S> {
     #[must_use]
     pub fn new(stream: Secured<S>) -> Self {
         Self {
+            node_key: stream.peer_key().clone(),
             framed: Framed::new(stream),
             last_request: 0,
         }
@@ -209,6 +212,29 @@ impl<S: ByteStream> Channel<S> {
 
     pub async fn refused(&mut self, request: impl Into<Request>) -> DenyCode {
         denial(&self.ask(request).await)
+    }
+
+    pub async fn prepare(&mut self, device: &Device) -> String {
+        let channel = signer(device.seed).public_key().clone();
+        let node_key = self.node_key.clone();
+        let keys = EnrolmentKeys {
+            node: &node_key,
+            channel: &channel,
+            approval: device
+                .approval
+                .as_ref()
+                .map(|approval| approval.key().public_key()),
+        };
+        let request = PrepareEnrolment {
+            key_commitment: keys.commitment().to_vec(),
+            ..PrepareEnrolment::default()
+        };
+        match self.ask(request).await {
+            Response::EnrolmentPrepared(prepared) => {
+                keys.confirmation_code(&prepared.nonce.try_into().expect("a nonce"))
+            }
+            response => panic!("{response:?}"),
+        }
     }
 
     pub async fn challenge(&mut self, wish: ChallengeRequest) -> Challenge {

@@ -116,6 +116,7 @@ async fn the_whole_chain_opens_and_closes_an_app() {
         },
     )
     .expect("guard");
+    let node_key = guard.node_key().public_key().clone();
     let (stop, stopped) = oneshot::channel::<()>();
     let (ready, is_ready) = oneshot::channel();
     let running =
@@ -139,8 +140,9 @@ async fn the_whole_chain_opens_and_closes_an_app() {
     let invite = Invite::parse(&text).expect("invite");
     assert_eq!(invite.relay_address, client_address);
     let mut channel = client_channel(&client_address, &invite).await;
+    let code = channel.prepare(&node_key, &phone()).await;
     channel.send(phone().enrol_request(&invite.secret)).await;
-    confirm(enrolment).await;
+    assert_eq!(confirm(enrolment).await, code);
     assert!(matches!(channel.receive().await, Response::Enrolled(_)));
     channel.approve(&phone(), phone().open(HOUR)).await;
 

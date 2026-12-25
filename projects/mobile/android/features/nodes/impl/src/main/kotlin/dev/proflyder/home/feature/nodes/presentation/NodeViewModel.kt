@@ -1,6 +1,7 @@
 package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.GrantAction
+import agenthub.proto.channel.v1.Role
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -189,21 +190,30 @@ internal class NodeViewModel(
     private fun orderOwn(action: GrantAction) {
         val app = currentState.app ?: return
         val seconds = currentState.chosenTime ?: return
-        val clientId = currentState.node?.record?.clientId ?: return
-        order(NodeWork.OPENING, GrantOrder(action, clientId, app.id, seconds))
+        val record = currentState.node?.record ?: return
+        order(NodeWork.OPENING, GrantOrder(action, record.clientId, record.storedRole, app.id, seconds))
     }
 
     private fun openForClient(clientId: String) {
         val app = currentState.assistantApp ?: return
         val seconds = currentState.chosenAssistantTime ?: return
-        order(NodeWork.FOR_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, app.id, seconds))
+        order(NodeWork.FOR_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, Role.ROLE_ASSISTANT, app.id, seconds))
     }
 
-    private fun closeForClient(intent: NodeIntent.CloseForClient) =
-        order(NodeWork.CLOSING_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_CLOSE, intent.clientId, intent.appId))
+    private fun closeForClient(intent: NodeIntent.CloseForClient) {
+        val role = roleOf(intent.clientId) ?: return
+        order(NodeWork.CLOSING_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_CLOSE, intent.clientId, role, intent.appId))
+    }
 
-    private fun revoke(clientId: String) =
-        order(NodeWork.REVOKING, GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, clientId))
+    private fun revoke(clientId: String) {
+        val role = roleOf(clientId) ?: return
+        order(NodeWork.REVOKING, GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, clientId, role))
+    }
+
+    private fun roleOf(clientId: String): Role? {
+        val own = currentState.node?.record?.takeIf { it.clientId == clientId }?.storedRole
+        return own ?: currentState.clients.items.firstOrNull { it.id == clientId }?.role
+    }
 
     private fun order(work: NodeWork, order: GrantOrder) = whileWorking(work) {
         val result = board.approve(nodeId, order, signer) ?: return@whileWorking
@@ -215,6 +225,7 @@ internal class NodeViewModel(
         val problem = result.problemOrNull()
         val approval = (result as? HubResult.Success)?.value
         if (problem != null) emit(NodeEvent.Failure(problem))
+        if (approval is Approval.OtherRole) emit(NodeEvent.Message(R.string.nodes_other_role))
         if (approval is Approval.KeyFailed) emit(NodeEvent.Message(keyFailureText(approval.reason)))
     }
 

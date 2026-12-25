@@ -65,7 +65,7 @@ impl GrantStore for GrantTable {
     }
 
     fn close_client(&self, client: &ClientId) -> usize {
-        self.take_where(|grant| grant.key.client == *client).len()
+        self.take_where(|grant| grant.depends_on(client)).len()
     }
 
     fn close_all(&self) -> usize {
@@ -99,6 +99,7 @@ mod tests {
         let table = GrantTable::default();
         for (client, app, seconds) in [("a", "one", 10), ("a", "two", 20), ("b", "one", 30)] {
             table.put(Grant {
+                approved_by: key(client, app).client,
                 key: key(client, app),
                 role: Role::ROLE_OWNER,
                 opened_at: SystemTime::UNIX_EPOCH,

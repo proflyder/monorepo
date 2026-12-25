@@ -4,14 +4,14 @@ use std::net::SocketAddr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use hub_guard::access::Access;
 use hub_guard::channel::{ChannelAcceptor, HandshakeFailed, Secured};
 use hub_guard::config::{ConfigError, ConfigSource, NodeConfig};
 use hub_guard::control::{Command, ControlClient, EnrolmentStep, Reply, RoleName};
 use hub_guard::service::{Guard, Settings, StartError, System, initialise};
-use hub_identity::attestation::{AttestationError, AttestationVerifier, KeyUse};
+use hub_identity::attestation::{AttestationError, AttestationVerifier, KeyClaim};
 use hub_identity::entropy::SystemEntropy;
 use hub_identity::signer::Signer as _;
 use hub_protocol::channel::client_frame::Request;
@@ -19,10 +19,10 @@ use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
     ApprovalAccepted, ApprovalKey, Attestation, AttestationFormat, Challenge, ChallengeRequest,
     ClientFrame, DenyCode, Enrol, GetNodeStatus, GrantAction, GuardFrame, NodeStatus, OpenApp,
-    Role, SignedEnvelope,
+    PrepareEnrolment, Role, SignedEnvelope,
 };
 use hub_protocol::contract::{CHANNEL_VERSIONS, GRANT_PAYLOAD_TYPE};
-use hub_protocol::enrolment::Invite;
+use hub_protocol::enrolment::{EnrolmentKeys, Invite};
 use hub_protocol::frame;
 use hub_protocol::key::{AppId, ClientId, NodeId, PublicKey};
 use hub_testing::{ManualClock, MemoryApps, MemoryRelay, TestApproval, memory_tunnel, signer};
@@ -66,12 +66,9 @@ impl AttestationVerifier for FakeAttestation {
     fn verify(
         &self,
         attestation: &Attestation,
-        _key: &PublicKey,
-        _key_use: KeyUse,
-        challenge: &[u8; 32],
-        _now: SystemTime,
+        claim: &KeyClaim<'_>,
     ) -> Result<(), AttestationError> {
-        if attestation.certificates == [challenge.to_vec()] {
+        if attestation.certificates == [claim.challenge.to_vec()] {
             Ok(())
         } else {
             Err(AttestationError::Refused)
@@ -105,6 +102,7 @@ pub struct TestNode {
     pub clock: Arc<ManualClock>,
     pub config: EditableConfig,
     pub access: Arc<Access>,
+    pub node_key: PublicKey,
     pub apps: SharedApps,
     pub relay: MemoryRelay,
     pub uid: u32,
@@ -188,6 +186,7 @@ impl TestNode {
             },
         )?;
         let access = guard.access.clone();
+        let node_key = guard.node_key().public_key().clone();
         let (tunnel, relay) = memory_tunnel(access.node_id().clone());
         let apps = SharedApps::default();
         let (stop, stopped) = oneshot::channel();
@@ -204,6 +203,7 @@ impl TestNode {
             clock,
             config,
             access,
+            node_key,
             apps,
             relay,
             uid,
@@ -216,7 +216,7 @@ impl TestNode {
         self.restart_with(None).await
     }
 
-    async fn restart_with(
+    pub async fn restart_with(
         mut self,
         metrics_listen: Option<SocketAddr>,
     ) -> Result<Self, StartError> {
@@ -297,6 +297,7 @@ impl TestNode {
     pub async fn enrol(&self, device: &Device) -> TestChannel {
         let (control, invite) = self.invite(&device.enrol_command()).await;
         let mut channel = self.connect(device.seed, device.seed).await;
+        self.prepare(&mut channel, device).await;
         channel.send(device.enrol_request(&invite.secret)).await;
         confirm(control).await;
         let response = channel.receive().await;
@@ -304,9 +305,14 @@ impl TestNode {
         channel
     }
 
+    pub async fn prepare(&self, channel: &mut TestChannel, device: &Device) -> String {
+        channel.prepare(&self.node_key, device).await
+    }
+
     pub async fn enrol_is_refused(&self, device: &Device) {
         let (mut control, invite) = self.invite(&device.enrol_command()).await;
         let mut channel = self.connect(device.seed, device.seed).await;
+        self.prepare(&mut channel, device).await;
         channel.send(device.enrol_request(&invite.secret)).await;
         control.receive().await.expect("candidate");
         assert!(control.call(&Command::Confirm).await.is_err());
@@ -314,6 +320,13 @@ impl TestNode {
             denied(&channel.receive().await),
             DenyCode::DENY_CODE_ENROLMENT_REFUSED
         );
+    }
+}
+
+pub fn commit(keys: &EnrolmentKeys<'_>) -> PrepareEnrolment {
+    PrepareEnrolment {
+        key_commitment: keys.commitment().to_vec(),
+        ..PrepareEnrolment::default()
     }
 }
 
@@ -410,6 +423,12 @@ impl Device {
         self.approval.as_ref().map(|key| key.key().to_message())
     }
 
+    pub fn approval_key(&self) -> Option<PublicKey> {
+        let message = self.approval_message()?;
+        let key = hub_identity::approval::ApprovalKey::from_message(&message).expect("key");
+        Some(key.public_key().clone())
+    }
+
     pub fn enrol_request(&self, secret: &[u8; 16]) -> Enrol {
         let proof = self.approval.is_some().then(|| attestation(secret));
         Enrol {
@@ -503,6 +522,22 @@ impl<S: ByteStream> TestChannel<S> {
 
     pub async fn refused(&mut self, request: impl Into<Request>) -> DenyCode {
         denied(&self.ask(request).await)
+    }
+
+    pub async fn prepare(&mut self, node: &PublicKey, device: &Device) -> String {
+        let channel = signer(self.seed).public_key().clone();
+        let approval = device.approval_key();
+        let keys = EnrolmentKeys {
+            node,
+            channel: &channel,
+            approval: approval.as_ref(),
+        };
+        match self.ask(commit(&keys)).await {
+            Response::EnrolmentPrepared(prepared) => {
+                keys.confirmation_code(&prepared.nonce.try_into().expect("nonce"))
+            }
+            response => panic!("{response:?}"),
+        }
     }
 
     pub async fn challenge(&mut self, request: ChallengeRequest) -> Challenge {
