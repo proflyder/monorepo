@@ -58,7 +58,7 @@ ignore_alerts:
 
 group_order: [Голос, Дом, Планировщик, Мониторинг, Секреты и сеть, Приложения, Платформа]
 
-ignore_workloads:
+ignore_workloads: []
 
 services:
   - id: voice-proxy
