@@ -1,0 +1,192 @@
+package dev.proflyder.home.feature.nodes.enrol
+
+import agenthub.proto.channel.v1.ApprovalKey
+import agenthub.proto.channel.v1.ApprovalKeyKind
+import agenthub.proto.channel.v1.Attestation
+import agenthub.proto.channel.v1.AttestationFormat
+import agenthub.proto.channel.v1.Enrol
+import agenthub.proto.channel.v1.Enrolled
+import agenthub.proto.channel.v1.GuardFrame
+import agenthub.proto.channel.v1.ReplaceApprovalKey
+import agenthub.protocol.Enrolment
+import agenthub.protocol.KeyIds
+import com.google.protobuf.ByteString
+import dev.proflyder.home.core.hub.HubChannel
+import dev.proflyder.home.core.hub.HubConnections
+import dev.proflyder.home.core.hub.HubResult
+import dev.proflyder.home.core.hub.then
+import dev.proflyder.home.core.model.AppLogger
+import dev.proflyder.home.core.model.info
+import dev.proflyder.home.core.runtime.IoDispatcher
+import dev.proflyder.home.feature.nodes.data.NodeStore
+import dev.proflyder.home.feature.nodes.data.StoredNodes
+import dev.proflyder.home.feature.nodes.hub.answer
+import dev.proflyder.home.feature.nodes.hub.outOfProtocol
+import dev.proflyder.home.feature.nodes.hub.plainName
+import dev.proflyder.home.feature.nodes.identity.CreatedKey
+import dev.proflyder.home.feature.nodes.identity.NodeKeys
+import dev.proflyder.home.feature.nodes.identity.PhoneSupport
+import dev.proflyder.home.feature.nodes.model.LoopbackPlan
+import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.nodes.model.NodeRecord
+import dev.proflyder.home.feature.nodes.model.problemOrNull
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal sealed interface EnrolOutcome {
+    data class Done(val nodeId: String) : EnrolOutcome
+
+    data class Refused(val problem: NodeProblem) : EnrolOutcome
+
+    data object NoKeys : EnrolOutcome
+
+    data object NotSaved : EnrolOutcome
+
+    data object TooManyNodes : EnrolOutcome
+}
+
+@SingleIn(AppScope::class)
+@Inject
+internal class Enroller(
+    private val connections: HubConnections,
+    private val keys: NodeKeys,
+    private val store: NodeStore,
+    private val logger: AppLogger,
+    @IoDispatcher private val io: CoroutineDispatcher,
+) {
+    private val turn = Mutex()
+
+    fun support(): PhoneSupport = keys.support()
+
+    suspend fun known(nodeId: String): NodeRecord? = withContext(io) { store.stored()?.let { usable(it, nodeId) } }
+
+    suspend fun deleteUnusedKeys() = turn.withLock { withContext(io) { store.stored()?.let(::sweep) ?: Unit } }
+
+    suspend fun enrol(invite: Invite, onCode: (String) -> Unit): EnrolOutcome = turn.withLock {
+        withContext(io) { enrolOnce(invite, onCode) }
+    }
+
+    private suspend fun enrolOnce(invite: Invite, onCode: (String) -> Unit): EnrolOutcome {
+        val stored = store.stored() ?: return EnrolOutcome.NotSaved
+        sweep(stored)
+        val existing = usable(stored, invite.node.id)
+        val outcome = existing?.let { replaceApprovalKey(invite, it, onCode) } ?: enrolNew(invite, stored, onCode)
+        logger.info(TAG, "Enrolment ended: ${outcome::class.simpleName}")
+        return outcome
+    }
+
+    private fun usable(stored: StoredNodes, nodeId: String): NodeRecord? =
+        stored.records.firstOrNull { it.id == nodeId && keys.channel(it.channelAlias) != null }
+
+    private suspend fun enrolNew(invite: Invite, stored: StoredNodes, onCode: (String) -> Unit): EnrolOutcome {
+        val previous = stored.records.firstOrNull { it.id == invite.node.id }
+        val host = previous?.hostNumber ?: LoopbackPlan.host(stored.nextHost) ?: return EnrolOutcome.TooManyNodes
+        val challenge = Enrolment.attestationChallenge(invite.secret)
+        val channelKey = keys.createChannelKey(challenge) ?: return EnrolOutcome.NoKeys
+        val approvalKey = keys.createApprovalKey(challenge) ?: return dropping(EnrolOutcome.NoKeys, channelKey)
+        val identity = keys.channel(channelKey.alias) ?: return dropping(EnrolOutcome.NoKeys, channelKey, approvalKey)
+        val answer = connections.useChannel(invite.node, identity) { channel ->
+            onCode(codeOf(channel, channelKey.publicKeySpki, approvalKey))
+            channel.request(CONFIRMATION_TIME) { setEnrol(enrolMessage(invite, channelKey, approvalKey)) }
+                .then { it.answer(GuardFrame.ResponseCase.ENROLLED, GuardFrame::getEnrolled) }
+                .then { checked(it, channelKey) }
+        }
+        if (answer !is HubResult.Success) return dropping(refused(answer), channelKey, approvalKey)
+        return saved(recordOf(invite, answer.value, NewNode(host, previous?.ports.orEmpty(), channelKey.alias, approvalKey.alias)))
+    }
+
+    private suspend fun replaceApprovalKey(invite: Invite, record: NodeRecord, onCode: (String) -> Unit): EnrolOutcome {
+        val identity = keys.channel(record.channelAlias) ?: return EnrolOutcome.NoKeys
+        val approvalKey = keys.createApprovalKey(Enrolment.attestationChallenge(invite.secret)) ?: return EnrolOutcome.NoKeys
+        val answer = connections.useChannel(invite.node, identity) { channel ->
+            onCode(codeOf(channel, identity.publicKeySpki, approvalKey))
+            channel.request(CONFIRMATION_TIME) { setReplaceApprovalKey(replacement(invite, approvalKey)) }
+                .then { it.answer(GuardFrame.ResponseCase.APPROVAL_KEY_REPLACED) { } }
+        }
+        if (answer !is HubResult.Success) return dropping(refused(answer), approvalKey)
+        return saved(record.copy(approvalAlias = approvalKey.alias, relay = invite.relay))
+            .also { keys.delete(record.approvalAlias) }
+    }
+
+    private fun codeOf(channel: HubChannel, channelKeySpki: ByteArray, approvalKey: CreatedKey): String =
+        Enrolment.confirmationCode(channel.nodeKeySpki, channelKeySpki, approvalKey.publicKeySpki)
+
+    private fun checked(enrolled: Enrolled, channelKey: CreatedKey): HubResult<Enrolled> {
+        val ownId = KeyIds.fromDigest(KeyIds.digest(channelKey.publicKeySpki))
+        val isValid = enrolled.clientId == ownId && enrolled.appIdsList.all(KeyIds::isAppId)
+        return if (isValid) HubResult.Success(enrolled) else outOfProtocol()
+    }
+
+    private fun recordOf(invite: Invite, enrolled: Enrolled, place: NewNode): NodeRecord = NodeRecord(
+        id = invite.node.id,
+        keySha256 = invite.keySha256,
+        relay = invite.relay,
+        name = plainName(enrolled.nodeName).ifEmpty { invite.node.id.take(SHORT_ID) },
+        clientId = enrolled.clientId,
+        role = enrolled.role.name,
+        ports = LoopbackPlan.ports(place.ports, enrolled.appIdsList),
+        hostNumber = place.hostNumber,
+        channelAlias = place.channelAlias,
+        approvalAlias = place.approvalAlias,
+    )
+
+    private suspend fun saved(record: NodeRecord): EnrolOutcome = withContext(NonCancellable) {
+        if (store.put(record)) EnrolOutcome.Done(record.id) else EnrolOutcome.NotSaved
+    }
+
+    private fun refused(answer: HubResult<*>): EnrolOutcome =
+        answer.problemOrNull()?.let(EnrolOutcome::Refused) ?: EnrolOutcome.NotSaved
+
+    private fun dropping(outcome: EnrolOutcome, vararg created: CreatedKey): EnrolOutcome {
+        created.forEach { keys.delete(it.alias) }
+        return outcome
+    }
+
+    private fun sweep(stored: StoredNodes) {
+        val named = stored.records.flatMap { it.aliases }.toSet()
+        if (named.isNotEmpty()) keys.deleteAllExcept(named)
+    }
+
+    private class NewNode(
+        val hostNumber: Int,
+        val ports: Map<String, Int>,
+        val channelAlias: String,
+        val approvalAlias: String,
+    )
+
+    private companion object {
+        const val TAG = "Enroller"
+        const val SHORT_ID = 8
+        val CONFIRMATION_TIME = 10.minutes
+    }
+}
+
+private fun enrolMessage(invite: Invite, channelKey: CreatedKey, approvalKey: CreatedKey): Enrol = Enrol.newBuilder()
+    .setSecret(ByteString.copyFrom(invite.secret))
+    .setApprovalKey(approvalMessage(approvalKey))
+    .setChannelAttestation(attestation(channelKey))
+    .setApprovalAttestation(attestation(approvalKey))
+    .build()
+
+private fun replacement(invite: Invite, approvalKey: CreatedKey): ReplaceApprovalKey = ReplaceApprovalKey.newBuilder()
+    .setSecret(ByteString.copyFrom(invite.secret))
+    .setApprovalKey(approvalMessage(approvalKey))
+    .setApprovalAttestation(attestation(approvalKey))
+    .build()
+
+private fun approvalMessage(key: CreatedKey): ApprovalKey = ApprovalKey.newBuilder()
+    .setKind(ApprovalKeyKind.APPROVAL_KEY_KIND_ECDSA_P256)
+    .setPublicKey(ByteString.copyFrom(key.publicKeySpki))
+    .build()
+
+private fun attestation(key: CreatedKey): Attestation = Attestation.newBuilder()
+    .setFormat(AttestationFormat.ATTESTATION_FORMAT_ANDROID_KEY)
+    .addAllCertificates(key.certificates.map(ByteString::copyFrom))
+    .build()

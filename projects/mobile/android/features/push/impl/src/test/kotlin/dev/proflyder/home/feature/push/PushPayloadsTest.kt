@@ -100,4 +100,47 @@ class PushPayloadsTest {
         assertEquals(PushPayloads.MAX_TITLE_CHARS, message.title.length)
         assertEquals(PushPayloads.MAX_BODY_CHARS, message.body.length)
     }
+
+    @Test
+    fun everyKindOfAgentSignalIsDecodedWithoutText() = AgentSignalKind.entries.forEach { kind ->
+        val expected = AgentSignal(kind, NODE_ID, REF, occurredAtMillis = 1_766_600_000_000)
+
+        assertEquals(PushMessage.Agent(expected), agentSignal("kind" to kind.wire, "title" to "ignored", "body" to "ignored"))
+    }
+
+    @Test
+    fun aDamagedAgentSignalIsDropped() {
+        val damages = listOf(
+            "v" to "2",
+            "v" to "",
+            "kind" to "shutdown",
+            "node_id" to NODE_ID.dropLast(1),
+            "node_id" to NODE_ID.uppercase(),
+            "node_id" to "../" + NODE_ID.drop(3),
+            "ref" to REF + "0",
+            "ref" to REF.uppercase(),
+            "occurred_at_unix_ms" to "0",
+            "occurred_at_unix_ms" to "-1",
+            "occurred_at_unix_ms" to "soon",
+        )
+        damages.forEach { damage -> assertNull("$damage", agentSignal(damage)) }
+        assertNull(PushPayloads.decode(mapOf("type" to "agent_signal"), "Title", "Body"))
+    }
+
+    private fun agentSignal(vararg changes: Pair<String, String>): PushMessage? {
+        val valid = mapOf(
+            "type" to "agent_signal",
+            "v" to "1",
+            "kind" to AgentSignalKind.FINISHED.wire,
+            "node_id" to NODE_ID,
+            "ref" to REF,
+            "occurred_at_unix_ms" to "1766600000000",
+        )
+        return PushPayloads.decode(valid + changes, null, null)
+    }
+
+    private companion object {
+        const val NODE_ID = "terbsqxiscacsqnk2cprz42c6qzyhn2z"
+        const val REF = "0123456789abcdef0123456789abcdef"
+    }
 }

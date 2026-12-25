@@ -46,6 +46,8 @@ metro_android_library(
         "//projects/mobile/android/features/connection/impl",
         "//projects/mobile/android/features/music/api",
         "//projects/mobile/android/features/music/impl",
+        "//projects/mobile/android/features/nodes/api",
+        "//projects/mobile/android/features/nodes/impl",
         "//projects/mobile/android/features/push/api",
         "//projects/mobile/android/features/push/impl",
         "//projects/mobile/android/features/reminders/api",

@@ -1,0 +1,12 @@
+table inet home_agent_hub
+delete table inet home_agent_hub
+table inet home_agent_hub {
+  chain prerouting {
+    type filter hook prerouting priority dstnat - 10; policy accept;
+    iifname "lo" accept
+    tcp dport != $hub_ports accept
+    fib daddr type != local accept
+    ip saddr $lan_cidr accept
+    meta l4proto tcp counter drop
+  }
+}

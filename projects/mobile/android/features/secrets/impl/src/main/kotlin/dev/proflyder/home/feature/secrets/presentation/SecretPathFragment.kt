@@ -8,6 +8,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import dev.proflyder.home.core.devicekey.DeviceSignatureResult
 import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import dev.proflyder.home.core.model.SecretVersion
 import dev.proflyder.home.core.navigation.Route
@@ -258,7 +259,7 @@ internal class SecretPathFragment :
     private fun sign(event: SecretPathEvent.Sign) {
         signer.requestSignature(requireActivity(), event.challenge.payload) { result ->
             when (result) {
-                is DeviceSignatureResult.Signed -> dispatch(SecretPathIntent.StepUpSigned(result.signature))
+                is DeviceSignatureResult.Signed -> dispatch(SecretPathIntent.StepUpSigned(DeviceKeyStore.encode(result.signature)))
                 DeviceSignatureResult.Cancelled -> dispatch(SecretPathIntent.StepUpCancelled)
                 is DeviceSignatureResult.Failed -> dispatch(SecretPathIntent.StepUpFailed(result.reason))
             }

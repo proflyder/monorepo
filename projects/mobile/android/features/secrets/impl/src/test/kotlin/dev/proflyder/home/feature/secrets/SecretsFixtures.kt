@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.secrets
 
+import dev.proflyder.home.core.devicekey.DeviceSignatureResult
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.model.DeviceAttestationChallenge
 import dev.proflyder.home.core.model.DeviceEnrollment
@@ -16,7 +17,6 @@ import dev.proflyder.home.core.model.StepUpOperation
 import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.presentation.DeviceKeyMaterial
 import dev.proflyder.home.feature.secrets.presentation.DeviceKeyResult
-import dev.proflyder.home.feature.secrets.presentation.DeviceSignatureResult
 import dev.proflyder.home.feature.secrets.presentation.SecretsDeviceSigner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

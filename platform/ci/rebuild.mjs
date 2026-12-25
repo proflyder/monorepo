@@ -10,6 +10,7 @@ export const GROUPS = {
   scheduler: ["scheduler"],
   "ha-bridge": ["ha-bridge"],
   "home-services": [
+    "hub-relay",
     "wakegrant",
     "intercom",
     "phone-push",
@@ -24,7 +25,6 @@ export const GROUPS = {
   "logon-provider": ["logon-provider"],
   "bulb-engine": ["bulb-engine-windows"],
   "code-index": ["code-index-release"],
-  "node-bundle": ["node-bundle"],
 };
 
 export function isNative(unit) {
@@ -32,7 +32,9 @@ export function isNative(unit) {
 }
 
 export function deployableUnits(config) {
-  return config.units.filter((unit) => isNative(unit) || unit.deployImages.length > 0);
+  return config.units.filter((unit) =>
+    isNative(unit) ? unit.nativePublish : unit.deployImages.length > 0,
+  );
 }
 
 export function deployableIds(config) {

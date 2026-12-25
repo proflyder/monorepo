@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.access.AppAccessSource
 import dev.proflyder.home.core.access.administrator
 import dev.proflyder.home.core.access.assistantAllowed
+import dev.proflyder.home.core.access.owner
 import dev.proflyder.home.core.access.secretsAllowed
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
@@ -13,6 +14,7 @@ import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.system.SystemDetailDestination
 import dev.proflyder.home.feature.system.SystemRepository
 import dev.proflyder.home.feature.system.SystemState
+import dev.proflyder.home.feature.nodes.NodesPresence
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -43,12 +45,18 @@ internal sealed interface SystemEvent {
 internal class SystemViewModel(
     private val repository: SystemRepository,
     access: AppAccessSource,
+    nodes: NodesPresence,
 ) : StateViewModel<SystemUiState, SystemIntent, SystemEvent>(SystemUiState()) {
     init {
-        combine(repository.state, access.state) { state, accessState ->
+        combine(repository.state, access.state, nodes.enrolled) { state, accessState, hasNodes ->
             SystemUiState(
                 system = state,
-                links = SystemLinks(accessState.administrator, accessState.secretsAllowed, accessState.assistantAllowed),
+                links = SystemLinks(
+                    access = accessState.administrator,
+                    secrets = accessState.secretsAllowed,
+                    assistant = accessState.assistantAllowed,
+                    machines = accessState.owner || hasNodes,
+                ),
             )
         }
             .runningFold(state.value to state.value) { (_, previous), next -> previous to next }

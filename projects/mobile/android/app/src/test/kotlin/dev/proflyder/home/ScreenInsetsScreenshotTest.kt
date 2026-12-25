@@ -198,6 +198,8 @@ class ScreenInsetsScreenshotTest(private val screen: InsetScreen) {
         private val ROUTES = listOf(
             route("access/tokens", DesignR.dimen.ds_space_l),
             route("connection/settings", DesignR.dimen.ds_space_l),
+            route("nodes/enrol", DesignR.dimen.ds_space_l),
+            route("nodes/machines", null),
             route("push/settings", DesignR.dimen.ds_space_l),
             route("secrets/catalog", null),
             route("secrets/device", DesignR.dimen.ds_space_xl),

@@ -83,6 +83,7 @@ projects/home/kubernetes/agent-host/personal/instance/prompts/voice.md  assistan
 projects/home/kubernetes/agent-host/personal/instance/skills/alert/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/agent-host/personal/instance/skills/report/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/agent-host/work/instance/agent.yaml  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-hub/manifests/prometheusrule.yaml  alert summary and description text sent to the owner in Russian
 projects/home/kubernetes/ha-config-sync/manifests/prometheusrule.yaml  alert summary and description text sent to the owner in Russian
 projects/home/kubernetes/ha-config-sync/test_manifests.py  test asserting Russian alert text
 projects/home/kubernetes/mcp-gateway/manifests/assistants.yaml  assistant context and voice-matched aliases in Russian
@@ -195,6 +196,7 @@ projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/LightSheetScreenshotTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/resources/fixtures/control_speak_payload.json  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/music/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/nodes/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/push/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushPayloadsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushChannelsTest.kt  tests asserting Russian Android UI behaviour

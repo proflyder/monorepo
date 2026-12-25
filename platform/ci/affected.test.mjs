@@ -300,10 +300,13 @@ function nativeUnit(overrides = {}) {
   });
 }
 
-function validateNative(unit) {
+function validateNative(unit, version = "0.1\n") {
   const tmp = tempDir();
   try {
     fs.mkdirSync(path.join(tmp, "native"));
+    if (version !== null) {
+      fs.writeFileSync(path.join(tmp, "native", "VERSION"), version);
+    }
     const config = new affected.Config({ units: [unit], invalidations: [] });
     return checkUnits.validateSchema(config, tmp);
   } finally {
@@ -313,6 +316,17 @@ function validateNative(unit) {
 
 test("native units: valid native unit is accepted", () => {
   assert.deepEqual(validateNative(nativeUnit()), []);
+});
+
+test("native units: a missing or malformed VERSION is rejected", () => {
+  assert.deepEqual(validateNative(nativeUnit(), null), [
+    "unit native: native unit without native/VERSION",
+  ]);
+  for (const version of ["", "1\n", "0.1.2\n", "next\n"]) {
+    assert.deepEqual(validateNative(nativeUnit(), version), [
+      "unit native: native/VERSION must hold only MAJOR.MINOR",
+    ]);
+  }
 });
 
 test("native units: missing artifacts or checksums is rejected", () => {
@@ -402,6 +416,7 @@ test("real repo: native workflow change runs native units without releasing them
   );
   assert.equal(result.routes.native.mode, "all");
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -409,7 +424,7 @@ test("real repo: native workflow change runs native units without releasing them
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
@@ -497,6 +512,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     }),
   );
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -507,6 +523,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
   assert.deepEqual(
     entries.native.map((entry) => [entry.id, entry.publish]),
     [
+      ["hub-connector-windows", false],
       ["code-index-release", false],
       ["bulb-engine-windows", false],
       ["node-bundle", false],
@@ -863,6 +880,20 @@ test("deploy: a hub proto change tests both hub units and deploys nothing", () =
   const ids = (platform) => result.routes[platform].units.map((unit) => unit.id);
   assert.ok(ids("bazel").includes("agent-hub"));
   assert.ok(ids("android").includes("agent-hub-kotlin"));
+});
+
+test("deploy: the relay ships with its own crates and not with the guard", () => {
+  const config = affected.loadConfig();
+  const deployed = (label) => {
+    const result = routeReal(
+      ["solutions/agent-hub/crates/hub-guard/src/lib.rs"],
+      undefined,
+      { affectedRules: () => new Set([label]) },
+    );
+    return affected.deployEntries(result, config).map((entry) => entry.id);
+  };
+  assert.deepEqual(deployed("//solutions/agent-hub/crates/hub-relay:hub_relay"), ["hub-relay"]);
+  assert.deepEqual(deployed("//solutions/agent-hub/crates/hub-guard:hub_guard"), []);
 });
 
 test("deploy: a runtime chart change deploys the voice runtime with per-image packages", () => {
@@ -2058,6 +2089,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -2066,7 +2098,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   ]);
   assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), [
     "platform-deploy",
-    "voice-proxy", "agent-hub", "code-index",
+    "voice-proxy", "agent-hub", "hub-relay", "code-index",
     "health-exporter",
     "scheduler",
     "wakegrant",
@@ -2088,7 +2120,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   assert.deepEqual(result.routes.quality.units.map((unit) => unit.id), ["repository"]);
   assert.deepEqual(
     affected.deployEntries(result, config).map((entry) => entry.id).sort(),
-    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "intercom",
+    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "hub-relay", "intercom",
      "mcp-gateway", "phone-push", "scheduler", "secrets-gateway", "wakegrant"],
   );
   assert.equal(result.androidDistribute, false);
@@ -2138,6 +2170,7 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -2152,6 +2185,7 @@ test("platform bazel routing: windows patches reach only native", () => {
   assert.deepEqual(result.changed, [affected.BAZEL_CONFIG_NATIVE]);
   assert.deepEqual(result.routes.android.units, []);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -2184,6 +2218,7 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
     "solutions/scheduler/crates/scheduler/src/api/service.rs",
   ]);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
@@ -2326,7 +2361,7 @@ test("real repo: markdown inside a native unit does not release it when every un
     }),
   );
   const native = affected.matrixEntries(result, config).native;
-  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "logon-provider", "node-bundle", "pulsar"]);
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "node-bundle", "pulsar"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
 
@@ -2494,7 +2529,7 @@ test("resolveBase: an explicit base that is gone gives no base instead of HEAD",
   assert.match(affected.resolveBase(REPO, "HEAD"), /^[0-9a-f]{40}$/);
 });
 
-test("release: a missing base publishes every native unit but the unfinished node bundle and every image", async () => {
+test("release: a missing base publishes every released native unit and every image", async () => {
   const computed = await withAsyncDeps(
     {
       route: (config, changed, options) =>
@@ -2506,7 +2541,7 @@ test("release: a missing base publishes every native unit but the unfinished nod
   assert.equal(outputs.everything, "true");
   assert.deepEqual(
     JSON.parse(outputs.native_units).filter((entry) => !entry.publish).map((entry) => entry.id),
-    ["node-bundle"],
+    ["hub-connector-windows", "node-bundle"],
   );
   assert.deepEqual(
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),

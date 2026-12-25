@@ -265,14 +265,13 @@ Each stage is its own PR with its own checks; software facts are in
 
 ### Agent hub
 
-- [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
-      messages, interfaces, fakes and fixtures. Open: connector for Windows; Android
-      connector and screens; app adapter; push and assistant routes in the
-      home services; relay deployment; attack and compatibility tests.
+- [ ] **Build the parts on top of the contracts.** Open: the push and assistant
+      routes in the home services; attack and compatibility tests.
 - [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
-      publishes no bundle until the adapter exists. Then: build and
-      pack them in `build.sh`, set the publish fields of `node-bundle` in
-      `platform/ci/units.mjs`, create CT 104, install, and pass `node-admin
+      publishes no bundle. Next: pack the guard and the T3 adapter in
+      `build.sh`, set the publish fields of `node-bundle` in
+      `platform/ci/units.mjs`, add its group to `platform/ci/rebuild.mjs` and
+      `deploy-services.yml`, create CT 104, install, and pass `node-admin
       self-check`. Not tried on a machine yet: the units and namespaces in an
       unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
       only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App. Add
@@ -282,6 +281,13 @@ Each stage is its own PR with its own checks; software facts are in
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
       verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
+- [ ] **Switch the relay on.** The deployment is merged with `suspend: true`.
+      Next: the steps in `projects/home/kubernetes/agent-hub/README.md`,
+      "Switch on"; phone-push needs `POST /v1/push/agent-signal` first, or no
+      signal is acknowledged. Then check from inside the pod that LAN hosts and
+      other services are unreachable.
+- [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
+      README; it changes the firewall of CT 102.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
@@ -290,6 +296,27 @@ Each stage is its own PR with its own checks; software facts are in
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node
       key is a file; a TPM needs a second `Signer`.
+- [ ] **Try the T3 Code adapter against a real server.** `adapters/t3-adapter` is
+      tested only with a fake built from the v0.1.17 source. Next: run both modes
+      in a lab, check sign-in, a restart with an open approval and a launch in a
+      new worktree. The guard has to listen on one socket per app and mode.
+- [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
+      linted for Windows, but its system part has never run. Next: check that the
+      TPM key cannot be exported, that Windows Hello creates an ES256 key, that a
+      foreign program and a second user are refused, the tray, and the stock app
+      at a `127.0.0.x` address. The test for cookies of two nodes does not run on
+      macOS; it runs on Linux in CI.
+- [ ] **Delivery of the connector.** CI builds the two programs and publishes
+      nothing. Decide on installation, start at logon, updates and a code
+      signature. A separate Windows account for the connector would keep its
+      files away from other programs of the user; decide whether that is worth
+      the installation work.
+- [ ] **Android client on a real phone.** Not proven without a device and a guard:
+      the TLS exporter and hybrid group of the system Conscrypt, the owner check
+      at home under the own VPN, separate T3 Code sessions on `127.0.0.2` and
+      `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
+      approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
+      app targets API 37.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

@@ -1,0 +1,31 @@
+load("//platform/android:defs.bzl", "home_android_local_test", "metro_android_library")
+
+package(default_visibility = ["//visibility:public"])
+
+metro_android_library(
+    name = "devicekey",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    custom_package = "dev.proflyder.home.core.devicekey",
+    manifest = "src/main/AndroidManifest.xml",
+    deps = [
+        "@maven//:androidx_annotation_annotation_jvm",
+        "@maven//:dev_zacsweers_metro_runtime_jvm",
+    ],
+)
+
+home_android_local_test(
+    name = "robolectric_test",
+    srcs = glob(["src/test/kotlin/**/*.kt"]),
+    associates = [":devicekey"],
+    custom_package = "dev.proflyder.home.core.devicekey",
+    manifest = "src/test/AndroidManifest.xml",
+    test_classes = [
+        "dev.proflyder.home.core.devicekey.BiometricPromptsTest",
+        "dev.proflyder.home.core.devicekey.BiometricSigningTest",
+        "dev.proflyder.home.core.devicekey.KeyParametersTest",
+    ],
+    deps = [
+        "@maven//:junit_junit",
+        "@maven//:org_robolectric_robolectric",
+    ],
+)

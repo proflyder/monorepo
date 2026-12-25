@@ -9,6 +9,7 @@ import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.SystemSnapshot
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.network.SystemDashboardClient
+import dev.proflyder.home.feature.nodes.NodesPresence
 import dev.proflyder.home.feature.system.SystemDetailDestination
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemFixtures
@@ -57,6 +58,10 @@ class SystemViewModelTest {
         override val state: StateFlow<AppAccessState> = mutable
     }
 
+    private class FakeNodes : NodesPresence {
+        override val enrolled = MutableStateFlow(false)
+    }
+
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
@@ -67,7 +72,7 @@ class SystemViewModelTest {
     fun theScreenMirrorsTheRepositoryAndReportsAFailedRefreshOnce() = runTest(UnconfinedTestDispatcher()) {
         val repository = FakeRepository()
         val access = FakeAccess()
-        val viewModel = SystemViewModel(repository, access)
+        val viewModel = SystemViewModel(repository, access, FakeNodes())
         val events = mutableListOf<SystemEvent>()
         backgroundScope.launch { viewModel.events.toList(events) }
 
@@ -95,6 +100,22 @@ class SystemViewModelTest {
 
         viewModel.dispatch(SystemIntent.OpenLink(Route.Link(SecretsRoutes.CATALOG)))
         assertEquals(SystemEvent.OpenRoute(Route.Link(SecretsRoutes.CATALOG)), events.last())
+    }
+
+    @Test
+    fun machinesAreOfferedToTheOwnerAndToAnEnrolledPhone() = runTest(UnconfinedTestDispatcher()) {
+        val access = FakeAccess()
+        val nodes = FakeNodes()
+        val viewModel = SystemViewModel(FakeRepository(), access, nodes)
+        access.mutable.value = AppAccessState.Ready(AppAccess("Guest", AppModule.entries.toSet(), owner = false))
+        assertFalse(viewModel.state.value.links.machines)
+
+        nodes.enrolled.value = true
+        assertTrue(viewModel.state.value.links.machines)
+
+        nodes.enrolled.value = false
+        access.mutable.value = AppAccessState.Ready(AppAccess("Owner", AppModule.entries.toSet(), owner = true))
+        assertTrue(viewModel.state.value.links.machines)
     }
 
     @Test

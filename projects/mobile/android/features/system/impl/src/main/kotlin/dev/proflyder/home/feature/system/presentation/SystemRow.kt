@@ -43,4 +43,5 @@ internal data class SystemLinks(
     val access: Boolean = false,
     val secrets: Boolean = false,
     val assistant: Boolean = false,
+    val machines: Boolean = false,
 )

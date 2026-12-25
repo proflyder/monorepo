@@ -1,0 +1,108 @@
+# t3-adapter
+
+Connects the hub guard with T3 Code on the same machine. One binary, two modes,
+each with its own process, token, state folder and guard socket:
+
+- `signals` turns events of T3 Code into signals without content. Its token can
+  only read.
+- `tasks` carries out the task calls of the assistant role. Its token goes no
+  further than the widest `mode` in the allow list.
+
+Written against T3 Code v0.1.17. The fixtures in `tests/support/t3.rs` follow the
+source of that tag; they were not recorded from a running server.
+
+## Running
+
+`t3-adapter signals|tasks --help` lists the options and their environment
+variables. The state folder must belong to the adapter user with mode 0700. T3
+Code is reached only at a literal loopback address, and metrics listen only on
+loopback.
+
+### Pairing socket
+
+The adapter never starts `t3` and needs no access to its data folder. For each
+sign-in it connects to `PAIRING_SOCKET` and reads JSON with a `credential` until
+the end of the stream, at most 16 KiB in 30 seconds. It sends nothing. Behind the
+socket systemd starts, per connection, with standard output on the socket:
+
+- `signals`: `t3 auth pairing create --json --ttl 2m --scope orchestration:read`
+- `tasks`: the same with `--scope orchestration:operate` added
+
+The listener must be root. With `Accept=yes` the peer credentials are those of
+PID 1, which opened the socket, and not of the user the service runs as.
+
+Each mode needs its own socket that only its user can open. T3 Code refuses a
+code with too few scopes. It does not report one with too many: the scopes in the
+token answer follow the access the adapter asked for, not the code. The adapter
+revokes a token whose scopes differ from that access, but the scopes of the unit
+have to be right in the unit.
+
+Allow list for `tasks`, read once at start. The file and its folder belong to
+root and nobody else can write to them:
+
+```json
+{
+  "targets": {
+    "home": {
+      "project": "<project id>",
+      "provider": "<provider instance id>",
+      "model": "<model>",
+      "effort": { "option": "effort", "value": "low" },
+      "mode": "auto-accept-edits"
+    }
+  }
+}
+```
+
+`mode` is `approval-required`, `auto-accept-edits` or `auto`. Full access does not
+parse. `effort` is optional; its option is named `effort` for Claude and
+`reasoningEffort` for Codex.
+
+## Security rules
+
+- The code can call five tools: launch, list, read, send and interrupt. There is
+  no call that answers a question or an approval.
+- `send` is refused while a question or approval is open, and always queues a new
+  turn. A question that appears between the check and the send stays open.
+- A client sees only its own tasks. Another client's task looks like an unknown
+  one.
+- Titles, prompts and answers never reach signals, logs, metrics or SQLite.
+  Error texts of T3 Code are dropped too, because they can quote content.
+- The guard is accepted only if its process runs as `GUARD_UID`.
+
+## Code notes
+
+### Signals
+
+- The three event streams have separate cursors, so an answer can arrive before
+  its question. The store remembers answered requests and stays silent.
+- T3 Code keeps recent events in memory only. After each stream opens or reports
+  a gap, the adapter compares its open waits with the thread list. An event newer
+  than the list wins.
+- The queue holds an hour and at most 1024 signals. When an undelivered approval
+  or question expires, its wait is forgotten too, and the next comparison raises
+  it again. Results older than an hour are skipped.
+- `RESOLVED` is sent when the last wait of a thread is gone. If the run died at
+  the same time without an event, `FAILED` follows.
+
+### Tasks
+
+- T3 Code removes duplicate requests only within one client session, and a new
+  token is a new session. A launch is therefore found again by its title, which
+  holds the task id. A lost `send` is repeated only in the same session;
+  otherwise the caller gets `INTERNAL` and should look at the status.
+- A launch with an unknown outcome keeps its slot for two minutes.
+- The limits cover all clients of one adapter: 2 unfinished tasks, 20 starts in
+  24 hours, 2 hours per run. A task that waits for the owner still counts. A
+  message to a finished task counts as a start and opens a new two hours.
+- The time limit uses the clock since boot. After a restart the rest is computed
+  from wall time.
+- A refusal is not stored under the idempotency key, so the same key can be used
+  again after `LIMIT_REACHED`.
+
+### Sign-in
+
+T3 Code issues MCP tokens for 30 days without a refresh token. The adapter signs
+in again after 7 days, moves the streams to the new token and revokes the old one
+a minute later. A rejected token is replaced with growing pauses.
+`t3_adapter_token_expires_timestamp_seconds` shows when the current one ends.

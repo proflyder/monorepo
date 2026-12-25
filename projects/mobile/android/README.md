@@ -78,7 +78,8 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   `deviceSigner()` returns `UnsupportedDeviceSigner` on API 26–27 and the
   `@RequiresApi(P)` `AndroidDeviceSigner` above it, which composes
   `DeviceKeyStore` (aliases, key generation, signing key) and
-  `BiometricSigning` (prompt and callback). Before Android 11 the step-up
+  `BiometricSigning` (prompt and callback); the keystore calls and the prompt
+  live in `core/devicekey`, shared with **Machines**. Before Android 11 the step-up
   prompt accepts biometrics only and has a Cancel button; the unlock prompt on
   Android 9 offers the screen lock through its second button
   (`BiometricPrompts`). `setInvalidatedByBiometricEnrollment`
@@ -98,6 +99,10 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   window. Secrets notifications use `VISIBILITY_SECRET` so paths
   stay off the lock screen, the client is excluded from network inspection and
   values are never cached on disk.
+- **System → Machines** (`features/nodes`, the owner or a phone that is already
+  enrolled) opens time-limited access to agent programs on own computers over
+  [agent-hub](../../../solutions/agent-hub/README.md); see
+  [Machines](#machines).
 - **System → Assistant** (owner with the `chat` module) is the read-only
   `features/assistant` screen over mcp-gateway `/v1/assistant/*`: **Agents** (bb
   threads of the personal profile with status and runtime), **Reports**
@@ -280,6 +285,9 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   generated `app/res/values/google_services.xml`: CI lints the app with the
   real `google-services.json` (same job as the release APK), and the Firebase
   SDK reads those strings by name at runtime, so Lint cannot see their use.
+  The `CustomX509TrustManager` ignore covers only `core/hub` `PinnedKeys.kt`:
+  the hub channel accepts exactly one enrolled node key instead of a
+  certificate chain, and that JVM module has no `@SuppressLint`.
 - **detekt**: `detekt.yml` plus the first-party
   `home-rules` plug-in in `platform/android/detekt-rules`. There is no
   baseline; every finding fails. It takes the module tests from the
@@ -469,6 +477,7 @@ downloaded track library: music is the station's player, streamed state only.
 | WireGuard key pair, cached VPN profile | `vpn_wireguard_private_key`, `vpn_wireguard_public_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
 | OpenConnect client certificate | `vpn_ocserv_p12`, `vpn_certificate_name` | same Keystore key | swept on start | no | import the `.p12` again |
 | Secrets step-up key | Android Keystore P-256 (StrongBox), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
+| Machine keys and records | Android Keystore P-256 `nodes.channel.*`, `nodes.approval.*`; DataStore `nodes_records`, `nodes_next_host` | non-exportable; records hold no secret | records ride in the file and stay hidden without their key | no | enrol again; remove the old client on the machine |
 | Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
 | VPN settings (route, auto-connect, on open, auth mode) | DataStore | none | yes | yes | restored |
 | Appearance, assistant instance, favorites, control filter | DataStore | none | yes | yes | restored |
@@ -727,6 +736,11 @@ badges are selectors in `render`.
   fallback and its notification; an `AUTO_POLICY` failure is logged and ends
   as `Disconnected`, a failure once the network turns out to be home is
   `NotNeededAtHome`, a failed restart quietly ends as `Disconnected`.
+- Another feature can keep the built-in VPN up through `VpnHold`, also at home.
+  A hold wins over the automatic policy and never over the user: after a manual
+  off its state is `SWITCHED_OFF` until the feature calls `acquire()` again,
+  which is the user's retry. `COVERED` means that traffic of this app and of
+  other apps goes through the own tunnel.
 - Android restarts the WireGuard `VpnService` with an empty intent after the
   process is killed (sticky service) and for always-on VPN; both arrive as
   `SystemVpnStarts`. They never connect directly: `AutoConnectCoordinator`
@@ -968,6 +982,68 @@ compiles, but the binding never reaches `AppGraph`. Therefore:
 
 `PublicInImpl` encodes exactly these exceptions. Tests in other modules
 navigate by route string, not by an impl destination.
+
+
+## Machines
+
+`core/hub` is the client of the hub channel without Android types, so a plain JVM
+test runs it against a pinned TLS peer. `features/nodes` adds keys, grants, the
+loopback connector and the screens.
+
+- **Keys.** Every enrolment creates two hardware keys: the channel key signs TLS
+  handshakes without a prompt, the approval key asks for `BIOMETRIC_STRONG` on
+  every signature and has no PIN fallback. A newly added fingerprint invalidates
+  the approval key; the page then offers a key replacement, which uses a new
+  invite and keeps the channel key. Both keys carry an attestation over the
+  challenge from the invite. The TLS certificate is the attested leaf alone, so
+  it is not self-signed: the guard must read the key and ignore the issuer.
+- **Saved machines.** A Keystore or DataStore error may pass, so it never costs an
+  enrolment. A machine with an unreadable key is hidden and stays saved; only
+  *Forget* or its new enrolment replaces the record. Unused keys are deleted only
+  against a decoded list that names at least one machine: a corrupt settings file
+  is replaced by an empty one and must not look like "no machines". Undecodable
+  text is never overwritten, so enrolment then ends with "not saved" before it
+  contacts the machine.
+- **Android 12 is the minimum** (API 31): older versions have no public TLS
+  exporter, and without it a grant cannot be bound to the connection.
+- **A grant** is one channel: challenge, check, prompt, signature. The phone signs
+  only a statement whose node, client, target, app, action, duration and exporter
+  equal its own order. The prompt shows them.
+- **Connector.** While an own grant is open, the app listens on
+  `127.0.0.<machine>:<port>`. The host differs per machine because cookies ignore
+  ports: with one host two machines would share a session of the stock app. Host
+  and port are stored and never change; a taken address is an error, not a reason
+  to pick another one, since the stock app keeps the address it was given. The
+  host of a forgotten machine is never given to another one: `nodes_next_host`
+  only grows, and after `127.0.0.254` no new machine can be added. A new enrolment
+  of a saved machine keeps its host. A corrupt settings file loses the counter
+  together with the machines; clear the data of the stock app after that.
+- **Owner check.** Right after accept, `getConnectionOwnerUid` must name a UID
+  with exactly one package, the known one, signed by the pinned certificate.
+  Android answers only for connections inside the own VPN, so the connector holds
+  `VpnHold` for the whole grant, at home too. No answer is a refusal, and the
+  socket is reset before a byte is read.
+- **App ids** follow the guard configuration of a node: `t3-owner` is the
+  instance the stock app opens, `t3-assistant` takes only assistant grants. The
+  owner's `NodeStatus` does not list the assistant app, so its id is fixed in
+  `StockApps.kt`.
+- **Closing.** *Close access* stops the connector at once and then tells the
+  machine. If the machine does not confirm, the page says so and the request is
+  repeated on the next connection while the process lives; the grant also ends by
+  its own deadline. *Stop all* locks every machine and names those that did not
+  confirm. Unlocking is possible only on the machine.
+- **Service.** `NodeAccessService` runs only while a connector is open and carries
+  the *Close access* action. Without an enrolled machine the feature makes no
+  connection. Readings happen every 15 s only while a page is visible.
+- **Invites** come as an `agenthub1:` link from the system camera or as pasted
+  text. The link is taken out of the intent at once and is never in saved state.
+- **Signals.** FCM data `type=agent_signal`, `v=1`, `kind` (`finished`, `failed`,
+  `needs_approval`, `needs_answer`, `resolved`), `node_id`, `ref` and
+  `occurred_at_unix_ms`, named as in the signal of `hub-relay`. The text is
+  local, the name comes from the phone, a signal of an unknown machine is dropped
+  and `resolved` removes the notification with the same `ref`.
+- When the app side of a stream ends, the TLS socket is aborted without
+  `close_notify`; the guard sees a reset, which is expected.
 
 ## Constraints worth knowing
 

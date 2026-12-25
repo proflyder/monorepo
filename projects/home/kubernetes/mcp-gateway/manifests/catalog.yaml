@@ -58,6 +58,9 @@ ignore_alerts:
 
 group_order: [Голос, Дом, Планировщик, Мониторинг, Секреты и сеть, Приложения, Платформа]
 
+ignore_workloads:
+  - agent-hub/Deployment/hub-relay
+
 services:
   - id: voice-proxy
     title: Голосовой прокси

@@ -1,0 +1,65 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hub-relay
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home-observability
+spec:
+  groups:
+    - name: agent-hub
+      rules:
+        - alert: HubRelayDown
+          expr: absent(up{namespace="agent-hub", job="hub-relay"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+            component: agent-hub
+          annotations:
+            summary: "Ретранслятор агентов не работает"
+            description: >-
+              Prometheus не получает метрики hub-relay больше 5 минут. Новые
+              подключения к агентам с телефона и ПК невозможны, сами агенты
+              продолжают работать. Смотреть `mise run kubectl -- -n agent-hub
+              describe pod` и логи `deploy/hub-relay`.
+
+        - alert: HubRelayTunnelsReplaced
+          expr: increase(hub_relay_tunnels_replaced_total[10m]) > 8
+          for: 5m
+          labels:
+            severity: warning
+            component: agent-hub
+          annotations:
+            summary: "Туннели агентов постоянно вытесняют друг друга"
+            description: >-
+              За 10 минут туннель заменён {{ $value | printf "%.0f" }} раз.
+              Смена сети даёт единицы, а две машины с одним ключом туннеля дают
+              замену каждые 15-30 секунд: ключ мог быть скопирован. Найти узел в
+              логах `deploy/hub-relay`, затем раздел "Copied tunnel key" в
+              README agent-hub.
+
+        - alert: HubRelayVersionMismatch
+          expr: increase(hub_relay_tunnels_total{result="version"}[30m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: agent-hub
+          annotations:
+            summary: "Узел агентов не подходит ретранслятору по версии"
+            description: >-
+              У guard на узле и hub-relay нет общей версии протокола, узел не
+              может подключиться. Обновить guard на узле или откатить
+              ретранслятор.
+
+        - alert: HubNodeOffline
+          expr: hub_relay_nodes_registered - hub_relay_nodes_online > 0
+          for: 30m
+          labels:
+            severity: info
+            component: agent-hub
+          annotations:
+            summary: "Узлов агентов не на связи: {{ $value }}"
+            description: >-
+              Зарегистрированный узел дольше 30 минут без туннеля. Для
+              выключенной или спящей машины это нормально.

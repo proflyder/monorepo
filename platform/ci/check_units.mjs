@@ -238,6 +238,14 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
         problems.push(`${prefix}: native unit without workdir`);
       } else if (!isDirectory(path.resolve(root, unit.nativeWorkdir))) {
         problems.push(`${prefix}: native workdir missing: ${unit.nativeWorkdir}`);
+      } else {
+        const versionFile = path.join(unit.nativeWorkdir, "VERSION");
+        const absolute = path.resolve(root, versionFile);
+        if (!fs.existsSync(absolute)) {
+          problems.push(`${prefix}: native unit without ${versionFile}`);
+        } else if (!/^v?\d+\.\d+$/.test(fs.readFileSync(absolute, "utf8").trim())) {
+          problems.push(`${prefix}: ${versionFile} must hold only MAJOR.MINOR`);
+        }
       }
       if (!["script", "pulsar"].includes(unit.nativeKind)) {
         problems.push(`${prefix}: unknown native.kind '${unit.nativeKind}'`);

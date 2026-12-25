@@ -2564,12 +2564,49 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "hub-connector"
 version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "hex",
+ "hub-identity",
+ "hub-protocol",
+ "hub-relay",
+ "hub-testing",
+ "hub-transport",
+ "rand 0.10.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
 
 [[package]]
 name = "hub-connector-windows"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "data-encoding",
+ "hex",
+ "home-telemetry",
  "hub-connector",
+ "hub-identity",
+ "hub-protocol",
+ "hub-testing",
+ "p256",
+ "rand 0.10.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "windows",
 ]
 
 [[package]]
@@ -6669,7 +6706,37 @@ dependencies = [
 name = "t3-adapter"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "axum",
+ "backon",
+ "buffa",
+ "clap",
+ "data-encoding",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "home-http",
+ "home-runtime",
+ "home-secret",
+ "home-sqlite",
+ "home-telemetry",
+ "home-tls",
  "hub-protocol",
+ "hub-testing",
+ "jiff 0.2.41",
+ "prometheus-client",
+ "rand 0.10.3",
+ "reqwest",
+ "rusqlite",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

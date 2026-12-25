@@ -17,7 +17,8 @@ FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN"
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
 APP_SETTINGS = {"BB_CT_IP", "BB_PROJECT_ENGLISH_NOTES",
                 "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
-                "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
+                "HAOS_IP", "HA_URL", "HUB_CLIENT_NODE_PORT",
+                "HUB_GUARD_NODE_PORT", "INTERCOM_NODE_PORT", "LAN_CIDR",
                 "NODE_LAN_IP", "PVE_IP", "SCHEDULER_NODE_PORT", "STATION_IP",
                 "VPN_CT_IP", "WAKE_GRANT_NODE_PORT"}
 PINNED_SETTINGS = {"BUILD_ID"}
@@ -80,7 +81,20 @@ def unit_image_keys():
         ["node", "--input-type=module", "-e", script, str(ROOT)],
         check=True, capture_output=True, text=True,
     ).stdout)
-    return {re.sub(r"[^A-Z0-9]+", "_", image.upper()) + "_IMAGE" for image in images}
+    return {image_key(image) for image in images}
+
+
+def image_key(image):
+    return re.sub(r"[^A-Z0-9]+", "_", image.upper()) + "_IMAGE"
+
+
+def images_without_policy(images, policies, kustomizations):
+    suspended = set()
+    for kustomization in kustomizations.values():
+        if kustomization["spec"].get("suspend", False):
+            suspended |= required_variables(
+                substituted(kustomize(ROOT / kustomization["spec"]["path"])))
+    return {image for image in images - policies if image_key(image) not in suspended}
 
 
 def provided_variables(spec, image_keys):
@@ -244,6 +258,7 @@ class Cluster(unittest.TestCase):
             "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
             "flux-image-automation", "flux-image-policies", "app-station-updater",
+            "app-agent-hub",
         })
         sources = {
             "home-app-pins": ("GitRepository", "flux-pins"),
@@ -360,6 +375,7 @@ class Cluster(unittest.TestCase):
             "secrets-gateway": K8S / "secrets-gateway/manifests",
             "voice-runtime": ROOT / "projects/home-assistant/deploy/flux",
             "agent-host": K8S / "agent-host/work",
+            "hub-relay": K8S / "agent-hub/manifests",
         }
         self.assertEqual({unit["id"] for unit in units}, set(paths))
         unused = {("scheduler", "home-deploy")}
@@ -368,7 +384,7 @@ class Cluster(unittest.TestCase):
             for image in unit["images"]:
                 if (unit["id"], image) in unused:
                     continue
-                key = re.sub(r"[^A-Z0-9]+", "_", image.upper()) + "_IMAGE"
+                key = image_key(image)
                 with self.subTest(unit=unit["id"], image=image):
                     self.assertIn("${" + key + "}", rendered)
 
@@ -683,8 +699,10 @@ class ImageAutomation(unittest.TestCase):
         expected = set(json.loads(units.stdout))
         repos = by_name(self.policies, "ImageRepository")
         policies = by_name(self.policies, "ImagePolicy")
-        self.assertEqual(set(repos), expected | {"pulsar-firmware"})
-        self.assertEqual(set(policies), expected | {"pulsar-firmware"})
+        self.assertEqual(set(repos), set(policies))
+        self.assertIn("pulsar-firmware", repos)
+        self.assertLessEqual(set(repos), expected | {"pulsar-firmware"})
+        self.assertEqual(images_without_policy(expected, set(policies), self.cluster), set())
         firmware = policies.pop("pulsar-firmware")["spec"]
         self.assertEqual(firmware["filterTags"]["pattern"], r"^v[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertNotIn("digestReflectionPolicy", firmware)
@@ -693,6 +711,14 @@ class ImageAutomation(unittest.TestCase):
             self.assertEqual(policy["spec"]["filterTags"]["pattern"], r"^1\.0\.[0-9]+$")
             self.assertIn("semver", policy["spec"]["policy"])
             self.assertEqual(policy["spec"]["digestReflectionPolicy"], "Always")
+
+    def test_only_a_suspended_app_may_lack_a_policy(self):
+        app = self.cluster["app-agent-hub"]
+        for suspended, missing in ((True, set()), (False, {"hub-relay"})):
+            with self.subTest(suspended=suspended):
+                cluster = {**self.cluster,
+                           "app-agent-hub": {**app, "spec": {**app["spec"], "suspend": suspended}}}
+                self.assertEqual(images_without_policy({"hub-relay"}, set(), cluster), missing)
 
     def test_automation_writes_only_the_pins_branch_with_its_own_key(self):
         automation = by_name(self.policies, "ImageUpdateAutomation")["home-app-pins"]["spec"]

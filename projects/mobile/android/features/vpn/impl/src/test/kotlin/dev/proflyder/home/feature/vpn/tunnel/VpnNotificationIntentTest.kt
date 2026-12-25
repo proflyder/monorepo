@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.vpn.tunnel
 
 import dev.proflyder.home.core.runtime.IntentToken
 import dev.proflyder.home.feature.push.PushIntents
+import dev.proflyder.home.feature.vpn.VpnRoutes
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +19,7 @@ class VpnNotificationIntentTest {
 
         val intent = VpnNotifications.decorate(context, android.content.Intent())
 
-        assertEquals(VpnDestinationRoute.ROUTE, intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK))
+        assertEquals(VpnRoutes.MAIN, intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK))
         assertEquals(
             IntentToken(context).current(),
             intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN),

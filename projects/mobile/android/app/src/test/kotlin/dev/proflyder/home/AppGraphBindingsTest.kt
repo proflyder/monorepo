@@ -89,6 +89,8 @@ class AppGraphBindingsTest {
             "FirebaseRemoteConnectionSource",
             "AppearanceInstaller",
             "AppAccessSession",
+            "NodeBoard",
+            "NodeAccessServiceStarter",
         )
 
         val VIEW_MODELS = listOf(
@@ -99,6 +101,9 @@ class AppGraphBindingsTest {
             "dev.proflyder.home.feature.chat.presentation.ChatViewModel",
             "dev.proflyder.home.feature.connection.presentation.ConnectionViewModel",
             "dev.proflyder.home.feature.control.presentation.ControlViewModel",
+            "dev.proflyder.home.feature.nodes.presentation.EnrolViewModel",
+            "dev.proflyder.home.feature.nodes.presentation.MachinesViewModel",
+            "dev.proflyder.home.feature.nodes.presentation.NodeViewModel",
             "dev.proflyder.home.feature.push.presentation.PushSettingsViewModel",
             "dev.proflyder.home.feature.reminders.presentation.ReminderEditorViewModel",
             "dev.proflyder.home.feature.reminders.presentation.RemindersViewModel",

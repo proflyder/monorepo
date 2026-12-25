@@ -12,7 +12,7 @@ test("rebuild: every deployable unit belongs to exactly one group", () => {
   assert.deepEqual(
     [...grouped].sort(),
     [...rebuild.deployableIds(config)].sort(),
-    "groups must cover exactly the deployable units (deploy images + native)",
+    "groups must cover exactly the deployable units (deploy images + released native)",
   );
 });
 
@@ -30,7 +30,7 @@ test("rebuild: --all selects images and native units", () => {
   const plan = rebuild.plan(config, { all: true, groups: [], units: "" });
   assert.deepEqual(plan.ids, rebuild.deployableIds(config));
   assert.ok(plan.images.some((entry) => entry.id === "scheduler"));
-  assert.deepEqual(plan.native.map((entry) => entry.id), ["code-index-release", "bulb-engine-windows", "node-bundle", "logon-provider", "pulsar"]);
+  assert.deepEqual(plan.native.map((entry) => entry.id), ["code-index-release", "bulb-engine-windows", "logon-provider", "pulsar"]);
 });
 
 test("rebuild: a group rebuilds only its units", () => {
@@ -58,6 +58,10 @@ test("rebuild: an explicit id list overrides the groups", () => {
 test("rebuild: unknown ids and empty selections fail loudly", () => {
   assert.throws(
     () => rebuild.plan(config, { all: false, groups: [], units: "nope" }),
+    /unknown deployable unit/,
+  );
+  assert.throws(
+    () => rebuild.plan(config, { all: false, groups: [], units: "hub-connector-windows" }),
     /unknown deployable unit/,
   );
   assert.throws(

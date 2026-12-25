@@ -1,0 +1,265 @@
+package dev.proflyder.home.feature.nodes.presentation
+
+import agenthub.proto.channel.v1.GrantAction
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
+import dev.proflyder.home.core.devicekey.DeviceSignatureResult
+import dev.proflyder.home.core.hub.HubResult
+import dev.proflyder.home.core.model.Clock
+import dev.proflyder.home.core.navigation.Route
+import dev.proflyder.home.core.navigation.destination
+import dev.proflyder.home.core.presentation.StateViewModel
+import dev.proflyder.home.core.ui.SavedStateViewModelFactory
+import dev.proflyder.home.feature.nodes.NodeDestination
+import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.access.NodeBoard
+import dev.proflyder.home.feature.nodes.access.NodeSnapshot
+import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
+import dev.proflyder.home.feature.nodes.connector.AccessSession
+import dev.proflyder.home.feature.nodes.connector.AccessSessions
+import dev.proflyder.home.feature.nodes.connector.SessionKey
+import dev.proflyder.home.feature.nodes.connector.StockAppState
+import dev.proflyder.home.feature.nodes.connector.StockApps
+import dev.proflyder.home.feature.nodes.hub.Approval
+import dev.proflyder.home.feature.nodes.identity.NodeKeys
+import dev.proflyder.home.feature.nodes.impl.R
+import dev.proflyder.home.feature.nodes.model.GrantOrder
+import dev.proflyder.home.feature.nodes.model.HistorySlice
+import dev.proflyder.home.feature.nodes.model.problemOrNull
+import dev.proflyder.home.feature.vpn.VpnHold
+import dev.proflyder.home.feature.vpn.VpnHoldState
+import dev.proflyder.home.feature.vpn.VpnRoutes
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ClassKey
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.launchIn
+
+@Inject
+internal class NodeServices(
+    val board: NodeBoard,
+    val sessions: AccessSessions,
+    val apps: StockApps,
+    val keys: NodeKeys,
+    val hold: VpnHold,
+    val clock: Clock,
+)
+
+internal class NodeViewModel(
+    private val nodeId: String,
+    private val services: NodeServices,
+) : StateViewModel<NodeUiState, NodeIntent, NodeEvent>(NodeUiState()) {
+    private val board = services.board
+    private val signer = PromptSigner(services.keys, ::showPrompt) { emit(NodeEvent.DismissPrompt) }
+    private var isLeaving = false
+
+    init {
+        combine(board.nodes.filterNotNull(), services.sessions.state, services.hold.state, ::show).launchIn(viewModelScope)
+        viewModelScope.whileVisible(visibility, READ_PERIOD) { board.refresh(nodeId) }
+        viewModelScope.whileVisible(visibility, CLOCK_PERIOD) { tick() }
+    }
+
+    override fun handle(intent: NodeIntent) {
+        when (intent) {
+            is NodeIntent.ShowTab -> showTab(intent.tab)
+            is NodeIntent.ChooseApp -> chooseApp(intent.appId)
+            is NodeIntent.ChooseTime -> updateState { copy(seconds = intent.seconds) }
+            is NodeIntent.ChooseAssistantTime -> updateState { copy(assistantSeconds = intent.seconds) }
+            is NodeIntent.ToggleClient -> toggleClient(intent.clientId)
+            is NodeIntent.Signed -> signer.finish(intent.result)
+            NodeIntent.Refresh -> refresh()
+            NodeIntent.MoreHistory -> loadHistory(currentState.history.next)
+            else -> handleAccess(intent)
+        }
+    }
+
+    private fun handleAccess(intent: NodeIntent) {
+        when (intent) {
+            NodeIntent.OpenAccess -> orderOwn(GrantAction.GRANT_ACTION_OPEN)
+            NodeIntent.RenewAccess -> orderOwn(GrantAction.GRANT_ACTION_RENEW)
+            NodeIntent.CloseAccess -> closeAccess()
+            NodeIntent.Stop -> stop()
+            NodeIntent.Forget -> forget()
+            is NodeIntent.OpenForClient -> openForClient(intent.clientId)
+            is NodeIntent.CloseForClient -> closeForClient(intent)
+            is NodeIntent.Revoke -> revoke(intent.clientId)
+            else -> handleOutside(intent)
+        }
+    }
+
+    private fun handleOutside(intent: NodeIntent) {
+        when (intent) {
+            NodeIntent.RestartConnector -> currentState.app?.let { board.restartConnector(nodeId, it.id) }
+            NodeIntent.LaunchApp -> launchApp()
+            NodeIntent.CopyAddress -> currentState.session?.let { emit(NodeEvent.Copy(it.address)) }
+            NodeIntent.OpenVpn -> emit(NodeEvent.OpenRoute(Route.Link(VpnRoutes.MAIN)))
+            NodeIntent.EnrolAgain -> emit(NodeEvent.OpenRoute(Route.Link(NodesRoutes.ENROL)))
+            NodeIntent.AskStop -> emit(NodeEvent.ConfirmStop)
+            NodeIntent.AskForget -> emit(NodeEvent.ConfirmForget)
+            is NodeIntent.AskRevoke -> emit(NodeEvent.ConfirmRevoke(intent.client))
+            else -> Unit
+        }
+    }
+
+    private fun show(nodes: List<NodeSnapshot>, sessions: Map<SessionKey, AccessSession>, hold: VpnHoldState) {
+        val node = nodes.firstOrNull { it.id == nodeId } ?: return leave()
+        updateState { copy(node = node, hold = hold) }
+        showApp(sessions)
+        tick()
+    }
+
+    private fun showApp(sessions: Map<SessionKey, AccessSession>) {
+        val appId = currentState.app?.id
+        val session = appId?.let { sessions[SessionKey(nodeId, it)] }
+        val phoneApp = appId?.let(services.apps::state) ?: StockAppState.UNKNOWN
+        updateState { copy(session = session, phoneApp = phoneApp) }
+    }
+
+    private fun tick() = updateState { copy(nowNanos = services.clock.elapsedNanos(), nowMillis = services.clock.wallMillis()) }
+
+    private fun leave() {
+        if (isLeaving) return
+        isLeaving = true
+        emit(NodeEvent.OpenRoute(Route.Back))
+    }
+
+    private fun chooseApp(appId: String) {
+        updateState { copy(chosenApp = appId) }
+        showApp(services.sessions.state.value)
+    }
+
+    private fun showTab(tab: NodeTab) {
+        updateState { copy(tab = tab, openedClient = null) }
+        loadTab()
+    }
+
+    private fun loadTab() {
+        when (currentState.tab) {
+            NodeTab.ACCESS -> Unit
+            NodeTab.CLIENTS -> loadClients()
+            NodeTab.HISTORY -> loadHistory(before = 0)
+        }
+    }
+
+    private fun refresh() {
+        updateState { copy(isPulled = true) }
+        loadTab()
+        launch {
+            board.refresh(nodeId)
+            updateState { copy(isPulled = false) }
+        }
+    }
+
+    private fun loadClients() {
+        if (currentState.clients.isLoading) return
+        updateState { copy(clients = clients.copy(isLoading = true)) }
+        launch {
+            val result = board.clients(nodeId) ?: return@launch
+            val items = (result as? HubResult.Success)?.value ?: currentState.clients.items
+            updateState { copy(clients = Listing(items, isLoaded = true, problem = result.problemOrNull())) }
+        }
+    }
+
+    private fun loadHistory(before: Long) {
+        if (currentState.history.isLoading) return
+        updateState { copy(history = history.copy(isLoading = true)) }
+        launch { board.history(nodeId, before)?.let { showHistory(it, isContinued = before > 0) } }
+    }
+
+    private fun showHistory(result: HubResult<HistorySlice>, isContinued: Boolean) {
+        val page = (result as? HubResult.Success)?.value
+        val earlier = currentState.history.items.takeIf { isContinued || page == null }.orEmpty()
+        val items = (earlier + page?.lines.orEmpty()).distinctBy { it.sequence }
+        val next = page?.nextBefore ?: currentState.history.next
+        updateState { copy(history = Listing(items, isLoaded = true, problem = result.problemOrNull(), next = next)) }
+    }
+
+    private fun toggleClient(clientId: String) =
+        updateState { copy(openedClient = clientId.takeIf { it != openedClient }) }
+
+    private fun orderOwn(action: GrantAction) {
+        val app = currentState.app ?: return
+        val seconds = currentState.chosenTime ?: return
+        val clientId = currentState.node?.record?.clientId ?: return
+        order(NodeWork.OPENING, GrantOrder(action, clientId, app.id, seconds))
+    }
+
+    private fun openForClient(clientId: String) = order(
+        NodeWork.FOR_CLIENT,
+        GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, ASSISTANT_APP_ID, currentState.assistantSeconds),
+    )
+
+    private fun closeForClient(intent: NodeIntent.CloseForClient) =
+        order(NodeWork.CLOSING_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_CLOSE, intent.clientId, intent.appId))
+
+    private fun revoke(clientId: String) =
+        order(NodeWork.REVOKING, GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, clientId))
+
+    private fun order(work: NodeWork, order: GrantOrder) = whileWorking(work) {
+        val result = board.approve(nodeId, order, signer) ?: return@whileWorking
+        report(result)
+        if (currentState.tab == NodeTab.CLIENTS) loadClients()
+    }
+
+    private fun report(result: HubResult<Approval>) {
+        val problem = result.problemOrNull()
+        val approval = (result as? HubResult.Success)?.value
+        if (problem != null) emit(NodeEvent.Failure(problem))
+        if (approval is Approval.KeyFailed) emit(NodeEvent.Message(keyFailureText(approval.reason)))
+    }
+
+    private fun closeAccess() {
+        val app = currentState.app ?: return
+        whileWorking(NodeWork.CLOSING) {
+            if (!board.closeOwnAccess(nodeId, app.id)) emit(NodeEvent.Message(R.string.nodes_close_pending))
+        }
+    }
+
+    private fun stop() = whileWorking(NodeWork.STOPPING) {
+        board.lock(nodeId)?.problemOrNull()?.let { emit(NodeEvent.Failure(it)) }
+    }
+
+    private fun forget() = whileWorking(NodeWork.REVOKING) {
+        if (!board.forget(nodeId)) emit(NodeEvent.Message(R.string.nodes_not_saved))
+    }
+
+    private fun whileWorking(work: NodeWork, block: suspend () -> Unit) {
+        if (!currentState.isFree) return
+        updateState { copy(work = work) }
+        launch {
+            block()
+            updateState { copy(work = NodeWork.NONE) }
+        }
+    }
+
+    private fun launchApp() {
+        val app = currentState.app?.takeIf { currentState.canOpenApp } ?: return
+        services.apps.launchIntent(app.id)?.let { emit(NodeEvent.Launch(it)) }
+    }
+
+    private fun showPrompt(prompt: SignaturePrompt) = emit(NodeEvent.Sign(prompt))
+
+    override fun onCleared() = signer.finish(DeviceSignatureResult.Cancelled)
+}
+
+internal fun keyFailureText(reason: DeviceSignatureFailure): Int = when (reason) {
+    DeviceSignatureFailure.KEY_INVALIDATED, DeviceSignatureFailure.KEY_MISSING -> R.string.nodes_key_invalidated
+    DeviceSignatureFailure.AUTHENTICATION -> R.string.nodes_biometric_failed
+    DeviceSignatureFailure.UNSUPPORTED -> R.string.nodes_support_biometric
+    DeviceSignatureFailure.KEYSTORE -> R.string.nodes_problem_internal
+}
+
+@ContributesIntoMap(AppScope::class, binding = binding<SavedStateViewModelFactory>())
+@ClassKey(NodeViewModel::class)
+@Inject
+class NodeViewModelSource internal constructor(
+    private val services: NodeServices,
+) : SavedStateViewModelFactory {
+    override fun create(savedState: SavedStateHandle): ViewModel =
+        NodeViewModel(savedState.destination(NodeDestination)?.nodeId.orEmpty(), services)
+}
