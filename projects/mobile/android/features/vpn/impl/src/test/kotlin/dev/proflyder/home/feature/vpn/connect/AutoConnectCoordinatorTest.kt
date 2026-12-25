@@ -48,6 +48,7 @@ class AutoConnectCoordinatorTest {
         environment,
         foreground,
         userIntent,
+        TunnelHold(controller, FakeProfiles(), permission, userIntent, scope),
         systemStarts,
         AutoConnectJournal(logger),
         activation,
