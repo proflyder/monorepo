@@ -27,6 +27,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -37,6 +38,7 @@ class NodeAccessServiceTest {
     private val record = NodesHarness.localRecord()
     private val key = SessionKey(record.id, T3_APP_ID)
     private val harness = NodesHarness(record).also { application.harness = it }
+    private val services = mutableListOf<ServiceController<NodeAccessService>>()
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -44,6 +46,7 @@ class NodeAccessServiceTest {
     @After
     fun tearDown() {
         harness.close()
+        services.forEach { it.destroy() }
         Dispatchers.resetMain()
     }
 
@@ -95,7 +98,7 @@ class NodeAccessServiceTest {
     private fun open() = harness.sessions.follow(record, listOf(NodeFixtures.grant()))
 
     private fun service(): NodeAccessService =
-        Robolectric.buildService(NodeAccessService::class.java).create().startCommand(0, 1).get()
+        Robolectric.buildService(NodeAccessService::class.java).also { services += it }.create().startCommand(0, 1).get()
 
     private fun awaitStopped(isReached: () -> Boolean) {
         val limit = System.nanoTime() + NodesHarness.LIMIT.inWholeNanoseconds

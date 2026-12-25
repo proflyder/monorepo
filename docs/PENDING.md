@@ -268,6 +268,9 @@ Each stage is its own PR with its own checks; software facts are in
       and soft delete on a real OpenBao path.
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
+- [ ] **View model tests stop their coroutines.** The tests of `features/nodes` end
+      `viewModelScope` before `Dispatchers.resetMain()`. Check the other features
+      that replace the main dispatcher.
 
 ### Agent hub
 
@@ -322,6 +325,8 @@ Each stage is its own PR with its own checks; software facts are in
       `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
       approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
       app targets API 37.
+- [ ] **Host rule in the connector.** Decide whether the connector accepts only its
+      own address as `Host`. It needs HTTP parsing outside the app-neutral core.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

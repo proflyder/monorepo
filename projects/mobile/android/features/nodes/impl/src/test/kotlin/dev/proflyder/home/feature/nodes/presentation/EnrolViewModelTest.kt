@@ -5,6 +5,7 @@ import agenthub.proto.channel.v1.Enrolled
 import agenthub.proto.channel.v1.EnrolmentPrepared
 import agenthub.proto.channel.v1.GuardFrame
 import agenthub.proto.channel.v1.Role
+import androidx.lifecycle.viewModelScope
 import com.google.protobuf.ByteString
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.navigation.Route
@@ -22,6 +23,7 @@ import dev.proflyder.home.feature.nodes.enrol.InviteInbox
 import dev.proflyder.home.feature.nodes.guard
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.nodes.stopAndWait
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -56,7 +58,10 @@ class EnrolViewModelTest {
     fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
 
     @After
-    fun tearDown() = Dispatchers.resetMain()
+    fun tearDown() {
+        stopAndWait(viewModel.viewModelScope)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun aScannedInviteFillsTheFormButStartsNothing() {

@@ -5,6 +5,7 @@ import agenthub.proto.channel.v1.GrantAction
 import agenthub.proto.channel.v1.GrantStatement
 import agenthub.proto.channel.v1.Role
 import agenthub.proto.channel.v1.AuditAction
+import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
 import dev.proflyder.home.core.devicekey.DeviceSignatureResult
 import dev.proflyder.home.core.devicekey.SigningKey
@@ -26,6 +27,7 @@ import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.nodes.stopAndWait
 import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
 import java.security.Signature
@@ -63,6 +65,7 @@ class NodeViewModelTest {
 
     @After
     fun tearDown() {
+        stopAndWait(viewModel.viewModelScope)
         harness.close()
         Dispatchers.resetMain()
     }

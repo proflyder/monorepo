@@ -31,6 +31,7 @@ import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.model.NodeRecord
 import dev.proflyder.home.feature.vpn.VpnHold
 import dev.proflyder.home.feature.vpn.VpnHoldState
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +75,7 @@ internal class FakeNodeKeys : NodeKeys {
     val deleted = CopyOnWriteArrayList<String>()
     val sweeps = CopyOnWriteArrayList<Set<String>>()
     val challenges = CopyOnWriteArrayList<ByteArray>()
-    val lostChannels = mutableSetOf<String>()
+    val lostChannels: MutableSet<String> = ConcurrentHashMap.newKeySet()
     var phone = PhoneSupport.READY
     var state = ApprovalKeyState.READY
     var signing: SigningKey = SigningKey.Failed(DeviceSignatureFailure.KEY_MISSING)

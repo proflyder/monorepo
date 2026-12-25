@@ -68,6 +68,7 @@ class AppConnectorTest {
     private val events = Events()
     private val dials = AtomicInteger()
     private val hasAccess = AtomicBoolean(true)
+    private val dialling = Any()
     private val policy = ConnectorPolicy(maxConnections = 2, redialDelays = listOf(10.milliseconds, 20.milliseconds))
     private val address = InetSocketAddress(loopback, ServerSocket(0, 1, loopback).use { it.localPort })
     private val echo = ServerSocket(0, 8, loopback)
@@ -227,7 +228,7 @@ class AppConnectorTest {
     }
 
     private fun connector(owner: OwnerCheck, open: suspend () -> HubResult<AppStream>) =
-        AppConnector(address, owner, events, Dispatchers.IO, policy, hasAccess::get) {
+        AppConnector(address, owner, events, Dispatchers.IO, policy, ::hasAccessAfterDialling) {
             dials.incrementAndGet()
             open()
         }
@@ -246,7 +247,9 @@ class AppConnectorTest {
             .start()
     }
 
-    private fun dialled() = Socket(address.address, address.port).apply { soTimeout = 5_000 }
+    private fun dialled() = synchronized(dialling) { Socket(address.address, address.port) }.apply { soTimeout = 5_000 }
+
+    private fun hasAccessAfterDialling(): Boolean = synchronized(dialling) { hasAccess.get() }
 
     private fun ping(client: Socket) {
         client.getOutputStream().write(7)
