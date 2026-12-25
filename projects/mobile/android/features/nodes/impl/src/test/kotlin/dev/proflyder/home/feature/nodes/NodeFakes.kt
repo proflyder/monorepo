@@ -15,6 +15,7 @@ import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.StockApps
 import dev.proflyder.home.feature.nodes.data.NodeStore
+import dev.proflyder.home.feature.nodes.data.StoredNodes
 import dev.proflyder.home.feature.nodes.hub.Approval
 import dev.proflyder.home.feature.nodes.hub.ApprovalSigner
 import dev.proflyder.home.feature.nodes.hub.NodeGateway
@@ -24,6 +25,7 @@ import dev.proflyder.home.feature.nodes.identity.NodeKeys
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import dev.proflyder.home.feature.nodes.model.HistorySlice
+import dev.proflyder.home.feature.nodes.model.LoopbackPlan
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.model.NodeRecord
@@ -113,6 +115,13 @@ internal class FakeNodeKeys : NodeKeys {
 internal class FakeNodeStore(vararg initial: NodeRecord) : NodeStore {
     override val records = MutableStateFlow<List<NodeRecord>?>(initial.toList())
     var saves = true
+    var reads = true
+    private var nextHost = 0
+
+    override suspend fun stored(): StoredNodes? {
+        val saved = records.value.orEmpty()
+        return StoredNodes(saved, LoopbackPlan.nextHost(nextHost, saved)).takeIf { reads }
+    }
 
     override suspend fun put(record: NodeRecord): Boolean = save { old -> old.filterNot { it.id == record.id } + record }
 
@@ -122,8 +131,10 @@ internal class FakeNodeStore(vararg initial: NodeRecord) : NodeStore {
     override suspend fun remove(nodeId: String): Boolean = save { old -> old.filterNot { it.id == nodeId } }
 
     private fun save(change: (List<NodeRecord>) -> List<NodeRecord>): Boolean {
-        if (saves) records.value = change(records.value.orEmpty())
-        return saves
+        if (!saves) return false
+        nextHost = LoopbackPlan.nextHost(nextHost, records.value.orEmpty())
+        records.value = change(records.value.orEmpty())
+        return true
     }
 }
 

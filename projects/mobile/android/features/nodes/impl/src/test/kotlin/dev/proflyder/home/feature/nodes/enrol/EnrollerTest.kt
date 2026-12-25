@@ -135,13 +135,58 @@ class EnrollerTest {
     }
 
     @Test
-    fun aFullPhoneAndUnusedKeysAreHandled() = runBlocking {
-        val full = (2..254).map { NodeFixtures.record().copy(hostNumber = it) }.toTypedArray()
-        assertEquals(EnrolOutcome.TooManyNodes, enrol(FakeNodeStore(*full)))
+    fun aUsedUpRangeOfHostsStopsBeforeAnyConnection() = runBlocking {
+        val last = NodeFixtures.record().copy(hostNumber = 254)
+        val store = FakeNodeStore(last)
+        store.remove(last.id)
 
+        assertEquals(EnrolOutcome.TooManyNodes, enrol(store))
+        assertTrue(hub.nodes.isEmpty())
+    }
+
+    @Test
+    fun aForgottenMachineLeavesItsHostUnused() = runBlocking {
+        val forgotten = NodeFixtures.record(4)
+        val store = FakeNodeStore(forgotten)
+        store.remove(forgotten.id)
+        enrol(store)
+
+        assertEquals(forgotten.hostNumber + 1, store.records.value.orEmpty().single().hostNumber)
+    }
+
+    @Test
+    fun aSavedMachineWithoutItsKeyIsEnrolledAgainOnTheSameHost() = runBlocking {
+        val known = known().copy(hostNumber = 7, ports = mapOf("editor" to 42_100))
+        keys.lostChannels += known.channelAlias
+        val store = FakeNodeStore(known)
+
+        assertEquals(EnrolOutcome.Done(known.id), enrol(store))
+
+        val record = store.records.value.orEmpty().single()
+        assertEquals(7, record.hostNumber)
+        assertEquals(known.ports + ("t3-owner" to 42_101), record.ports)
+        assertEquals("nodes.channel.new", record.channelAlias)
+        assertTrue(hub.requests.single().hasEnrol())
+    }
+
+    @Test
+    fun theSweepKeepsTheKeysOfEverySavedMachine() = runBlocking {
         val known = known()
+        keys.lostChannels += known.channelAlias
         enroller(FakeNodeStore(known)).deleteUnusedKeys()
-        assertEquals(known.aliases, keys.sweeps.last())
+
+        assertEquals(listOf(known.aliases), keys.sweeps)
+    }
+
+    @Test
+    fun anUnreadableOrEmptyListSweepsNothing() = runBlocking {
+        val unreadable = FakeNodeStore(known()).apply { reads = false }
+        enroller(unreadable).deleteUnusedKeys()
+        assertEquals(EnrolOutcome.NotSaved, enrol(unreadable))
+        enroller(FakeNodeStore()).deleteUnusedKeys()
+
+        assertTrue(keys.sweeps.isEmpty())
+        assertTrue(hub.nodes.isEmpty())
     }
 
     private fun known(): NodeRecord =

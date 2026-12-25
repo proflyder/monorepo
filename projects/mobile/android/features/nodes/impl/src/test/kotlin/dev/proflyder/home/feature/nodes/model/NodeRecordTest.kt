@@ -12,8 +12,8 @@ import org.junit.Test
 class NodeRecordTest {
     @Test
     fun everyMachineHasItsOwnLoopbackHost() {
-        val first = NodeFixtures.record().copy(hostNumber = checkNotNull(LoopbackPlan.freeHost(emptyList())))
-        val second = NodeFixtures.record(2).copy(hostNumber = checkNotNull(LoopbackPlan.freeHost(listOf(first))))
+        val first = NodeFixtures.record().copy(hostNumber = LoopbackPlan.nextHost(null, emptyList()))
+        val second = NodeFixtures.record(2).copy(hostNumber = LoopbackPlan.nextHost(null, listOf(first)))
 
         assertEquals("127.0.0.2", first.loopbackHost)
         assertEquals("127.0.0.3", second.loopbackHost)
@@ -21,11 +21,13 @@ class NodeRecordTest {
     }
 
     @Test
-    fun aFreedHostIsReusedAndAFullPlanGivesNothing() {
-        val all = (2..254).map { NodeFixtures.record().copy(hostNumber = it) }
+    fun theNextHostOnlyGrowsAndTheRangeEnds() {
+        val last = NodeFixtures.record().copy(hostNumber = 254)
 
-        assertNull(LoopbackPlan.freeHost(all))
-        assertEquals(17, LoopbackPlan.freeHost(all.filterNot { it.hostNumber == 17 }))
+        assertEquals(9, LoopbackPlan.nextHost(9, emptyList()))
+        assertEquals(9, LoopbackPlan.nextHost(9, listOf(NodeFixtures.record())))
+        assertEquals(254, LoopbackPlan.host(254))
+        assertNull(LoopbackPlan.host(LoopbackPlan.nextHost(9, listOf(last))))
     }
 
     @Test
