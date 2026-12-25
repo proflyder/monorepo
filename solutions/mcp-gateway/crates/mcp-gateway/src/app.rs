@@ -200,12 +200,11 @@ pub async fn run() -> anyhow::Result<()> {
     let voice = if config.voice_token.is_empty() {
         None
     } else {
-        let bridge = deps
-            .bb
-            .clone()
+        let work = deps
+            .agent_work()
             .expect("the voice route configuration requires the bb bridge");
         Some(voice::router(voice::Options {
-            dispatcher: Arc::new(voice::BbDispatcher::new(bridge)),
+            work,
             routes: config.voice_routes.clone(),
             mode: Arc::clone(&deps.bb_mode),
             metrics: Arc::clone(&metrics),

@@ -10,6 +10,7 @@ use mcp_gateway::bb::{
     BbApi, BbFuture, Error as BbError, SendRequest, SendResult, SpawnRequest, SpawnResult,
     StatusQuery, StatusResult, Targets, TurnResultRequest, TurnResultResult,
 };
+use mcp_gateway::bb_work::BbWork;
 use mcp_gateway::domain::clock::{Clock, FixedClock};
 use mcp_gateway::domain::state::{AgentMode, KeyedStore, PendingStore};
 use mcp_gateway::metrics::Metrics;
@@ -118,6 +119,10 @@ impl BbApi for FakeVoice {
             }))
         })
     }
+
+    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<serde_json::Value, BbError>> {
+        Box::pin(async move { Ok(serde_json::json!({ "threadId": thread_id })) })
+    }
 }
 
 struct VoiceWorld {
@@ -167,9 +172,8 @@ fn voice_options(
     limiter: Arc<dyn voice::Limiter>,
     clock: Arc<dyn Clock>,
 ) -> voice::Options {
-    let dispatcher: Arc<dyn voice::Dispatcher> = fake;
     voice::Options {
-        dispatcher,
+        work: Arc::new(BbWork::new(fake)),
         routes: voice::ProfileRoutes::parse(voice::DEFAULT_PROFILE_ROUTES).expect("routes"),
         mode,
         metrics: Arc::new(Metrics::new()),

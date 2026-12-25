@@ -613,6 +613,7 @@ export const config = {
       title: "solutions/mcp-gateway (Rust MCP infra gateway) + home deployment",
       paths: [
         "solutions/mcp-gateway/**",
+        "solutions/agent-host/crates/agent-work/**",
         "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
@@ -1450,6 +1451,10 @@ export const config = {
           "//solutions/agent-host/crates/agent-host:api_tests",
           "//solutions/agent-host/crates/agent-host:telegram_tests",
           "//solutions/agent-host/crates/agent-host:voice_spawn_tests",
+          "//solutions/agent-host/crates/agent-host:agent_work_tests",
+          "//solutions/agent-host/crates/agent-work:unit_tests",
+          "//solutions/agent-host/crates/agent-work:clippy",
+          "//solutions/agent-host/crates/agent-work:rustfmt",
           "//solutions/agent-host/crates/agent-host:workspace_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",

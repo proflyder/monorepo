@@ -608,6 +608,10 @@ impl BbApi for ContractBb {
             })
         })
     }
+
+    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<serde_json::Value, BbError>> {
+        Box::pin(async move { Ok(serde_json::json!({ "threadId": thread_id })) })
+    }
 }
 
 struct World {

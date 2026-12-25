@@ -7,6 +7,7 @@ pub mod infra_report;
 pub mod phone;
 pub mod time;
 
+use agent_work::AgentWork;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -361,6 +362,12 @@ impl Deps {
     #[must_use]
     pub fn bb(&self) -> Option<&dyn crate::bb::BbApi> {
         self.bb.as_deref().filter(|backend| backend.configured())
+    }
+
+    #[must_use]
+    pub fn agent_work(&self) -> Option<Arc<dyn AgentWork>> {
+        let api = self.bb.clone().filter(|backend| backend.configured())?;
+        Some(Arc::new(crate::bb_work::BbWork::new(api)))
     }
 
     #[must_use]

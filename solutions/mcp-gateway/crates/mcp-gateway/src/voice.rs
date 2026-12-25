@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use agent_work::{AgentWork, SendWork, WorkResult, WorkState};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Extension};
@@ -13,10 +14,7 @@ use voice_contract::{
     ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest, UtteranceResponse,
 };
 
-use crate::bb::{
-    self, BbApi, BbFuture, Error as BbError, SendRequest, SendResult, TurnResultRequest,
-    TurnResultResult, speech_for_error,
-};
+use crate::bb;
 use crate::domain::clock::Clock;
 use crate::domain::state::AgentMode;
 use crate::metrics::SharedMetrics;
@@ -107,52 +105,6 @@ const EXIT_PHRASES: [&str; 3] = [
     "закончи разговор с агентом",
 ];
 
-pub trait Dispatcher: Send + Sync {
-    fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>>;
-    fn turn_result(
-        &self,
-        request: TurnResultRequest,
-    ) -> BbFuture<'_, Result<TurnResultResult, BbError>>;
-}
-
-impl<T: BbApi + ?Sized> Dispatcher for T {
-    fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
-        BbApi::send(self, request)
-    }
-
-    fn turn_result(
-        &self,
-        request: TurnResultRequest,
-    ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
-        BbApi::turn_result(self, request)
-    }
-}
-
-#[derive(Clone)]
-pub struct BbDispatcher {
-    inner: Arc<dyn BbApi>,
-}
-
-impl BbDispatcher {
-    #[must_use]
-    pub fn new(inner: Arc<dyn BbApi>) -> Self {
-        Self { inner }
-    }
-}
-
-impl Dispatcher for BbDispatcher {
-    fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
-        self.inner.send(request)
-    }
-
-    fn turn_result(
-        &self,
-        request: TurnResultRequest,
-    ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
-        self.inner.turn_result(request)
-    }
-}
-
 pub trait Limiter: Send + Sync {
     fn allow(&self) -> bool;
 }
@@ -219,7 +171,7 @@ impl Limiter for TokenBucket {
 }
 
 pub struct Options {
-    pub dispatcher: Arc<dyn Dispatcher>,
+    pub work: Arc<dyn AgentWork>,
     pub routes: ProfileRoutes,
     pub mode: Arc<AgentMode>,
     pub metrics: SharedMetrics,
@@ -230,7 +182,7 @@ pub struct Options {
 }
 
 struct Handler {
-    dispatcher: Arc<dyn Dispatcher>,
+    work: Arc<dyn AgentWork>,
     routes: ProfileRoutes,
     mode: Arc<AgentMode>,
     metrics: SharedMetrics,
@@ -243,7 +195,7 @@ struct Handler {
 impl Handler {
     fn new(options: Options) -> Self {
         Self {
-            dispatcher: options.dispatcher,
+            work: options.work,
             routes: options.routes,
             mode: options.mode,
             metrics: options.metrics,
@@ -365,9 +317,9 @@ async fn send(
 ) -> Response {
     let idempotency_key = format!("voice-{}", handler.clock.now().as_nanosecond());
     let result = handler
-        .dispatcher
-        .send(SendRequest {
-            thread_id: thread_id.to_owned(),
+        .work
+        .send(SendWork {
+            id: thread_id.to_owned(),
             text: text.to_owned(),
             idempotency_key,
         })
@@ -382,7 +334,7 @@ async fn send(
                     ok: Some(false),
                     thread_id: Some(thread_id.to_owned()),
                     after_seq: None,
-                    speech: Some(speech_for_error(&error).to_owned()),
+                    speech: Some(error.message),
                 },
             )
         }
@@ -394,7 +346,7 @@ async fn send(
                     route: Route::Bb,
                     ok: Some(true),
                     thread_id: Some(thread_id.to_owned()),
-                    after_seq: Some(result.after_seq),
+                    after_seq: Some(result.cursor),
                     speech: Some(speech_line.to_owned()),
                 },
             )
@@ -432,11 +384,8 @@ async fn result(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Res
 
     loop {
         let outcome = handler
-            .dispatcher
-            .turn_result(TurnResultRequest {
-                thread_id: request.thread_id.clone(),
-                after_seq: request.after_seq,
-            })
+            .work
+            .result(&request.thread_id, request.after_seq)
             .await;
         let turn = match outcome {
             Ok(turn) => turn,
@@ -446,14 +395,14 @@ async fn result(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Res
                     StatusCode::OK,
                     ResultResponse {
                         status: "failed".to_owned(),
-                        speech: Some(speech_for_error(&error).to_owned()),
+                        speech: Some(error.message),
                         text: None,
                         completed_seq: None,
                     },
                 );
             }
         };
-        if turn.status == "running" || turn.status == "starting" {
+        if matches!(turn.state, WorkState::Running | WorkState::Starting) {
             if handler.clock.now().as_nanosecond() >= deadline {
                 handler.observe("result", "", "running", &request.thread_id, 0);
                 return write(
@@ -469,15 +418,15 @@ async fn result(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Res
             tokio::time::sleep(handler.poll_interval).await;
             continue;
         }
-        handler.observe("result", "", &turn.status, &request.thread_id, 0);
+        handler.observe("result", "", turn.state.as_bb(), &request.thread_id, 0);
         let text = (!turn.text.is_empty()).then(|| turn.text.clone());
         return write(
             StatusCode::OK,
             ResultResponse {
-                status: turn.status.clone(),
+                status: turn.state.as_bb().to_owned(),
                 speech: Some(turn_speech(&turn)),
                 text,
-                completed_seq: turn.completed_seq,
+                completed_seq: turn.cursor,
             },
         );
     }
@@ -494,15 +443,17 @@ async fn state(Extension(handler): Extension<Arc<Handler>>) -> Response {
     )
 }
 
-fn turn_speech(turn: &TurnResultResult) -> String {
+fn turn_speech(turn: &WorkResult) -> String {
     let spoken = turn
         .spoken
         .as_deref()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    match turn.status.as_str() {
-        "failed" => speech::TURN_FAILED.to_owned(),
-        "waiting_input" => spoken.map_or_else(|| speech::WAITING_INPUT.to_owned(), str::to_owned),
+    match turn.state {
+        WorkState::Failed => speech::TURN_FAILED.to_owned(),
+        WorkState::WaitsForOwner => {
+            spoken.map_or_else(|| speech::WAITING_INPUT.to_owned(), str::to_owned)
+        }
         _ => spoken.map_or_else(|| speech::DONE.to_owned(), str::to_owned),
     }
 }
@@ -555,6 +506,8 @@ fn write_json(status: StatusCode, value: &serde_json::Value) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use agent_work::{Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkStatus};
+
     use super::*;
 
     #[test]
@@ -574,18 +527,35 @@ mod tests {
         assert!(ProfileRoutes::parse("personal=assistant,office=assistant,work=thread").is_err());
     }
 
-    struct NoDispatcher;
+    struct NoWork;
 
-    impl Dispatcher for NoDispatcher {
-        fn send(&self, _: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
-            Box::pin(async { Err(BbError::new("unused", "unused")) })
+    fn unused<'a, T>() -> WorkFuture<'a, T> {
+        Box::pin(async { Err(WorkError::new("unused", "unused")) })
+    }
+
+    impl AgentWork for NoWork {
+        fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+            unused()
         }
 
-        fn turn_result(
-            &self,
-            _: TurnResultRequest,
-        ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
-            Box::pin(async { Err(BbError::new("unused", "unused")) })
+        fn start(&self, _: StartWork) -> WorkFuture<'_, Started> {
+            unused()
+        }
+
+        fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
+            unused()
+        }
+
+        fn result<'a>(&'a self, _: &'a str, _: i64) -> WorkFuture<'a, WorkResult> {
+            unused()
+        }
+
+        fn send(&self, _: SendWork) -> WorkFuture<'_, Sent> {
+            unused()
+        }
+
+        fn stop<'a>(&'a self, _: &'a str) -> WorkFuture<'a, serde_json::Value> {
+            unused()
         }
     }
 
@@ -595,7 +565,7 @@ mod tests {
         let mode = Arc::new(AgentMode::new());
         mode.enter("thr_personal_agent");
         let app: Router = router(Options {
-            dispatcher: Arc::new(NoDispatcher),
+            work: Arc::new(NoWork),
             routes: ProfileRoutes::parse("personal=assistant_agent_mode,work=assistant")
                 .expect("routes"),
             mode,
