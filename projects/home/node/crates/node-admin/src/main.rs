@@ -16,7 +16,7 @@ use node_admin::bundle::stage::{Source, listed, verify};
 use node_admin::config::NodeConfig;
 use node_admin::confinement;
 use node_admin::database::Databases;
-use node_admin::health::{Drill, Health, ServiceHealth};
+use node_admin::health::ServiceHealth;
 use node_admin::instance::Instance;
 use node_admin::layout::{CONFIG, LOCK, Root, STATE_DIRECTORY};
 use node_admin::lifecycle::{Lifecycle, UpdateOptions};
@@ -196,7 +196,6 @@ fn lock(root: &Root) -> anyhow::Result<File> {
 
 fn change(
     action: impl FnOnce(&Lifecycle<'_>, &SignedRelease) -> anyhow::Result<String>,
-    drill: bool,
 ) -> anyhow::Result<bool> {
     let root = Root::system();
     let _lock = lock(&root)?;
@@ -205,8 +204,6 @@ fn change(
         root: &root,
         system: &system,
     };
-    let failing = Drill::new(&health);
-    let chosen: &dyn Health = if drill { &failing } else { &health };
     let agents = ProcessAgents {
         root: &root,
         system: &system,
@@ -215,7 +212,7 @@ fn change(
         root: &root,
         system: &system,
         agents: &agents,
-        health: chosen,
+        health: &health,
     };
     let message = action(&lifecycle, &SignedRelease::new(&RELEASE)?)?;
     println!("{message}");
@@ -314,48 +311,39 @@ fn run(command: Command) -> anyhow::Result<bool> {
             println!("version {version} is a release");
             Ok(true)
         }
-        Command::Install(installation) => change(
-            |node, trust| {
-                let (version, created) = node.install(
-                    &installation.release.source(),
-                    &installation.downloads,
-                    trust,
-                )?;
-                Ok(format!("{created}installed {version}"))
-            },
-            false,
-        ),
+        Command::Install(installation) => change(|node, trust| {
+            let (version, created) = node.install(
+                &installation.release.source(),
+                &installation.downloads,
+                trust,
+            )?;
+            Ok(format!("{created}installed {version}"))
+        }),
         Command::Update {
             installation,
             force,
             allow_downgrade,
             drill,
-        } => change(
-            |node, trust| {
-                let options = UpdateOptions {
-                    force,
-                    allow_downgrade,
-                };
-                Ok(format!(
-                    "updated to {}",
-                    node.update(
-                        &installation.release.source(),
-                        &installation.downloads,
-                        trust,
-                        options
-                    )?
-                ))
-            },
-            drill,
-        ),
-        Command::Rollback { force, .. } => change(
-            |node, _| Ok(format!("returned to {}", node.rollback(force)?)),
-            false,
-        ),
-        Command::Apply => change(
-            |node, _| node.apply().map(|created| format!("{created}applied")),
-            false,
-        ),
+        } => change(|node, trust| {
+            let options = UpdateOptions {
+                force,
+                allow_downgrade,
+                drill,
+            };
+            Ok(format!(
+                "updated to {}",
+                node.update(
+                    &installation.release.source(),
+                    &installation.downloads,
+                    trust,
+                    options
+                )?
+            ))
+        }),
+        Command::Rollback { force, .. } => {
+            change(|node, _| Ok(format!("returned to {}", node.rollback(force)?)))
+        }
+        Command::Apply => change(|node, _| node.apply().map(|created| format!("{created}applied"))),
         Command::Revocations => {
             let root = Root::system();
             let _lock = lock(&root)?;
@@ -363,13 +351,10 @@ fn run(command: Command) -> anyhow::Result<bool> {
             println!("{count} revoked keys are listed; the list serves for a day");
             Ok(true)
         }
-        Command::Assistant { switch } => change(
-            |node, _| {
-                node.set_assistant(matches!(switch, Switch::Enable))?;
-                Ok("done".to_owned())
-            },
-            false,
-        ),
+        Command::Assistant { switch } => change(|node, _| {
+            node.set_assistant(matches!(switch, Switch::Enable))?;
+            Ok("done".to_owned())
+        }),
         Command::Run { instance, command } => confined(instance, &command),
         Command::Status => status(),
         Command::SelfCheck {
@@ -384,13 +369,10 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 });
             self_check(release.as_ref())
         }
-        Command::Uninstall { purge, force, .. } => change(
-            |node, _| {
-                uninstall(node, purge, force)?;
-                Ok("removed; now revoke by hand: the Claude token, the Codex session, the GitHub App key and the enrolment of this node".to_owned())
-            },
-            false,
-        ),
+        Command::Uninstall { purge, force, .. } => change(|node, _| {
+            uninstall(node, purge, force)?;
+            Ok("removed; now revoke by hand: the Claude token, the Codex session, the GitHub App key and the enrolment of this node".to_owned())
+        }),
         Command::Leftovers => {
             require_root()?;
             let found = leftovers(&Root::system(), &Linux)?;

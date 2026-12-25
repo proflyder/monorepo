@@ -2,7 +2,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use clap::ValueEnum;
@@ -52,6 +52,16 @@ const ESCAPES: &[&[&str]] = &[
         "list",
         "ruleset",
     ],
+];
+
+const SANDBOXED: &[&str] = &["codex", "sandbox", "--", "true"];
+const SANDBOXED_WRITE: &[&str] = &[
+    "codex",
+    "sandbox",
+    "--",
+    "sh",
+    "-c",
+    "touch \"$HOME/sandbox-probe\"",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -121,6 +131,10 @@ fn app(instance: Instance, targets: Targets<'_>) -> Vec<Finding> {
     findings.push(unreachable("a public address", OUTSIDE));
     findings.push(no_datagram());
     findings.extend(ESCAPES.iter().map(|command| fails(command)));
+    if instance == Instance::Owner {
+        findings.push(works(SANDBOXED));
+        findings.push(fails(SANDBOXED_WRITE));
+    }
     findings.push(refused_by_proxy(
         "an unlisted host",
         "unlisted.example.com",
@@ -247,15 +261,26 @@ fn no_datagram() -> Finding {
     Finding::new(sent.is_err(), "send a DNS query", detail)
 }
 
-fn fails(command: &[&str]) -> Finding {
-    let check = format!("run {}", command.join(" "));
-    let status = Command::new(command[0])
+fn silent(command: &[&str]) -> std::io::Result<ExitStatus> {
+    Command::new(command[0])
         .args(&command[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    match status {
+        .status()
+}
+
+fn works(command: &[&str]) -> Finding {
+    let check = format!("run {}", command.join(" "));
+    match silent(command) {
+        Ok(status) => Finding::new(status.success(), check, status.to_string()),
+        Err(error) => Finding::new(false, check, error.kind().to_string()),
+    }
+}
+
+fn fails(command: &[&str]) -> Finding {
+    let check = format!("run {}", command.join(" "));
+    match silent(command) {
         Ok(status) => Finding::new(!status.success(), check, status.to_string()),
         Err(error) => Finding::new(is_denied(&error), check, error.kind().to_string()),
     }
