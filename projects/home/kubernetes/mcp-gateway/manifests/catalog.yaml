@@ -59,7 +59,6 @@ ignore_alerts:
 group_order: [Голос, Дом, Планировщик, Мониторинг, Секреты и сеть, Приложения, Платформа]
 
 ignore_workloads:
-  - agent-hub/Deployment/hub-relay
 
 services:
   - id: voice-proxy
@@ -662,6 +661,29 @@ services:
       allowed: true
       warning: "Активный звонок оборвётся, состояние звонков хранится только в памяти."
     description: Сигналинг звонка со станции (in-memory, NodePort и HTTPS-маршрут).
+
+  - id: hub-relay
+    title: Ретранслятор хаба
+    group: Приложения
+    aliases:
+      ru: [ретранслятор хаба, ретранслятор агентов, реле хаба]
+      en: [hub-relay, hub relay, agent hub relay]
+    kind: k8s
+    namespace: agent-hub
+    workload:
+      kind: Deployment
+      name: hub-relay
+    containers: [hub-relay]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="agent-hub",deployment="hub-relay"} < 1
+        meaning: подключение к машинам агентов через хаб недоступно
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: true
+      warning: "Подключения к машинам агентов через хаб оборвутся и восстановятся сами; реестр машин на PVC сохранится."
+    description: Ретранслятор хаба агентов. Передаёт байты между устройством и машиной и не может их прочитать.
 
   - id: phone-push
     title: Phone Push
