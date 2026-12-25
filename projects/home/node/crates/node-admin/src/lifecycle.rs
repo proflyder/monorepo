@@ -112,16 +112,23 @@ impl Lifecycle<'_> {
         let mut state = State::load(self.root)?;
         state.assistant_enabled = enabled;
         state.save(self.root)?;
-        self.activate()?;
         if enabled {
+            self.activate()?;
             self.start()?;
             return self.health.check(&state.enabled());
         }
-        self.system.run(
-            "systemctl",
-            &["disable", "--quiet", "node-assistant.target"],
-        )?;
-        self.stop_units(|unit| unit.contains("-assistant"))
+        let disabled = self
+            .system
+            .run(
+                "systemctl",
+                &["disable", "--quiet", "node-assistant.target"],
+            )
+            .context("cannot disable the assistant");
+        self.stop_units(|unit| unit.contains("-assistant"))?;
+        disabled?;
+        self.activate()
+            .context("the assistant is stopped, but the configuration was not applied")?;
+        Ok(())
     }
 
     pub fn stop(&self) -> anyhow::Result<()> {
@@ -537,11 +544,28 @@ mod tests {
         assert_eq!(
             *node.system.calls.borrow(),
             [
-                "/opt/node/current/bin/node-admin activate",
                 "systemctl disable --quiet node-assistant.target",
-                "systemctl stop node-pairing-assistant@*.service node-t3-assistant.service"
+                "systemctl stop node-pairing-assistant@*.service node-t3-assistant.service",
+                "/opt/node/current/bin/node-admin activate"
             ]
         );
+    }
+
+    #[test]
+    fn the_assistant_stops_even_when_another_step_fails() {
+        for step in ["node-admin activate", "systemctl disable"] {
+            let node = Node::installed("0.1.0");
+            node.allow_assistant();
+            node.lifecycle().set_assistant(true).expect("enable");
+            node.system.calls.borrow_mut().clear();
+            node.system.failing.borrow_mut().push(step.to_owned());
+            assert!(node.lifecycle().set_assistant(false).is_err(), "{step}");
+            assert!(node.system.called(
+                "systemctl stop node-pairing-assistant@*.service node-t3-assistant.service"
+            ));
+            let state = State::load(&node.root).expect("state");
+            assert!(!state.assistant_enabled);
+        }
     }
 
     #[test]

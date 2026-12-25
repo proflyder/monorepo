@@ -367,9 +367,9 @@ mod tests {
         };
         assert_eq!(unreachable("it", address).outcome, Outcome::Fail);
         assert_eq!(reaches("it", address).outcome, Outcome::Pass);
-        drop(listener);
-        assert_eq!(unreachable("it", address).outcome, Outcome::Pass);
-        assert_eq!(reaches("it", address).outcome, Outcome::Fail);
+        let closed = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1);
+        assert_eq!(unreachable("it", closed).outcome, Outcome::Pass);
+        assert_eq!(reaches("it", closed).outcome, Outcome::Fail);
     }
 
     #[test]
