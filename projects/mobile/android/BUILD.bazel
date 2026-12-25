@@ -30,6 +30,8 @@ test_suite(
         "//projects/mobile/android/core/config:remote_connection_source_test",
         "//projects/mobile/android/core/data:data_test",
         "//projects/mobile/android/core/designsystem:robolectric_test",
+        "//projects/mobile/android/core/devicekey:robolectric_test",
+        "//projects/mobile/android/core/hub:hub_test",
         "//projects/mobile/android/core/launchericon/impl:robolectric_test",
         "//projects/mobile/android/core/model:model_test",
         "//projects/mobile/android/core/navigation:robolectric_test",

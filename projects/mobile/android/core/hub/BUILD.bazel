@@ -1,0 +1,29 @@
+load("//platform/android:defs.bzl", "home_jvm_library", "home_jvm_test")
+
+package(default_visibility = ["//visibility:public"])
+
+home_jvm_library(
+    name = "hub",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    exports = ["//solutions/agent-hub/kotlin:hub_protocol"],
+    deps = [
+        "//solutions/agent-hub/kotlin:hub_protocol",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core",
+    ],
+)
+
+home_jvm_test(
+    name = "hub_test",
+    size = "medium",
+    srcs = glob(["src/test/kotlin/**/*.kt"]),
+    associates = [":hub"],
+    data = ["//solutions/agent-hub:contract_fixtures"],
+    test_class = "dev.proflyder.home.core.hub.AllHubTests",
+    deps = [
+        "//solutions/agent-hub/kotlin:hub_protocol",
+        "@maven//:junit_junit",
+        "@maven//:org_conscrypt_conscrypt_openjdk_uber",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json",
+    ],
+)
