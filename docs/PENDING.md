@@ -284,8 +284,7 @@ Each stage is its own PR with its own checks; software facts are in
       verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
 - [ ] **Switch the relay on.** The deployment is merged with `suspend: true`.
       Next: the steps in `projects/home/kubernetes/agent-hub/README.md`,
-      "Switch on"; phone-push needs `POST /v1/push/agent-signal` first, or no
-      signal is acknowledged. Then check from inside the pod that LAN hosts and
+      "Switch on". Then check from inside the pod that LAN hosts and
       other services are unreachable.
 - [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
       README; it changes the firewall of CT 102.
@@ -301,6 +300,12 @@ Each stage is its own PR with its own checks; software facts are in
       tested only with a fake built from the v0.1.17 source. Next: run both modes
       in a lab, check sign-in, a restart with an open approval and a launch in a
       new worktree. The guard has to listen on one socket per app and mode.
+- [ ] **Assistant over the agent hub.** `AgentWork` has only the bb
+      implementation. `Enrolment::begin` in `hub-connector` always sends an
+      approval key, but an assistant must not have one, and the guard accepts it
+      without. Next: make the key optional there, then add a hub implementation
+      over `Channels::session`, a key file on the volume of the pod, an enrolment
+      command and egress to the relay. Personal instance only, default bb.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

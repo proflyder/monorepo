@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
+    "//solutions/agent-host/crates/agent-work:agent_work",
     "//packages/rust/bb-targets:bb_targets",
     "//packages/rust/forced-ssh:forced_ssh",
     "//packages/rust/home-app-auth:home_app_auth",

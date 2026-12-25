@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
+    "//solutions/agent-host/crates/agent-work:agent_work",
     "@crates//:anyhow",
     "@crates//:axum",
     "@crates//:clap",
@@ -404,6 +405,15 @@ rust_test(
 )
 
 rust_test(
+    name = "agent_work_tests",
+    size = "small",
+    srcs = ["tests/agent_work.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":agent_host"],
+)
+
+rust_test(
     name = "workspace_tests",
     size = "small",
     srcs = ["tests/workspace.rs"],
@@ -441,6 +451,7 @@ rustfmt_test(
         ":watches_tests",
         ":watch_runs_tests",
         ":voice_spawn_tests",
+        ":agent_work_tests",
         ":workspace_tests",
         ":compact_cli_tests",
     ],
@@ -460,6 +471,7 @@ rust_clippy_test(
         ":watches_tests",
         ":watch_runs_tests",
         ":voice_spawn_tests",
+        ":agent_work_tests",
         ":workspace_tests",
         ":compact_cli_tests",
     ],

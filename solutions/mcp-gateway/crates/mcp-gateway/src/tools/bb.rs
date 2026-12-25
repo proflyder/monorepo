@@ -396,7 +396,7 @@ struct ConfirmDetail {
 }
 
 async fn confirm(deps: &Deps) -> ToolOutcome {
-    let Some(api) = deps.bb() else {
+    let Some(work) = deps.agent_work() else {
         return failure(bb::SPEECH_NOT_READY, None::<Value>);
     };
     let action: Option<SpawnAction> = deps.bb_pending.take(BB_PENDING_KEY);
@@ -409,13 +409,13 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
             }),
         );
     };
-    let result = match api.spawn(action.request()).await {
+    let result = match work.start(action.start()).await {
         Ok(result) => result,
         Err(error) => {
             let code = error.code.clone();
             deps.audit("bb_spawn", &action.project_id, &format!("failure:{code}"));
             return failure(
-                speech_for_error(&error),
+                error.message,
                 Some(ConfirmDetail {
                     project: action.project,
                     error: code,
@@ -424,7 +424,7 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
             );
         }
     };
-    if result.thread_id.is_empty() {
+    if result.id.is_empty() {
         deps.audit("bb_spawn", &action.project_id, "failure:empty thread id");
         return failure(
             bb::SPEECH_UNAVAILABLE,
@@ -435,15 +435,15 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
             }),
         );
     }
-    deps.bb_mode.enter(&result.thread_id);
+    deps.bb_mode.enter(&result.id);
     deps.audit("bb_spawn", &action.project_id, "success");
     respond(
         "Запустил агента. Теперь это режим агента.",
         Some(ConfirmDetail {
             started: true,
-            thread_id: result.thread_id,
+            thread_id: result.id,
             project: action.project,
-            idempotent: result.idempotent,
+            idempotent: result.repeated,
             ..ConfirmDetail::default()
         }),
     )

@@ -723,6 +723,13 @@ only to the CLI). It reaches the `home-dispatcher` plugin through the
 `bb_thread_send`, `bb_thread_result` (`turn_result`), `bb_thread_stop`.
 Available to channels whose policy allows `mcp__bb__*`.
 
+The thread tools except `bb_threads` go through the trait `AgentWork`
+(`crates/agent-work`, shared with mcp-gateway): targets, start, status, result,
+send and stop. `BbTools` implements it for bb. An answer has typed fields for the
+code and `detail` with the unchanged answer of bb for the model. The trait has no
+call that approves or answers a question, so no implementation can offer one.
+Tracks, thread lists and compaction use bb directly.
+
 The personal voice channel starts threads only with `bb_thread_start`: its
 prompt makes it a two-turn flow (say what will start and ask «Да?», call
 the tool only after an explicit «да» in the next turn), and the tool

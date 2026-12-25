@@ -1,5 +1,5 @@
 {
-  "checksum": "f920d362aba80510d0c8b3f159c86a2c0852f5aa1c2f023aa5ad19b9473e97fc",
+  "checksum": "e3dfd2a02fef4b7178ea1a70800156c4871bbcaef2f9b8d29042a403fe40a25a",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -726,6 +726,37 @@
         {
           "Library": {
             "crate_name": "agent_hub_e2e",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "agent-work 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "agent_work",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "agent-work",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "agent_work",
             "crate_root": "src/lib.rs"
           }
         }
@@ -19401,6 +19432,14 @@
           }
         ],
         "deps_dev": [
+          {
+            "id": "rand 0.10.3",
+            "target": "rand"
+          },
+          {
+            "id": "regex 1.13.1",
+            "target": "regex"
+          },
           {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
@@ -38362,6 +38401,7 @@
   "workspace_members": {
     "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
     "agent-hub-e2e 0.1.0": "projects/home/e2e/agent-hub",
+    "agent-work 0.1.0": "solutions/agent-host/crates/agent-work",
     "android-attestation 0.1.0": "packages/rust/android-attestation",
     "bb-targets 0.1.0": "packages/rust/bb-targets",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",

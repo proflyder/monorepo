@@ -238,6 +238,11 @@ Only for the voice proxy in the same namespace.
 | `POST /v1/voice/result {threadId, afterSeq, waitSeconds}` | Long-poll `turn_result` (at most 25 s): `{status, speech}` or `{status:"running"}`. |
 | `GET /v1/voice/state` | `{agentMode, threadId?}` for debugging. |
 
+Voice and `bb_confirm` start and follow agents through the trait `AgentWork`
+(`../agent-host/crates/agent-work`), implemented for bb in `src/bb_work.rs`;
+`Deps::agent_work` chooses the implementation. Target names, validation and
+thread lists use the bb client directly.
+
 Utterance routes, in order:
 
 1. An exit phrase, matched whole, not as a substring (for example «выйди из

@@ -512,12 +512,32 @@ export const config = {
         test_targets: [
           "//solutions/phone-push/crates/phone-push:unit_tests",
           "//solutions/phone-push/crates/phone-push:sender_tests",
+          "//solutions/phone-push/crates/phone-push:api_tests",
+          "//solutions/phone-push/crates/phone-push:signal_api_tests",
           "//solutions/phone-push/crates/phone-push:clippy",
           "//solutions/phone-push/crates/phone-push:rustfmt",
         ],
         build_targets: [
           "//solutions/phone-push/...",
           "//projects/home/kubernetes/phone-push/...",
+        ],
+      },
+    },
+
+    {
+      id: "agent-signal-contract",
+      platform: "bazel",
+      title: "agent signals from hub-relay through phone-push to the Android decoder",
+      paths: [
+        "solutions/phone-push/crates/**",
+        "solutions/agent-hub/crates/hub-relay/src/signals.rs",
+        "projects/mobile/android/features/push/api/src/main/kotlin/dev/proflyder/home/feature/push/AgentSignal.kt",
+        "projects/mobile/android/features/push/impl/src/main/kotlin/dev/proflyder/home/feature/push/AgentSignals.kt",
+      ],
+      bazel: {
+        roots: ["//solutions/phone-push/crates/phone-push"],
+        test_targets: [
+          "//solutions/phone-push/crates/phone-push:signal_contract_tests",
         ],
       },
     },
@@ -620,6 +640,7 @@ export const config = {
       title: "solutions/mcp-gateway (Rust MCP infra gateway) + home deployment",
       paths: [
         "solutions/mcp-gateway/**",
+        "solutions/agent-host/crates/agent-work/**",
         "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
@@ -1457,6 +1478,10 @@ export const config = {
           "//solutions/agent-host/crates/agent-host:api_tests",
           "//solutions/agent-host/crates/agent-host:telegram_tests",
           "//solutions/agent-host/crates/agent-host:voice_spawn_tests",
+          "//solutions/agent-host/crates/agent-host:agent_work_tests",
+          "//solutions/agent-host/crates/agent-work:unit_tests",
+          "//solutions/agent-host/crates/agent-work:clippy",
+          "//solutions/agent-host/crates/agent-work:rustfmt",
           "//solutions/agent-host/crates/agent-host:workspace_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",

@@ -3,6 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_work::{AgentChoice, StartWork};
 use bb_targets::{BbTargets, Project, PromptTooLong};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,7 @@ pub mod method {
     pub const SPAWN: &str = "spawn";
     pub const SEND: &str = "send";
     pub const TURN_RESULT: &str = "turn_result";
+    pub const STOP: &str = "stop";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,11 @@ impl Error {
     #[must_use]
     pub fn undecodable() -> Self {
         Self::new("decode_error", SPEECH_UNAVAILABLE)
+    }
+
+    #[must_use]
+    pub fn thread_not_found() -> Self {
+        Self::new("thread_not_found", "Такой тред не найден.")
     }
 }
 
@@ -178,6 +185,7 @@ pub trait BbApi: Send + Sync {
         &self,
         request: TurnResultRequest,
     ) -> BbFuture<'_, Result<TurnResultResult, Error>>;
+    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<Value, Error>>;
 }
 
 impl BbApi for Dispatcher {
@@ -227,6 +235,10 @@ impl BbApi for Dispatcher {
                 .map_err(|_| Error::new("invalid_request", "Некорректный запрос."))?;
             self.decode(method::TURN_RESULT, params).await
         })
+    }
+
+    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<Value, Error>> {
+        Box::pin(self.call(method::STOP, json!({ "threadId": thread_id })))
     }
 }
 
@@ -470,14 +482,21 @@ pub struct SpawnAction {
 impl SpawnAction {
     #[must_use]
     pub fn request(&self) -> SpawnRequest {
-        SpawnRequest {
-            profile: PROFILE_PERSONAL.to_owned(),
-            project_id: self.project_id.clone(),
-            provider_id: self.provider_id.clone(),
-            model: self.model.clone(),
-            reasoning_level: self.reasoning_level.clone(),
-            title: self.title.clone(),
-            prompt: self.prompt.clone(),
+        self.start().into()
+    }
+
+    #[must_use]
+    pub fn start(&self) -> StartWork {
+        StartWork {
+            target: Some(self.project_id.clone()),
+            agent: AgentChoice {
+                provider: Some(self.provider_id.clone()),
+                model: Some(self.model.clone()),
+                effort: Some(self.reasoning_level.clone()),
+                machine: None,
+            },
+            title: Some(self.title.clone()),
+            text: self.prompt.clone(),
             idempotency_key: self.idempotency_key.clone(),
         }
     }

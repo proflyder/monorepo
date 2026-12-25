@@ -15,6 +15,7 @@ name = "mcp-gateway"
 path = "src/main.rs"
 
 [dependencies]
+agent-work = { path = "../../../agent-host/crates/agent-work" }
 bb-targets = { path = "../../../../packages/rust/bb-targets" }
 anyhow = { workspace = true }
 axum = { workspace = true }

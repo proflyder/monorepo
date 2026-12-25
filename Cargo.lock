@@ -59,6 +59,7 @@ dependencies = [
 name = "agent-host"
 version = "0.1.0"
 dependencies = [
+ "agent-work",
  "anyhow",
  "axum",
  "bb-targets",
@@ -116,6 +117,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+]
+
+[[package]]
+name = "agent-work"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3447,6 +3456,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mcp-gateway"
 version = "0.1.0"
 dependencies = [
+ "agent-work",
  "anyhow",
  "axum",
  "base64 0.23.1",
@@ -4399,6 +4409,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "home-app-auth",
  "home-config",
  "home-http",
  "home-probe",
@@ -4407,7 +4418,12 @@ dependencies = [
  "home-telemetry",
  "home-tls",
  "http",
+ "hub-protocol",
+ "hub-relay",
+ "hub-testing",
  "jiff 0.2.41",
+ "rand 0.10.3",
+ "regex",
  "reqwest",
  "ring",
  "serde",
