@@ -1,5 +1,5 @@
 {
-  "checksum": "0f852122c42bd97464cf104a0d5c5b39ff58edc74e3705d5f562e0e54ed04f2d",
+  "checksum": "74f41f32fbdef58686fdf2e3539617a89d2a4005c993955d6f88cb6283452546",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -77,6 +77,10 @@
     "cfg(all(target_family = \"wasm\", target_os = \"unknown\"))": [],
     "cfg(all(target_os = \"emscripten\", wasm_bindgen_unstable_tokio))": [],
     "cfg(all(target_os = \"uefi\", getrandom_backend = \"efi_rng\"))": [],
+    "cfg(all(unix, not(any(target_os = \"linux\", target_os = \"android\"))))": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin"
+    ],
     "cfg(all(unix, not(any(target_os = \"redox\", target_family = \"wasm\", target_os = \"android\", target_os = \"ios\", target_os = \"macos\"))))": [
       "aarch64-unknown-linux-gnu",
       "armv7-unknown-linux-gnueabihf",
@@ -139,6 +143,12 @@
       "x86_64-apple-darwin"
     ],
     "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [],
+    "cfg(any(target_os = \"linux\", target_os = \"android\"))": [
+      "aarch64-unknown-linux-gnu",
+      "armv7-unknown-linux-gnueabihf",
+      "x86_64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl"
+    ],
     "cfg(any(target_os = \"linux\", target_os = \"android\", target_os = \"freebsd\", target_os = \"netbsd\"))": [
       "aarch64-unknown-linux-gnu",
       "armv7-unknown-linux-gnueabihf",
@@ -879,6 +889,57 @@
         }
       ],
       "version": "0.6.2"
+    },
+    "android-attestation 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
+            "id": "subtle 2.6.1",
+            "target": "subtle"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          },
+          {
+            "id": "x509-parser 0.18.1",
+            "target": "x509_parser"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "android_attestation",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "android-attestation",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "android_attestation",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
     },
     "android_system_properties 0.1.6": {
       "common_attrs": {
@@ -11630,10 +11691,110 @@
     },
     "hub-guard 0.1.0": {
       "common_attrs": {
-        "deps": [
+        "deps": {
+          "common": [
+            {
+              "id": "anyhow 1.0.104",
+              "target": "anyhow"
+            },
+            {
+              "id": "axum 0.8.9",
+              "target": "axum"
+            },
+            {
+              "id": "buffa 0.9.2",
+              "target": "buffa"
+            },
+            {
+              "id": "clap 4.6.7",
+              "target": "clap"
+            },
+            {
+              "id": "data-encoding 2.11.1",
+              "target": "data_encoding"
+            },
+            {
+              "id": "hex 0.4.3",
+              "target": "hex"
+            },
+            {
+              "id": "prometheus-client 0.25.2",
+              "target": "prometheus_client"
+            },
+            {
+              "id": "qrcode 0.15.0",
+              "target": "qrcode"
+            },
+            {
+              "id": "serde 1.0.229",
+              "target": "serde"
+            },
+            {
+              "id": "serde-saphyr 2.1.1",
+              "target": "serde_saphyr"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.11.1",
+              "target": "sha2"
+            },
+            {
+              "id": "subtle 2.6.1",
+              "target": "subtle"
+            },
+            {
+              "id": "thiserror 2.0.21",
+              "target": "thiserror"
+            },
+            {
+              "id": "tokio 1.54.1",
+              "target": "tokio"
+            },
+            {
+              "id": "tokio-util 0.7.20",
+              "target": "tokio_util"
+            },
+            {
+              "id": "tracing 0.1.44",
+              "target": "tracing"
+            },
+            {
+              "id": "zeroize 1.9.1",
+              "target": "zeroize"
+            }
+          ],
+          "selects": {
+            "cfg(all(unix, not(any(target_os = \"linux\", target_os = \"android\"))))": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ],
+            "cfg(any(target_os = \"linux\", target_os = \"android\"))": [
+              {
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              }
+            ],
+            "cfg(windows)": [
+              {
+                "id": "windows-link 0.2.1",
+                "target": "windows_link"
+              }
+            ]
+          }
+        },
+        "deps_dev": [
           {
-            "id": "thiserror 2.0.21",
-            "target": "thiserror"
+            "id": "p256 0.14.0",
+            "target": "p256"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
           }
         ],
         "edition": "2024"
@@ -11657,30 +11818,58 @@
     },
     "hub-identity 0.1.0": {
       "common_attrs": {
-        "deps": [
+        "deps": {
+          "common": [
+            {
+              "id": "data-encoding 2.11.1",
+              "target": "data_encoding"
+            },
+            {
+              "id": "getrandom 0.4.3",
+              "target": "getrandom"
+            },
+            {
+              "id": "p256 0.14.0",
+              "target": "p256"
+            },
+            {
+              "id": "serde 1.0.229",
+              "target": "serde"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.11.1",
+              "target": "sha2"
+            },
+            {
+              "id": "thiserror 2.0.21",
+              "target": "thiserror"
+            },
+            {
+              "id": "zeroize 1.9.1",
+              "target": "zeroize"
+            }
+          ],
+          "selects": {
+            "cfg(unix)": [
+              {
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              }
+            ]
+          }
+        },
+        "deps_dev": [
           {
-            "id": "data-encoding 2.11.1",
-            "target": "data_encoding"
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
           },
           {
-            "id": "p256 0.14.0",
-            "target": "p256"
-          },
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
-          },
-          {
-            "id": "serde_json 1.0.154",
-            "target": "serde_json"
-          },
-          {
-            "id": "sha2 0.11.1",
-            "target": "sha2"
-          },
-          {
-            "id": "thiserror 2.0.21",
-            "target": "thiserror"
+            "id": "x509-parser 0.18.1",
+            "target": "x509_parser"
           }
         ],
         "edition": "2024"
@@ -21409,6 +21598,35 @@
       ],
       "version": "0.0.0"
     },
+    "qrcode 0.15.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "library_target_name": "qrcode",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE.txt",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "qrcode",
+      "package_url": "https://github.com/kennytm/qrcode-rust",
+      "repository": {
+        "Http": {
+          "sha256": "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d",
+          "url": "https://static.crates.io/crates/qrcode/0.15.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "qrcode",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.15.0"
+    },
     "quick-xml 0.41.0": {
       "common_attrs": {
         "crate_features": [
@@ -25190,10 +25408,6 @@
           {
             "id": "tracing 0.1.44",
             "target": "tracing"
-          },
-          {
-            "id": "x509-parser 0.18.1",
-            "target": "x509_parser"
           }
         ],
         "deps_dev": [
@@ -25208,6 +25422,10 @@
           {
             "id": "tower 0.5.3",
             "target": "tower"
+          },
+          {
+            "id": "x509-parser 0.18.1",
+            "target": "x509_parser"
           }
         ],
         "edition": "2024"
@@ -37782,6 +38000,7 @@
     "pollster 1.0.3",
     "prometheus-client 0.25.2",
     "prost 0.14.4",
+    "qrcode 0.15.0",
     "rand 0.10.3",
     "rayon 1.12.0",
     "rcgen 0.14.10",
@@ -37843,6 +38062,7 @@
   ],
   "workspace_members": {
     "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
+    "android-attestation 0.1.0": "packages/rust/android-attestation",
     "bb-targets 0.1.0": "packages/rust/bb-targets",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",
     "bulb 0.3.2": "solutions/bulb",

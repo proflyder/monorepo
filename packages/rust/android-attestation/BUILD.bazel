@@ -1,0 +1,59 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "@crates//:base64",
+    "@crates//:hex",
+    "@crates//:sha2",
+    "@crates//:subtle",
+    "@crates//:thiserror",
+    "@crates//:tracing",
+    "@crates//:x509-parser",
+]
+
+rust_library(
+    name = "android_attestation",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+filegroup(
+    name = "test_chains",
+    testonly = True,
+    srcs = glob([
+        "testdata/*.der",
+        "testdata/*.pem",
+    ]),
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":android_attestation",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "policy_tests",
+    size = "small",
+    srcs = ["tests/policy.rs"],
+    compile_data = [":test_chains"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        ":android_attestation",
+        "@crates//:x509-parser",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)

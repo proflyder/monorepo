@@ -648,3 +648,14 @@ decision changes, update this file and `STATE.md`.
     large parser where one method on one port is enough). T3 Code and the agent
     programs come in one attested bundle, pinned by SHA-256, and only a person on
     the node starts an update.
+92. **Agent hub guard: grants in memory, one owner role that approves (2026-12).**
+    `hub-guard` runs as its own account and keeps grants only in memory, so a
+    restart closes access and there is no grant file to protect. Only an owner
+    approves, also for viewers and the assistant. Actions that take access away
+    work even when the log or the disk fails; actions that give access need a
+    written record first. The guard listens and an adapter connects, one socket
+    per app and mode, so the socket names the app and the guard checks the account.
+    The checks of Android key attestation moved out of `secrets-gateway` to
+    `packages/rust/android-attestation`; each caller picks its own policy.
+    Rejected: probing apps for their state (traffic without a grant) and a revoked
+    key list from the network (the guard reaches only the relay).

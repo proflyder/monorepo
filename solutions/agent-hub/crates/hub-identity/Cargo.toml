@@ -1,22 +1,30 @@
 [package]
 name = "hub-identity"
-description = "Key interfaces and verification of approvals and node joins"
+description = "Keys, protected files and verification of approvals, attestations and node joins"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+android-attestation = { path = "../../../../packages/rust/android-attestation" }
 data-encoding = { workspace = true }
+getrandom = { workspace = true }
 hub-protocol = { path = "../hub-protocol" }
 p256 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 hub-testing = { path = "../hub-testing" }
+tempfile = { workspace = true }
+x509-parser = { workspace = true }
 
 [lints]
 workspace = true

@@ -44,39 +44,67 @@ const SERVICE_TOKEN: &str = "service-token";
 const SECRET_VALUE: &str = "s3cr3t";
 const DEVICE_ID: &str = "test-device";
 const ATTESTATION_CHALLENGE: &str = "test-attestation-nonce";
-const ATTESTATION_ROOT: &str = include_str!("fixtures/attestation/root.pem");
-const ATTESTATION_INTERMEDIATE: &str = include_str!("fixtures/attestation/inter.pem");
-const ATTESTATION_LEAF_ONE: &str = include_str!("fixtures/attestation/leaf1.pem");
-const ATTESTATION_LEAF_TWO: &str = include_str!("fixtures/attestation/leaf2.pem");
-const ATTESTATION_LEAF_SOFTWARE: &str = include_str!("fixtures/attestation/leaf-software.pem");
-const ATTESTATION_LEAF_SOFTWARE_KEYMINT: &str =
-    include_str!("fixtures/attestation/leaf-software-keymint.pem");
+const ATTESTATION_ROOT: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/root.pem");
+const ATTESTATION_INTERMEDIATE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/inter.pem");
+const ATTESTATION_LEAF_ONE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf1.pem");
+const ATTESTATION_LEAF_TWO: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf2.pem");
+const ATTESTATION_LEAF_SOFTWARE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-software.pem");
+const ATTESTATION_LEAF_SOFTWARE_KEYMINT: &str = include_str!(
+    "../../../../../packages/rust/android-attestation/testdata/leaf-software-keymint.pem"
+);
 const ATTESTATION_LEAF_NO_USER_AUTH: &str =
-    include_str!("fixtures/attestation/leaf-no-user-auth.pem");
-const ATTESTATION_LEAF_AUTH_NOT_REQUIRED: &str =
-    include_str!("fixtures/attestation/leaf-auth-not-required.pem");
-const ATTESTATION_LEAF_IMPORTED: &str = include_str!("fixtures/attestation/leaf-imported.pem");
-const ATTESTATION_LEAF_UNVERIFIED: &str = include_str!("fixtures/attestation/leaf-unverified.pem");
-const ATTESTATION_LEAF_UNLOCKED: &str = include_str!("fixtures/attestation/leaf-unlocked.pem");
-const ATTESTATION_LEAF_NO_TRUST: &str = include_str!("fixtures/attestation/leaf-no-rot.pem");
-const ATTESTATION_LEAF_MALFORMED: &str = include_str!("fixtures/attestation/leaf-malformed.pem");
-const ATTESTATION_LEAF_LEVEL_NINE: &str = include_str!("fixtures/attestation/leaf-level9.pem");
-const ATTESTATION_LEAF_EXPIRED: &str = include_str!("fixtures/attestation/leaf-expired.pem");
-const ATTESTATION_INTERMEDIATE_NO_CA: &str = include_str!("fixtures/attestation/inter-no-ca.pem");
-const ATTESTATION_LEAF_NO_CA: &str = include_str!("fixtures/attestation/leaf-no-ca.pem");
-const LONG_ROOT: &str = include_str!("fixtures/attestation/long-root.pem");
-const LONG_INTERMEDIATE_ONE: &str = include_str!("fixtures/attestation/long-inter-1.pem");
-const LONG_INTERMEDIATE_TWO: &str = include_str!("fixtures/attestation/long-inter-2.pem");
-const LONG_INTERMEDIATE_TWO_EXPIRED: &str =
-    include_str!("fixtures/attestation/long-inter-2-expired.pem");
-const LONG_INTERMEDIATE_THREE: &str = include_str!("fixtures/attestation/long-inter-3.pem");
-const LONG_INTERMEDIATE_FOUR: &str = include_str!("fixtures/attestation/long-inter-4.pem");
-const LONG_LEAF: &str = include_str!("fixtures/attestation/long-leaf.pem");
-const STALE_ROOT: &str = include_str!("fixtures/attestation/stale-root.pem");
-const STALE_INTERMEDIATE: &str = include_str!("fixtures/attestation/stale-inter.pem");
-const STALE_LEAF: &str = include_str!("fixtures/attestation/stale-leaf.pem");
-const LEAF_ONE_KEY: &[u8] = include_bytes!("fixtures/attestation/leaf1-key.der");
-const LEAF_TWO_KEY: &[u8] = include_bytes!("fixtures/attestation/leaf2-key.der");
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-no-user-auth.pem");
+const ATTESTATION_LEAF_AUTH_NOT_REQUIRED: &str = include_str!(
+    "../../../../../packages/rust/android-attestation/testdata/leaf-auth-not-required.pem"
+);
+const ATTESTATION_LEAF_IMPORTED: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-imported.pem");
+const ATTESTATION_LEAF_UNVERIFIED: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-unverified.pem");
+const ATTESTATION_LEAF_UNLOCKED: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-unlocked.pem");
+const ATTESTATION_LEAF_NO_TRUST: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-no-rot.pem");
+const ATTESTATION_LEAF_MALFORMED: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-malformed.pem");
+const ATTESTATION_LEAF_LEVEL_NINE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-level9.pem");
+const ATTESTATION_LEAF_EXPIRED: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-expired.pem");
+const ATTESTATION_INTERMEDIATE_NO_CA: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/inter-no-ca.pem");
+const ATTESTATION_LEAF_NO_CA: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/leaf-no-ca.pem");
+const LONG_ROOT: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-root.pem");
+const LONG_INTERMEDIATE_ONE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-inter-1.pem");
+const LONG_INTERMEDIATE_TWO: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-inter-2.pem");
+const LONG_INTERMEDIATE_TWO_EXPIRED: &str = include_str!(
+    "../../../../../packages/rust/android-attestation/testdata/long-inter-2-expired.pem"
+);
+const LONG_INTERMEDIATE_THREE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-inter-3.pem");
+const LONG_INTERMEDIATE_FOUR: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-inter-4.pem");
+const LONG_LEAF: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/long-leaf.pem");
+const STALE_ROOT: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/stale-root.pem");
+const STALE_INTERMEDIATE: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/stale-inter.pem");
+const STALE_LEAF: &str =
+    include_str!("../../../../../packages/rust/android-attestation/testdata/stale-leaf.pem");
+const LEAF_ONE_KEY: &[u8] =
+    include_bytes!("../../../../../packages/rust/android-attestation/testdata/leaf1-key.der");
+const LEAF_TWO_KEY: &[u8] =
+    include_bytes!("../../../../../packages/rust/android-attestation/testdata/leaf2-key.der");
 const POLICY: &str =
     include_str!("../../../../../projects/home/kubernetes/secrets-gateway/policy.hcl");
 const DENY: &str =

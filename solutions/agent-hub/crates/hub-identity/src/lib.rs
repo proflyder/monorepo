@@ -1,5 +1,9 @@
 pub mod approval;
+pub mod attestation;
+pub mod entropy;
+pub mod file;
 pub mod join;
+pub mod node_key;
 pub mod signer;
 
 use p256::ecdsa::Signature;

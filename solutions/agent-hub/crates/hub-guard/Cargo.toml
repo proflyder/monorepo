@@ -1,15 +1,61 @@
 [package]
 name = "hub-guard"
-description = "Guard on a node"
+description = "Guard on a node: clients, grants, audit log and access to local applications"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "hub_guard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hub-guard"
+path = "src/main.rs"
+
 [dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+buffa = { workspace = true }
+clap = { workspace = true }
+data-encoding = { workspace = true }
+hex = { workspace = true }
+home-http = { path = "../../../../packages/rust/home-http" }
+home-runtime = { path = "../../../../packages/rust/home-runtime" }
+home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
+hub-identity = { path = "../hub-identity" }
+hub-policy = { path = "../hub-policy" }
 hub-protocol = { path = "../hub-protocol" }
 hub-transport = { path = "../hub-transport" }
+prometheus-client = { workspace = true }
+qrcode = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustix = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-link = { workspace = true }
+
+[dev-dependencies]
+hub-relay = { path = "../hub-relay" }
+hub-testing = { path = "../hub-testing" }
+p256 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

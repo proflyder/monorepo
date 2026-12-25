@@ -4,14 +4,20 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_tes
 package(default_visibility = ["//visibility:public"])
 
 DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
     "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
     "@crates//:data-encoding",
+    "@crates//:getrandom",
     "@crates//:p256",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:sha2",
     "@crates//:thiserror",
-]
+    "@crates//:zeroize",
+] + select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@crates//:rustix"],
+})
 
 rust_library(
     name = "hub_identity",
@@ -19,6 +25,36 @@ rust_library(
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS,
+)
+
+rust_test(
+    name = "attestation_tests",
+    size = "small",
+    srcs = ["tests/attestation.rs"],
+    compile_data = ["//packages/rust/android-attestation:test_chains"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        ":hub_identity",
+        "//packages/rust/android-attestation:android_attestation",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "@crates//:x509-parser",
+    ],
+)
+
+rust_test(
+    name = "file_tests",
+    size = "small",
+    srcs = ["tests/files.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        ":hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "@crates//:p256",
+        "@crates//:rustix",
+        "@crates//:tempfile",
+    ],
 )
 
 rust_test(
@@ -45,6 +81,8 @@ rustfmt_test(
     size = "small",
     targets = [
         ":hub_identity",
+        ":attestation_tests",
+        ":file_tests",
         ":join_tests",
     ],
 )
@@ -54,6 +92,8 @@ rust_clippy_test(
     size = "small",
     targets = [
         ":hub_identity",
+        ":attestation_tests",
+        ":file_tests",
         ":join_tests",
     ],
 )
