@@ -77,6 +77,13 @@ storage of its own.
   (the same service token mcp-gateway and the scheduler present).
 - `secret/k8s/home-assistant/phone-push#service_account_json` to
   `phone-push#service_account_json` (FCM).
+- `secret/k8s/agent-hub/relay-push#token` to Secret `phone-push-agent-signal`:
+  the bearer of the agent hub relay. The pod starts without it and the signal
+  route stays off. After writing or changing the value, refresh the
+  ExternalSecret and restart the Deployment. **Write the value before the first
+  rollout:** `app-phone-push` has `wait: true`, so an ExternalSecret without its
+  source keeps the Kustomization not ready although the pod is healthy.
+- The rule that admits the relay is in `../agent-hub/manifests`.
 - NetworkPolicy: ingress only from `mcp-gateway`, the scheduler,
   `secrets-gateway` (audit pushes) and kubelet; egress to scheduler `:8098`,
   CoreDNS `:53`, HTTPS `:443` (OAuth/FCM).

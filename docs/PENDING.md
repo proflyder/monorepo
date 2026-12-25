@@ -283,8 +283,7 @@ Each stage is its own PR with its own checks; software facts are in
       verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
 - [ ] **Switch the relay on.** The deployment is merged with `suspend: true`.
       Next: the steps in `projects/home/kubernetes/agent-hub/README.md`,
-      "Switch on"; phone-push needs `POST /v1/push/agent-signal` first, or no
-      signal is acknowledged. Then check from inside the pod that LAN hosts and
+      "Switch on". Then check from inside the pod that LAN hosts and
       other services are unreachable.
 - [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
       README; it changes the firewall of CT 102.

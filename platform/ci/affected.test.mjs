@@ -2104,6 +2104,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "wakegrant",
     "intercom",
     "phone-push",
+    "agent-signal-contract",
     "secrets-gateway",
     "currency-bot",
     "mcp-gateway",

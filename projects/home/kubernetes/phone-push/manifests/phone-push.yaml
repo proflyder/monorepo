@@ -49,6 +49,8 @@ spec:
               value: /run/secrets/phone-push/service_token
             - name: PUSH_FCM_SERVICE_ACCOUNT_FILE
               value: /run/secrets/phone-push/service_account_json
+            - name: PUSH_AGENT_SIGNAL_TOKEN_FILE
+              value: /run/secrets/phone-push-agent-signal/token
           ports:
             - name: http
               containerPort: 8095
@@ -83,11 +85,19 @@ spec:
             - name: secrets
               mountPath: /run/secrets/phone-push
               readOnly: true
+            - name: agent-signal
+              mountPath: /run/secrets/phone-push-agent-signal
+              readOnly: true
       volumes:
         - name: secrets
           secret:
             secretName: phone-push
             defaultMode: 0440
+        - name: agent-signal
+          secret:
+            secretName: phone-push-agent-signal
+            defaultMode: 0440
+            optional: true
 ---
 apiVersion: v1
 kind: Service

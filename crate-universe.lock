@@ -1,5 +1,5 @@
 {
-  "checksum": "477b9a5c2290eb72e17278becfbe9c93a5039e81ce7891fd0e52b52b69d9672d",
+  "checksum": "0b68eab7f7cccfc75a9718dd2aa6013c2d19e437b293525551c728519f5494b0",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -19322,6 +19322,14 @@
           }
         ],
         "deps_dev": [
+          {
+            "id": "rand 0.10.3",
+            "target": "rand"
+          },
+          {
+            "id": "regex 1.13.1",
+            "target": "regex"
+          },
           {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
