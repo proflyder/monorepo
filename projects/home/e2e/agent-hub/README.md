@@ -33,6 +33,7 @@ S and O are the security and operation requirements of the hub.
 | S7 file modes, control socket and app sockets refuse another user | `compat`, `adapter` |
 | S11 damaged state or configuration, changed wall clock | `compat`, `grants` |
 | O1 relay under 64 MB, added round trip under 10 ms, floods | `limits` |
+| O1 places stay free for new sessions while many others begin | `limits` |
 | O2 restart of relay, guard, app and connector, back within 10 s | `restarts` |
 | O4 parsers and ports under damaged input, fixed seeds | `fuzz` |
 | versions, unknown fields and requests | `compat` |

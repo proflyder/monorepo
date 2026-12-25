@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agent_hub_e2e::app::{Manner, RecordingApp};
@@ -7,9 +9,12 @@ use agent_hub_e2e::client::{
 use agent_hub_e2e::node::{NodeClock, TestNode};
 use agent_hub_e2e::relay::RelayProcess;
 use agent_hub_e2e::{HOUR, PATIENCE, eventually, usage};
+use hub_connector::channels::{Channels, Endpoint, TcpDialers};
 use hub_guard::platform::SystemClock;
 use hub_protocol::channel::{DenyCode, ListGrants};
 use hub_protocol::contract::MAX_FRAME_BYTES;
+use hub_protocol::key::AppId;
+use hub_testing::signer;
 use hub_transport::ByteStream;
 use hub_transport::tls::Secured;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -162,6 +167,48 @@ async fn a_handshake_that_never_continues_gives_its_place_back() {
     }
     lab.settles_at(calm.descriptors).await;
     echo(&mut lab.open(&phone()).await, b"after").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_finds_a_place_while_many_others_begin() {
+    const BEGINNING: usize = 200;
+    const SESSIONS: usize = 20;
+    let lab = lab(Manner::Echo).await;
+    let mut stream = lab.open(&laptop()).await;
+    let calm = lab.relay.usage();
+    let hello: Arc<[u8]> = recorded_hello(&lab.node.id()).await.into();
+    let mut beginning = JoinSet::new();
+    for _ in 0..BEGINNING {
+        beginning.spawn(begin_again_and_again(
+            lab.relay.ports.clients,
+            hello.clone(),
+        ));
+    }
+    tokio::time::sleep(USABLE).await;
+    let client = Channels::new(TcpDialers, signer(phone().seed), USABLE * 2).expect("client");
+    let endpoint = Endpoint {
+        node_key: lab.node.key,
+        relay_address: lab.relay.ports.clients.to_string(),
+    };
+    let app = AppId::parse(APP).expect("app");
+    for _ in 0..SESSIONS {
+        let opened = client.open_app(&endpoint, &app).await;
+        echo(&mut opened.expect("a session").stream, b"a new session").await;
+        assert!(round_trip(&mut stream).await < USABLE);
+    }
+    beginning.shutdown().await;
+    lab.settles_at(calm.descriptors).await;
+}
+
+async fn begin_again_and_again(relay: SocketAddr, hello: Arc<[u8]>) {
+    loop {
+        if let Ok(mut started) = TcpStream::connect(relay).await
+            && started.write_all(&hello).await.is_ok()
+        {
+            let _end = started.read_to_end(&mut Vec::new()).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
