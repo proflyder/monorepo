@@ -1,9 +1,8 @@
 package dev.proflyder.home.feature.secrets
 
 import android.os.Build
+import dev.proflyder.home.core.devicekey.PromptDecline
 import dev.proflyder.home.feature.secrets.impl.R
-import dev.proflyder.home.feature.secrets.presentation.PromptDecline
-import dev.proflyder.home.feature.secrets.presentation.stepUpPrompt
 import dev.proflyder.home.feature.secrets.presentation.unlockPrompt
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,23 +16,13 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class BiometricPromptsTest {
+class UnlockPromptTest {
     private val context = RuntimeEnvironment.getApplication()
     private val decline = PromptDecline({ it.run() }) {}
     private val platform = Build.VERSION.SDK_INT
 
     @After
     fun tearDown() = onApi(platform)
-
-    @Test
-    fun theStepUpPromptHasACancelButtonWhereTheDeviceCredentialIsNotAllowed() {
-        listOf(Build.VERSION_CODES.P, Build.VERSION_CODES.Q).forEach { api ->
-            onApi(api)
-            assertEquals(context.getString(R.string.secrets_cancel), stepUpPrompt(context, decline).negativeButtonText)
-        }
-        onApi(Build.VERSION_CODES.R)
-        assertNull(stepUpPrompt(context, decline).negativeButtonText)
-    }
 
     @Test
     fun theUnlockPromptOffersTheScreenLockOnAndroidNine() {

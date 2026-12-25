@@ -1,8 +1,8 @@
 package dev.proflyder.home.feature.secrets
 
+import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
 import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.RemoteFailure
-import dev.proflyder.home.feature.secrets.presentation.DeviceSignatureFailure
 import dev.proflyder.home.feature.secrets.presentation.SecretProblem
 import dev.proflyder.home.feature.secrets.presentation.secretProblem
 import dev.proflyder.home.feature.secrets.presentation.signatureProblem

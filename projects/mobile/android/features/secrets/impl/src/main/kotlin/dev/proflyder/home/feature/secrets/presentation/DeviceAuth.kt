@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import androidx.annotation.RequiresApi
 import androidx.fragment.app.FragmentActivity
+import dev.proflyder.home.core.devicekey.PromptDecline
 import dev.proflyder.home.feature.secrets.impl.R
 
 internal class DeviceAuth(private val activity: FragmentActivity) {
