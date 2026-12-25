@@ -1,6 +1,19 @@
+load("//platform/bazel/oci:service_image.bzl", "rust_service_image")
+
 package(default_visibility = ["//visibility:public"])
 
 filegroup(
     name = "contract_fixtures",
     srcs = glob(["testdata/contract/*.json"]),
+)
+
+rust_service_image(
+    name = "hub-relay",
+    crate_binary = "//solutions/agent-hub/crates/hub-relay:hub-relay",
+    repo = "ghcr.io/proflyder/hub-relay",
+)
+
+filegroup(
+    name = "images",
+    srcs = [":hub-relay_image"],
 )

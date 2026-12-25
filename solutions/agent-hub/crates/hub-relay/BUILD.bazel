@@ -1,18 +1,66 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
 
 package(default_visibility = ["//visibility:public"])
 
+PACKAGE_VERSION = "0.1.0"
+
 DEPS = [
+    "//packages/rust/home-config:home_config",
+    "//packages/rust/home-http:home_http",
+    "//packages/rust/home-probe:home_probe",
+    "//packages/rust/home-runtime:home_runtime",
+    "//packages/rust/home-secret:home_secret",
+    "//packages/rust/home-sqlite:home_sqlite",
+    "//packages/rust/home-telemetry:home_telemetry",
+    "//packages/rust/home-tls:home_tls",
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
     "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "//solutions/agent-hub/crates/hub-transport:hub_transport",
+    "@crates//:anyhow",
+    "@crates//:axum",
+    "@crates//:buffa",
+    "@crates//:clap",
+    "@crates//:data-encoding",
+    "@crates//:p256",
+    "@crates//:prometheus-client",
+    "@crates//:reqwest",
+    "@crates//:rusqlite",
+    "@crates//:rustls",
+    "@crates//:rustls-pki-types",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tokio-util",
+    "@crates//:tracing",
 ]
 
 rust_library(
     name = "hub_relay",
-    srcs = glob(["src/**/*.rs"]),
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
     edition = "2024",
     lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
     deps = DEPS,
+)
+
+rust_binary(
+    name = "hub-relay",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = ["-C", "strip=symbols"],
+    version = PACKAGE_VERSION,
+    deps = [
+        ":hub_relay",
+        "@crates//:clap",
+        "@crates//:tokio",
+    ],
 )
 
 rust_test(
@@ -23,6 +71,71 @@ rust_test(
     lint_config = ":workspace_lints",
     deps = DEPS + [
         "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "@crates//:rand",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "relay_tests",
+    size = "small",
+    crate_root = "tests/relay.rs",
+    srcs = [
+        "tests/relay.rs",
+        "tests/support/mod.rs",
+    ],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:sha2",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "attack_tests",
+    size = "small",
+    crate_root = "tests/attacks.rs",
+    srcs = [
+        "tests/attacks.rs",
+        "tests/support/mod.rs",
+    ],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:buffa",
+        "@crates//:sha2",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "load_tests",
+    size = "small",
+    crate_root = "tests/load.rs",
+    srcs = [
+        "tests/load.rs",
+        "tests/support/mod.rs",
+    ],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:sha2",
         "@crates//:tokio",
     ],
 )
@@ -38,7 +151,11 @@ rustfmt_test(
     size = "small",
     targets = [
         ":hub_relay",
+        ":hub-relay",
         ":unit_tests",
+        ":relay_tests",
+        ":attack_tests",
+        ":load_tests",
     ],
 )
 
@@ -47,6 +164,10 @@ rust_clippy_test(
     size = "small",
     targets = [
         ":hub_relay",
+        ":hub-relay",
         ":unit_tests",
+        ":relay_tests",
+        ":attack_tests",
+        ":load_tests",
     ],
 )

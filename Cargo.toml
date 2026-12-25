@@ -72,6 +72,8 @@ base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
 http = { version = "=1.5.0", default-features = false, features = ["std"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+h2 = "=0.4.21"
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs"] }
 rustls-pki-types = { version = "=1.15.1", features = ["std"] }
 ring = "=0.17.14"
 sigstore-verify = { version = "=0.18.0", default-features = false }

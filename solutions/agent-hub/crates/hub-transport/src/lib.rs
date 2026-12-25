@@ -1,3 +1,13 @@
+pub mod backoff;
+pub mod channel;
+pub mod dialer;
+pub mod framed;
+pub mod join_token;
+pub mod link;
+pub mod socket;
+pub mod tls;
+pub mod tunnel;
+
 use hub_protocol::common::Signal;
 use hub_protocol::key::NodeId;
 use tokio::io::{AsyncRead, AsyncWrite};

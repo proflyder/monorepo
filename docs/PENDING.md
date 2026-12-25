@@ -266,7 +266,7 @@ Each stage is its own PR with its own checks; software facts are in
 ### Agent hub
 
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
-      messages, interfaces, fakes and fixtures. Open: transport and relay; guard
+      messages, interfaces, fakes and fixtures. Open: guard
       with enrolment, grants and audit; connector for Windows; Android connector
       and screens; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
@@ -283,6 +283,10 @@ Each stage is its own PR with its own checks; software facts are in
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
       verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
+- [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
+      loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
+      packet loss, and that the relay sees source addresses behind its service;
+      otherwise all guards share one failure limit.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

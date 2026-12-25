@@ -6,11 +6,49 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "hub_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hub-relay"
+path = "src/main.rs"
+
 [dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+buffa = { workspace = true }
+clap = { workspace = true }
+data-encoding = { workspace = true }
+home-config = { path = "../../../../packages/rust/home-config" }
+home-http = { path = "../../../../packages/rust/home-http" }
+home-probe = { path = "../../../../packages/rust/home-probe" }
+home-runtime = { path = "../../../../packages/rust/home-runtime" }
+home-secret = { path = "../../../../packages/rust/home-secret" }
+home-sqlite = { path = "../../../../packages/rust/home-sqlite" }
+home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
+home-tls = { path = "../../../../packages/rust/home-tls" }
+hub-identity = { path = "../hub-identity" }
 hub-protocol = { path = "../hub-protocol" }
+hub-transport = { path = "../hub-transport" }
+p256 = { workspace = true }
+prometheus-client = { workspace = true }
+reqwest = { workspace = true }
+rusqlite = { workspace = true }
+rustls = { workspace = true }
+rustls-pki-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 hub-testing = { path = "../hub-testing" }
+rand = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
