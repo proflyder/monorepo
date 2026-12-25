@@ -1,6 +1,7 @@
 pub mod app;
 pub mod assistants;
 pub mod bb;
+pub mod bb_work;
 pub mod chat;
 pub mod checks;
 pub mod config;

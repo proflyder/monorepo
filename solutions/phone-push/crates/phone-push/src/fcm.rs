@@ -7,10 +7,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
+use crate::agent_signal::{AgentSignal, Kind};
+
 pub const FIND_TYPE: &str = "phone_find";
 pub const NOTIFY_TYPE: &str = "phone_notify";
 pub const SYNC_TYPE: &str = "sync";
+pub const AGENT_SIGNAL_TYPE: &str = "agent_signal";
+pub const AGENT_SIGNAL_VERSION: &str = "1";
 const FIND_TTL: &str = "60s";
+const AGENT_SIGNAL_TTL: &str = "3600s";
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
@@ -130,6 +135,7 @@ pub enum Message {
         op: String,
         id: String,
     },
+    AgentSignal(AgentSignal),
 }
 
 impl Message {
@@ -139,6 +145,7 @@ impl Message {
             Self::Find { .. } => FIND_TYPE,
             Self::Notification { .. } => NOTIFY_TYPE,
             Self::Sync { .. } => SYNC_TYPE,
+            Self::AgentSignal(_) => AGENT_SIGNAL_TYPE,
         }
     }
 
@@ -159,6 +166,7 @@ impl Message {
                     "data": {"type": SYNC_TYPE, "entity": entity, "op": op, "id": id},
                 }
             }),
+            Self::AgentSignal(signal) => signal_payload(token, signal),
             Self::Notification {
                 title,
                 body,
@@ -194,6 +202,27 @@ impl Message {
             }
         }
     }
+}
+
+fn signal_payload(token: &str, signal: &AgentSignal) -> Value {
+    let priority = match signal.kind {
+        Kind::Resolved => "normal",
+        Kind::Finished | Kind::Failed | Kind::NeedsApproval | Kind::NeedsAnswer => "high",
+    };
+    json!({
+        "message": {
+            "token": token,
+            "android": {"priority": priority, "ttl": AGENT_SIGNAL_TTL},
+            "data": {
+                "type": AGENT_SIGNAL_TYPE,
+                "v": AGENT_SIGNAL_VERSION,
+                "kind": signal.kind.wire(),
+                "node_id": signal.node_id,
+                "ref": signal.reference,
+                "occurred_at_unix_ms": signal.occurred_at_unix_ms.to_string(),
+            },
+        }
+    })
 }
 
 #[derive(Debug, Serialize)]

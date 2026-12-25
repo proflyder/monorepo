@@ -37,6 +37,7 @@ pub mod threads;
 pub mod tool_hints;
 pub mod tracks;
 pub mod watch;
+pub mod work_tools;
 pub mod workspace;
 pub mod writes;
 

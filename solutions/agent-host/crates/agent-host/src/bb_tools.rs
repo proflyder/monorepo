@@ -2,6 +2,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_work::{
+    AgentWork, SendWork, Sent, StartWork, Started, WorkError, WorkFuture, WorkResult, WorkState,
+    WorkStatus,
+};
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -14,6 +18,7 @@ use serde_json::{Value, json};
 use crate::config::{
     BB_SERVER, BB_TOKEN_ENV, BbConfig, BbDefaults, BbSpawnConfig, InstanceConfig, McpServer,
 };
+use crate::work_tools;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_TITLE_CHARS: usize = 80;
@@ -226,73 +231,30 @@ impl BbTools {
     }
 
     pub async fn call_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
-        let text = |key: &str| {
-            args[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        };
-        let thread = || text("thread_id").ok_or_else(|| "thread_id is required".to_owned());
-        match name {
-            "bb_threads" => {
-                let mut params =
-                    json!({ "limit": args["limit"].as_u64().unwrap_or(20).clamp(1, STATUS_LIMIT) });
-                if let Some(hours) = args["recent_hours"].as_u64() {
-                    params["recentHours"] = json!(hours.clamp(1, 168));
-                }
-                self.plugin("status", params).await
-            }
-            "bb_thread_status" => {
-                let id = thread()?;
-                let result = self
-                    .plugin("status", json!({ "limit": STATUS_LIMIT }))
-                    .await?;
-                result["threads"]
-                    .as_array()
-                    .and_then(|threads| {
-                        threads
-                            .iter()
-                            .find(|row| row["threadId"] == id || row["id"] == id)
-                    })
-                    .cloned()
-                    .ok_or_else(|| format!("thread {id} is not visible to this instance"))
-            }
-            "bb_thread_start" => {
-                self.check_lock(args)?;
-                if self.locked && self.defaults.project.is_none() {
-                    return Err("bb is locked without a configured project; set bb.project in the workspace overlay".into());
-                }
-                let mut args = args.clone();
-                if let (true, Some(fields)) = (self.locked, args.as_object_mut()) {
-                    fields.retain(|key, _| !PINNED_KEYS.contains(&key.as_str()));
-                }
-                self.start_with(&args, &uuid::Uuid::new_v4().to_string())
-                    .await
-            }
-            "bb_thread_send" => {
-                let id = thread()?;
-                let message = text("text").ok_or("text is required")?;
-                if message.len() > MAX_PROMPT_BYTES {
-                    return Err("text is too long".into());
-                }
-                self.plugin(
-                    "send",
-                    json!({ "threadId": id, "text": message, "idempotencyKey": uuid::Uuid::new_v4().to_string() }),
-                )
-                .await
-            }
-            "bb_thread_result" => {
-                let id = thread()?;
-                let after = args["after_seq"].as_u64().unwrap_or(0);
-                self.plugin("turn_result", json!({ "threadId": id, "afterSeq": after }))
-                    .await
-            }
-            "bb_thread_stop" => {
-                let id = thread()?;
-                self.plugin("stop", json!({ "threadId": id })).await
-            }
-            other => Err(format!("unknown tool {other}")),
+        if name != "bb_threads" {
+            return work_tools::call(self, name, args).await;
         }
+        let mut params =
+            json!({ "limit": args["limit"].as_u64().unwrap_or(20).clamp(1, STATUS_LIMIT) });
+        if let Some(hours) = args["recent_hours"].as_u64() {
+            params["recentHours"] = json!(hours.clamp(1, 168));
+        }
+        self.plugin("status", params).await
+    }
+
+    async fn thread(&self, id: &str) -> Result<Value, String> {
+        let result = self
+            .plugin("status", json!({ "limit": STATUS_LIMIT }))
+            .await?;
+        result["threads"]
+            .as_array()
+            .and_then(|threads| {
+                threads
+                    .iter()
+                    .find(|row| row["threadId"] == id || row["id"] == id)
+            })
+            .cloned()
+            .ok_or_else(|| format!("thread {id} is not visible to this instance"))
     }
 
     pub async fn resolve(&self, args: &Value) -> Result<Target, String> {
@@ -384,21 +346,35 @@ impl BbTools {
         })
     }
 
-    async fn start_with(&self, args: &Value, idempotency_key: &str) -> Result<Value, String> {
-        let text = |key: &str| {
-            args[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        };
-        let task = text("prompt").ok_or("prompt is required")?;
+    async fn start_thread(&self, request: StartWork) -> Result<Value, String> {
+        let mut args = json!({
+            "project": request.target,
+            "provider": request.agent.provider,
+            "model": request.agent.model,
+            "reasoning_level": request.agent.effort,
+            "machine": request.agent.machine,
+        });
+        self.check_lock(&args)?;
+        if self.locked {
+            if self.defaults.project.is_none() {
+                return Err("bb is locked without a configured project; set bb.project in the workspace overlay".into());
+            }
+            args = json!({});
+        }
+        let task = request.text.as_str();
+        if task.is_empty() {
+            return Err("prompt is required".into());
+        }
         let prompt = self
             .names
             .worker_prompt(task)
             .map_err(|_| "prompt is too long")?;
-        let target = self.resolve(args).await?;
-        let title = text("title").unwrap_or_else(|| task.lines().next().unwrap_or("task"));
-        self.spawn_target(&target, title, &prompt, idempotency_key)
+        let target = self.resolve(&args).await?;
+        let title = request
+            .title
+            .as_deref()
+            .unwrap_or_else(|| task.lines().next().unwrap_or("task"));
+        self.spawn_target(&target, title, &prompt, &request.idempotency_key)
             .await
     }
 
@@ -447,6 +423,86 @@ impl BbTools {
             json!({ "threadId": thread, "atContextPercent": percent }),
         )
         .await
+    }
+}
+
+fn refused(message: String) -> WorkError {
+    WorkError::new("refused", message)
+}
+
+fn string(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+impl AgentWork for BbTools {
+    fn targets(&self) -> WorkFuture<'_, Vec<agent_work::Target>> {
+        Box::pin(async move {
+            let answer = self.plugin("targets", json!({})).await.map_err(refused)?;
+            let projects = answer["projects"].as_array().into_iter().flatten();
+            Ok(projects
+                .map(|row| agent_work::Target {
+                    id: string(&row["projectId"]),
+                    name: string(&row["name"]),
+                })
+                .collect())
+        })
+    }
+
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        Box::pin(async move {
+            let detail = self.start_thread(request).await.map_err(refused)?;
+            Ok(Started {
+                id: string(&detail["threadId"]),
+                repeated: detail["idempotent"] == true,
+                detail,
+            })
+        })
+    }
+
+    fn status<'a>(&'a self, id: &'a str) -> WorkFuture<'a, WorkStatus> {
+        Box::pin(async move {
+            let detail = self.thread(id).await.map_err(refused)?;
+            Ok(WorkStatus {
+                state: WorkState::from_bb(&string(&detail["status"])),
+                detail,
+            })
+        })
+    }
+
+    fn result<'a>(&'a self, id: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
+        Box::pin(async move {
+            let detail = self.turn_result(id, after).await.map_err(refused)?;
+            Ok(WorkResult {
+                state: WorkState::from_bb(&string(&detail["status"])),
+                cursor: detail["completedSeq"].as_i64(),
+                spoken: detail["spoken"].as_str().map(str::to_owned),
+                text: string(&detail["text"]),
+                detail,
+            })
+        })
+    }
+
+    fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
+        Box::pin(async move {
+            if request.text.len() > MAX_PROMPT_BYTES {
+                return Err(refused("text is too long".to_owned()));
+            }
+            let detail = Self::send(self, &request.id, &request.text, &request.idempotency_key)
+                .await
+                .map_err(refused)?;
+            Ok(Sent {
+                cursor: detail["afterSeq"].as_i64().unwrap_or_default(),
+                detail,
+            })
+        })
+    }
+
+    fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
+        Box::pin(async move {
+            self.plugin("stop", json!({ "threadId": id }))
+                .await
+                .map_err(refused)
+        })
     }
 }
 

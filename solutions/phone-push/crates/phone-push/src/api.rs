@@ -213,7 +213,12 @@ async fn send_one(state: PushState, device: Device, message: Arc<Message>, now: 
     }
 }
 
-async fn fan_out(state: PushState, message: Message, devices: Vec<Device>, now: i64) -> Delivery {
+pub(crate) async fn fan_out(
+    state: PushState,
+    message: Message,
+    devices: Vec<Device>,
+    now: i64,
+) -> Delivery {
     let kind = message.kind();
     let row = history_row(&message);
     let message = Arc::new(message);
@@ -279,7 +284,7 @@ async fn deliver(
     }
 }
 
-fn registry_unavailable(failure: &str) -> Response {
+pub(crate) fn registry_unavailable(failure: &str) -> Response {
     tracing::warn!(error = %failure, "push registry unavailable");
     error(StatusCode::BAD_GATEWAY, "registry unavailable")
 }
@@ -414,7 +419,7 @@ fn history_row(message: &Message) -> Option<HistoryRow> {
             body: body.clone(),
             deep_link: deep_link.clone(),
         }),
-        Message::Sync { .. } => None,
+        Message::Sync { .. } | Message::AgentSignal(_) => None,
     }
 }
 
@@ -512,11 +517,11 @@ fn authorized(token: &Token, headers: &HeaderMap) -> bool {
     token.ct_eq(candidate.trim())
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     Timestamp::now().as_second()
 }
 
-fn error(status: StatusCode, message: &'static str) -> Response {
+pub(crate) fn error(status: StatusCode, message: &'static str) -> Response {
     (status, Json(ErrorBody { error: message })).into_response()
 }
 
