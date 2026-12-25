@@ -6,8 +6,8 @@ read the traffic, and nothing reaches a program without a time-limited grant
 that the node checks itself.
 
 State: guard, relay, connectors for Windows and Android and the T3 Code adapter
-exist and are tested against each other. Nothing has run on a real node, and the
-relay is not switched on (`docs/PENDING.md`).
+exist and are tested against each other. The relay and the first node run at home;
+no client is enrolled yet (`docs/PENDING.md`).
 
 ## Architecture
 

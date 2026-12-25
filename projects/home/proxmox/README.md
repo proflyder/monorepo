@@ -1,7 +1,7 @@
 # Proxmox bootstrap
 
 The Proxmox host and its guests: VM 100 `haos`, VM 101 K3s, CT 102 `vpn`,
-CT 103 `bb`; CT 104 `node` is prepared but not created. Facts (versions, addresses, resources): `docs/STATE.md`; real
+CT 103 `bb`, CT 104 `node`. Facts (versions, addresses, resources): `docs/STATE.md`; real
 addresses: `secrets/NETWORK.md`; physical install and recovery:
 `docs/INSTALL-PROXMOX.md` and `docs/REBUILD.md`.
 
@@ -9,7 +9,7 @@ addresses: `secrets/NETWORK.md`; physical install and recovery:
 |---|---|
 | [vpn/](vpn/README.md) | CT 102: ocserv and WireGuard |
 | [bb/](bb/README.md) | CT 103: bb server |
-| [node/](node/README.md) | CT 104: agent node (not created yet) |
+| [node/](node/README.md) | CT 104: agent node |
 | [wifi-uplink/](wifi-uplink/README.md) | Wi-Fi 4-address/WDS uplink for `vmbr0` with Ethernet fallback |
 | `terraform/` | VMs 100 and 101 (`prevent_destroy`) |
 | `cloud-init.yaml` | public part of the K3s cloud-init (the private part adds the SSH key); keeps SSH host keys when the instance ID changes |

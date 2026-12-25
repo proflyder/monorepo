@@ -76,7 +76,7 @@ impl Instance {
                 "SystemCallFilter=~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap\nSystemCallErrorNumber=EPERM"
             }
             Self::Assistant => {
-                "RestrictNamespaces=yes\nSystemCallFilter=@system-service\nSystemCallFilter=~@privileged\nSystemCallErrorNumber=EPERM"
+                "RestrictNamespaces=yes\nRestrictSUIDSGID=yes\nSystemCallFilter=@system-service\nSystemCallFilter=~@privileged\nSystemCallErrorNumber=EPERM"
             }
         }
     }

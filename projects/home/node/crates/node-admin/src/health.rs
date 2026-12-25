@@ -101,32 +101,6 @@ pub fn answers(socket: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub struct Drill<'a> {
-    inner: &'a dyn Health,
-    pending: std::cell::Cell<bool>,
-}
-
-impl<'a> Drill<'a> {
-    #[must_use]
-    pub const fn new(inner: &'a dyn Health) -> Self {
-        Self {
-            inner,
-            pending: std::cell::Cell::new(true),
-        }
-    }
-}
-
-impl Health for Drill<'_> {
-    fn check(&self, instances: &[Instance]) -> anyhow::Result<()> {
-        self.inner.check(instances)?;
-        ensure!(
-            !self.pending.replace(false),
-            "drill: a failure was requested"
-        );
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
@@ -154,18 +128,5 @@ mod tests {
         assert!(door(b"HTTP/1.1 503 Service Unavailable\r\n\r\n").is_err());
         assert!(door(b"").is_err());
         assert!(answers(Path::new("/nonexistent/door")).is_err());
-    }
-
-    #[test]
-    fn a_drill_fails_once() {
-        struct Healthy;
-        impl Health for Healthy {
-            fn check(&self, _: &[Instance]) -> anyhow::Result<()> {
-                Ok(())
-            }
-        }
-        let drill = Drill::new(&Healthy);
-        assert!(drill.check(&[]).is_err());
-        assert!(drill.check(&[]).is_ok());
     }
 }

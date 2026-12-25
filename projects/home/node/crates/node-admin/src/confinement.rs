@@ -3,6 +3,7 @@ use anyhow::Context;
 use crate::instance::Instance;
 use crate::layout::{Root, UNITS};
 
+const LOOKUP_IN_THE_UNIT: &str = "/usr/bin/env";
 const OWN_TO_THE_SERVICE: &[&str] = &["Type", "ExecStart", "Restart", "RestartSec", "LogNamespace"];
 
 pub fn arguments(
@@ -28,7 +29,7 @@ pub fn arguments(
             })
             .map(|line| format!("--property={line}")),
     );
-    arguments.push("--".to_owned());
+    arguments.extend(["--", LOOKUP_IN_THE_UNIT, "--"].map(str::to_owned));
     arguments.extend_from_slice(command);
     Ok(arguments)
 }
@@ -53,7 +54,7 @@ mod tests {
         let path = format!("{UNITS}/node-t3-owner.service");
         let unit = text(&path);
         std::fs::write(root.path(&path), &unit).expect("write");
-        let command = ["--version".to_owned()];
+        let command = ["codex".to_owned(), "--version".to_owned()];
         let arguments = arguments(&root, Instance::Owner, false, &command).expect("arguments");
         for line in service_lines(&unit).filter(|line| !line.is_empty()) {
             let own = OWN_TO_THE_SERVICE
@@ -66,7 +67,8 @@ mod tests {
             );
         }
         assert!(arguments.contains(&"--property=User=node-agent".to_owned()));
-        assert_eq!(arguments[arguments.len() - 2..], ["--", "--version"]);
+        let started = ["--", "/usr/bin/env", "--", "codex", "--version"];
+        assert_eq!(arguments[arguments.len() - started.len()..], started);
     }
 
     #[test]

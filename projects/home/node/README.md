@@ -5,7 +5,7 @@ the guard, two T3 Code instances with pinned agent programs, an egress proxy, a
 Git token service, and `node-admin`, which installs, updates and checks all of
 it. The first machine is CT 104 ([create it](../proxmox/node/README.md)).
 
-Nothing here has run on a real node yet. `node-admin self-check` decides whether
+CT 104 runs it; no client is enrolled yet. `node-admin self-check` decides whether
 a node may be used.
 
 ## Accounts and boundaries
@@ -29,7 +29,9 @@ a node may be used.
   (`root:node-guard`, 0660). T3 listens only inside its namespace.
 - The assistant has its own user, projects and tokens, no Codex, no user
   namespaces and a stricter system call list. The owner instance keeps user
-  namespaces because the Codex sandbox and Chromium need them.
+  namespaces because the Codex sandbox and Chromium need them. It also has no
+  `RestrictSUIDSGID`: systemd then blocks `openat2`, and the Codex sandbox does not
+  start. `NoNewPrivileges` still makes setuid files useless there.
 - Policies and Claude managed settings belong to root. `/etc/t3code/policy.json`
   on the host is the strict one, so a T3 started by hand gets the assistant limits.
 - `node-admin run --instance <i> -- <command>` copies the restrictions from the
@@ -86,6 +88,8 @@ this folder and, with `RELEASE_VERSION` set, packs the bundle.
 - `TARGETS_FILE` is `{"targets": {...}}` from `assistant.targets` in `node.json`,
   owned by root and readable by the group of the app. The adapter checks the
   entries. While the map is empty, `node-admin assistant enable` refuses.
+- A version refuses a `node.json` with keys it does not know. Before a return to an
+  older one remove the keys that came later.
 - An update does not copy guard or adapter state. A version must read the state
   written by the next one, or rollback breaks.
 

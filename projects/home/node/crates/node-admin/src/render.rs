@@ -519,7 +519,9 @@ pub(crate) mod tests {
             assert_eq!(values(&text, "ProtectSystem"), ["strict"], "{path}");
             assert_eq!(values(&text, "ProtectHome"), ["yes"], "{path}");
             assert_eq!(values(&text, "PrivateTmp"), ["yes"], "{path}");
-            assert_eq!(values(&text, "RestrictSUIDSGID"), ["yes"], "{path}");
+            let makes_sandboxes = path.ends_with("/node-t3-owner.service");
+            let sealed: &[&str] = if makes_sandboxes { &[] } else { &["yes"] };
+            assert_eq!(values(&text, "RestrictSUIDSGID"), sealed, "{path}");
             if !oneshot {
                 assert_eq!(values(&text, "MemoryMax").len(), 1, "{path}");
                 assert_eq!(values(&text, "TasksMax").len(), 1, "{path}");

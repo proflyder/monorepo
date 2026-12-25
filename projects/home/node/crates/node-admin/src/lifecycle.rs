@@ -18,6 +18,7 @@ use crate::version::Version;
 pub struct UpdateOptions {
     pub force: bool,
     pub allow_downgrade: bool,
+    pub drill: bool,
 }
 
 pub struct Lifecycle<'a> {
@@ -78,7 +79,7 @@ impl Lifecycle<'_> {
             self.remove_version(wanted)?;
             return Err(error.context("the update did not begin"));
         }
-        if let Err(error) = self.replace_with(wanted, current, &state) {
+        if let Err(error) = self.try_out(wanted, current, &state, options.drill) {
             self.return_to(current, &state).with_context(|| {
                 format!("the update failed ({error:#}) and version {current} did not come back")
             })?;
@@ -151,6 +152,18 @@ impl Lifecycle<'_> {
             0 => Ok(()),
             count => bail!("{count} agents are running: wait for them or use --force"),
         }
+    }
+
+    fn try_out(
+        &self,
+        wanted: Version,
+        current: Version,
+        state: &State,
+        drill: bool,
+    ) -> anyhow::Result<()> {
+        self.replace_with(wanted, current, state)?;
+        ensure!(!drill, "drill: a failure was requested");
+        Ok(())
     }
 
     fn replace_with(&self, wanted: Version, current: Version, state: &State) -> anyhow::Result<()> {
@@ -459,6 +472,21 @@ mod tests {
     }
 
     #[test]
+    fn a_drill_returns_to_the_old_version_whatever_fails_first() {
+        let options = UpdateOptions {
+            drill: true,
+            ..UpdateOptions::default()
+        };
+        for failures in [0, 1] {
+            let node = Node::installed("0.1.0");
+            *node.health.failures.borrow_mut() = failures;
+            let error = node.update("0.1.1", options).expect_err("drill");
+            assert!(format!("{error:#}").contains("version 0.1.0 is back"));
+            assert_eq!(node.versions(), ["0.1.0"]);
+        }
+    }
+
+    #[test]
     fn a_failure_of_every_later_step_brings_the_old_version_back() {
         for step in ["node-admin activate", "systemctl start"] {
             let node = Node::installed("0.1.0");
@@ -508,6 +536,7 @@ mod tests {
         let options = UpdateOptions {
             force: true,
             allow_downgrade: true,
+            drill: false,
         };
         node.update("0.1.9", options).expect("downgrade");
         assert_eq!(node.current(), "0.1.9");
