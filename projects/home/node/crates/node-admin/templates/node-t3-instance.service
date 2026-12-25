@@ -1,0 +1,64 @@
+[Unit]
+Description=T3 Code of the {{instance}} instance
+BindsTo=node-netns-{{instance}}.service
+Requires=node-egress-{{instance}}.socket
+After=node-netns-{{instance}}.service node-egress-{{instance}}.socket
+PartOf=node-{{instance}}.target
+
+[Service]
+Type=exec
+User={{user}}
+Group={{user}}
+UMask=0077
+NetworkNamespacePath=/run/netns/node-{{instance}}
+WorkingDirectory=/srv/node/{{instance}}/projects
+Environment=HOME=/srv/node/{{instance}}/home
+Environment=PATH=/opt/node/current/bin:/opt/node/current/t3:/usr/local/bin:/usr/bin:/bin
+Environment=T3CODE_HOME=/srv/node/{{instance}}/home/.t3
+Environment=T3CODE_NO_BROWSER=true
+Environment=CODEX_HOME=/srv/node/{{instance}}/home/.codex
+Environment=GIT_CONFIG_SYSTEM=/etc/node/gitconfig
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=HTTP_PROXY=http://127.0.0.1:3128
+Environment=HTTPS_PROXY=http://127.0.0.1:3128
+Environment=http_proxy=http://127.0.0.1:3128
+Environment=https_proxy=http://127.0.0.1:3128
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=no_proxy=localhost,127.0.0.1,::1
+EnvironmentFile=-/etc/node/credentials/{{instance}}.env
+ExecStart=/opt/node/current/t3/t3 serve --host 127.0.0.1 --port 3773 --no-browser
+Restart=on-failure
+RestartSec=5
+LogNamespace=node-apps
+OOMPolicy=continue
+MemoryMax={{memory}}
+TasksMax={{tasks}}
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/srv:ro
+BindPaths=/srv/node/{{instance}}
+BindReadOnlyPaths=/etc/node/t3/{{instance}}.json:/etc/t3code/policy.json
+InaccessiblePaths=/etc/node/credentials /etc/node/guard /etc/node/adapter /etc/node/egress
+InaccessiblePaths=/var/lib/node /var/lib/node-guard /var/lib/node-adapter /var/log/node-guard
+InaccessiblePaths=/run/node/apps /run/node/pairing /run/hub-guard
+InaccessiblePaths=-/run/node-guard -/run/dbus -/run/systemd/private -/run/user
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+{{app_hardening}}

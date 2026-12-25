@@ -404,11 +404,12 @@ test("real repo: native workflow change runs native units without releasing them
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
@@ -498,6 +499,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -507,6 +509,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     [
       ["code-index-release", false],
       ["bulb-engine-windows", false],
+      ["node-bundle", false],
       ["logon-provider", false],
       ["pulsar", false],
     ],
@@ -2057,6 +2060,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2079,6 +2083,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "pulsar-bazel",
     "ha-config-sync",
     "agent-host",
+    "home-node",
   ]);
   assert.deepEqual(result.routes.quality.units.map((unit) => unit.id), ["repository"]);
   assert.deepEqual(
@@ -2135,6 +2140,7 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2148,6 +2154,7 @@ test("platform bazel routing: windows patches reach only native", () => {
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2179,6 +2186,7 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
     "code-index-release",
     "bulb-engine-windows",
+    "node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2318,7 +2326,7 @@ test("real repo: markdown inside a native unit does not release it when every un
     }),
   );
   const native = affected.matrixEntries(result, config).native;
-  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "logon-provider", "pulsar"]);
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "logon-provider", "node-bundle", "pulsar"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
 
@@ -2486,7 +2494,7 @@ test("resolveBase: an explicit base that is gone gives no base instead of HEAD",
   assert.match(affected.resolveBase(REPO, "HEAD"), /^[0-9a-f]{40}$/);
 });
 
-test("release: a missing base publishes every native unit and every image", async () => {
+test("release: a missing base publishes every native unit but the unfinished node bundle and every image", async () => {
   const computed = await withAsyncDeps(
     {
       route: (config, changed, options) =>
@@ -2497,8 +2505,8 @@ test("release: a missing base publishes every native unit and every image", asyn
   const outputs = affected.githubOutputs(computed);
   assert.equal(outputs.everything, "true");
   assert.deepEqual(
-    JSON.parse(outputs.native_units).filter((entry) => !entry.publish),
-    [],
+    JSON.parse(outputs.native_units).filter((entry) => !entry.publish).map((entry) => entry.id),
+    ["node-bundle"],
   );
   assert.deepEqual(
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),

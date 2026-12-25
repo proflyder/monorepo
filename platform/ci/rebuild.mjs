@@ -24,6 +24,7 @@ export const GROUPS = {
   "logon-provider": ["logon-provider"],
   "bulb-engine": ["bulb-engine-windows"],
   "code-index": ["code-index-release"],
+  "node-bundle": ["node-bundle"],
 };
 
 export function isNative(unit) {

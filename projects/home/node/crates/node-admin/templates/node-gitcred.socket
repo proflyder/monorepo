@@ -1,0 +1,12 @@
+[Unit]
+Description=Socket of the Git token service
+
+[Socket]
+ListenStream=/run/node/gitcred.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -164,7 +164,7 @@ test("version: every native unit computes a monotone version from its own paths"
 });
 
 test("version: VERSION holds only the major.minor base", () => {
-  for (const id of ["pulsar", "logon-provider", "code-index-release"]) {
+  for (const id of ["pulsar", "logon-provider", "code-index-release", "node-bundle"]) {
     const unit = nativeUnit(id);
     const text = fs.readFileSync(path.join(ROOT, unit.workdir, "VERSION"), "utf8").trim();
     assert.match(text, /^v?\d+\.\d+$/, `${id}: VERSION is '${text}', expected MAJOR.MINOR`);

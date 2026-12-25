@@ -1,0 +1,33 @@
+{
+  "node": "node-a",
+  "relay": { "address": "192.0.2.10", "port": 8443 },
+  "resolvers": ["192.0.2.1"],
+  "guard": { "replace": "with the settings of the guard" },
+  "github_app": { "app_id": 1, "installation_id": 1 },
+  "private_probe_host": "private.example.com",
+  "owner": {
+    "hosts": [
+      "api.anthropic.com",
+      "platform.claude.com",
+      "api.openai.com",
+      "auth.openai.com",
+      "chatgpt.com",
+      "github.com",
+      "api.github.com",
+      "codeload.github.com",
+      "raw.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "registry.npmjs.org",
+      "crates.io",
+      "index.crates.io",
+      "static.crates.io"
+    ],
+    "repositories": ["example-owner/example-project"],
+    "adapter": {}
+  },
+  "assistant": {
+    "hosts": ["api.anthropic.com", "platform.claude.com", "github.com"],
+    "repositories": [],
+    "adapter": {}
+  }
+}

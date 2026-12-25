@@ -1,0 +1,7 @@
+[Unit]
+Description=Weekly pairing code of the {{instance}} instance
+PartOf=node-{{instance}}.target
+
+[Timer]
+OnUnitActiveSec=6d
+AccuracySec=1h

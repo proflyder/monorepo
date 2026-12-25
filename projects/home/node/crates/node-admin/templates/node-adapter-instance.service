@@ -1,0 +1,21 @@
+[Unit]
+Description=Adapter of the {{instance}} instance
+BindsTo=node-netns-{{instance}}.service
+Wants=node-pairing-{{instance}}.service
+After=node-netns-{{instance}}.service node-t3-{{instance}}.service node-pairing-{{instance}}.service node-guard.service
+PartOf=node-{{instance}}.target
+
+[Service]
+Type=exec
+User={{user}}
+Group={{user}}
+UMask=0077
+NetworkNamespacePath=/run/netns/node-{{instance}}
+ExecStart=/opt/node/current/bin/t3-adapter {{adapter_mode}} --config /etc/node/adapter/{{instance}}.json
+Restart=always
+RestartSec=10
+MemoryMax=96M
+TasksMax=64
+{{service_hardening}}
+ReadWritePaths=/var/lib/node-adapter/{{instance}}
+RestrictAddressFamilies=AF_UNIX AF_INET

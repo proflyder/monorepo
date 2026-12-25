@@ -1,0 +1,9 @@
+[Unit]
+Description=Proxy socket inside the namespace of the {{instance}} instance
+BindsTo=node-netns-{{instance}}.service
+After=node-netns-{{instance}}.service
+PartOf=node-{{instance}}.target
+
+[Socket]
+ListenStream=127.0.0.1:3128
+NetworkNamespacePath=/run/netns/node-{{instance}}

@@ -1,5 +1,5 @@
 {
-  "checksum": "500f984dcf5e95267d5487d2e7f981b4ba68b5e05f92c30e4a1ef807b1777b76",
+  "checksum": "ef603ac66e84703ba7a579428b71061edc98181714d798ad2969bc94bc10e577",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -7852,6 +7852,61 @@
       ],
       "version": "0.3.0"
     },
+    "filetime 0.2.30": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "deps": {
+          "common": [
+            {
+              "id": "cfg-if 1.0.5",
+              "target": "cfg_if"
+            }
+          ],
+          "selects": {
+            "cfg(unix)": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ]
+          }
+        },
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "filetime",
+      "license": "MIT/Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "filetime",
+      "package_url": "https://github.com/alexcrichton/filetime",
+      "repository": {
+        "Http": {
+          "sha256": "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7",
+          "url": "https://static.crates.io/crates/filetime/0.2.30/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "filetime",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.2.30"
+    },
     "find-msvc-tools 0.1.15": {
       "common_attrs": {
         "edition": "2021"
@@ -15668,6 +15723,215 @@
       ],
       "version": "0.31.3"
     },
+    "node-admin 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "flate2 1.1.11",
+            "target": "flate2"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "rustix 1.1.6",
+            "target": "rustix"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
+            "id": "tar 0.4.47",
+            "target": "tar"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "node_admin",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-admin",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "node_admin",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "node-egress 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "node_egress",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-egress",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "node_egress",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "node-gitcred 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "jiff 0.2.41",
+            "target": "jiff"
+          },
+          {
+            "id": "reqwest 0.13.5",
+            "target": "reqwest"
+          },
+          {
+            "id": "ring 0.17.14",
+            "target": "ring"
+          },
+          {
+            "id": "rustls-pki-types 1.15.1",
+            "target": "rustls_pki_types"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "axum 0.8.9",
+            "target": "axum"
+          },
+          {
+            "id": "rand 0.10.3",
+            "target": "rand"
+          },
+          {
+            "id": "rsa 0.10.0-rc.18",
+            "target": "rsa"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "node_gitcred",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-gitcred",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "node_gitcred",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "nom 7.1.3": {
       "common_attrs": {
         "crate_features": [
@@ -23443,6 +23707,7 @@
             "alloc",
             "event",
             "fs",
+            "process",
             "std",
             "termios",
             "time"
@@ -23450,14 +23715,12 @@
           "selects": {
             "aarch64-apple-darwin": [
               "default",
-              "net",
-              "process"
+              "net"
             ],
             "aarch64-unknown-linux-gnu": [
               "default",
               "net",
               "pipe",
-              "process",
               "shm",
               "system"
             ],
@@ -23465,20 +23728,17 @@
               "default",
               "net",
               "pipe",
-              "process",
               "shm",
               "system"
             ],
             "x86_64-apple-darwin": [
               "default",
-              "net",
-              "process"
+              "net"
             ],
             "x86_64-unknown-linux-gnu": [
               "default",
               "net",
               "pipe",
-              "process",
               "shm",
               "system"
             ],
@@ -23486,7 +23746,6 @@
               "default",
               "net",
               "pipe",
-              "process",
               "shm",
               "system"
             ]
@@ -28297,6 +28556,51 @@
         }
       ],
       "version": "0.1.0"
+    },
+    "tar 0.4.47": {
+      "common_attrs": {
+        "deps": {
+          "common": [
+            {
+              "id": "filetime 0.2.30",
+              "target": "filetime"
+            }
+          ],
+          "selects": {
+            "cfg(unix)": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ]
+          }
+        },
+        "edition": "2021"
+      },
+      "library_target_name": "tar",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "tar",
+      "package_url": "https://github.com/composefs/tar-rs",
+      "repository": {
+        "Http": {
+          "sha256": "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c",
+          "url": "https://static.crates.io/crates/tar/0.4.47/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "tar",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.47"
     },
     "tempfile 3.27.0": {
       "common_attrs": {
@@ -37248,6 +37552,7 @@
     "socket2 0.6.5",
     "str0m 0.25.0",
     "subtle 2.6.1",
+    "tar 0.4.47",
     "tempfile 3.27.0",
     "thiserror 2.0.21",
     "time 0.3.55",
@@ -37278,6 +37583,7 @@
   ],
   "direct_dev_deps": [
     "naga 31.0.1",
+    "rsa 0.10.0-rc.18",
     "serde_urlencoded 0.7.1"
   ],
   "workspace_members": {
@@ -37327,6 +37633,9 @@
     "intercom 0.1.0": "solutions/intercom/crates/intercom",
     "logon_provider 0.1.0": "solutions/windows-logon-provider/crates/provider",
     "mcp-gateway 0.1.0": "solutions/mcp-gateway/crates/mcp-gateway",
+    "node-admin 0.1.0": "projects/home/node/crates/node-admin",
+    "node-egress 0.1.0": "projects/home/node/crates/node-egress",
+    "node-gitcred 0.1.0": "projects/home/node/crates/node-gitcred",
     "phone-push 0.1.0": "solutions/phone-push/crates/phone-push",
     "pulsar 0.0.0": "projects/station/pulsar/satellite/crates/pulsar",
     "pulsar-alsa 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-alsa",

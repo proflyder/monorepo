@@ -1344,6 +1344,49 @@ export const config = {
     },
 
     {
+      id: "home-node",
+      platform: "bazel",
+      title: "projects/home/node (agent node: installer, egress proxy, Git tokens)",
+      paths: ["projects/home/node/**", "packages/rust/release-provenance/**"],
+      bazel: {
+        roots: ["//projects/home/node", "//packages/rust/release-provenance"],
+        test_targets: [
+          "//projects/home/node/crates/node-admin:unit_tests",
+          "//projects/home/node/crates/node-admin:clippy",
+          "//projects/home/node/crates/node-admin:rustfmt",
+          "//projects/home/node/crates/node-egress:unit_tests",
+          "//projects/home/node/crates/node-egress:clippy",
+          "//projects/home/node/crates/node-egress:rustfmt",
+          "//projects/home/node/crates/node-gitcred:unit_tests",
+          "//projects/home/node/crates/node-gitcred:clippy",
+          "//projects/home/node/crates/node-gitcred:rustfmt",
+        ],
+        build_targets: ["//projects/home/node/..."],
+      },
+    },
+    {
+      id: "node-bundle",
+      platform: "native",
+      title: "projects/home/node (static Linux x86_64 programs of the agent node)",
+      paths: [
+        "projects/home/node/**",
+        "packages/rust/release-provenance/**",
+        "platform/bazel/zig/**",
+        "MODULE.bazel",
+      ],
+      bazel: {
+        roots: ["//projects/home/node"],
+      },
+      native: {
+        workdir: "projects/home/node",
+        kind: "script",
+        build: "./build.sh",
+        artifacts: ["out/programs/node-admin", "out/programs/node-egress", "out/programs/node-gitcred"],
+        checksums: "out/SHA256SUMS",
+        publish: false,
+      },
+    },
+    {
       id: "logon-provider",
       platform: "native",
       title: "solutions/windows-logon-provider (Windows credential provider)",
