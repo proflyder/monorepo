@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+import "hub/channel/v1/denial.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+message TaskRequest {
+  oneof request {
+    ListTargets targets = 1;
+    StartTask start = 2;
+    GetTaskStatus status = 3;
+    GetTaskResult result = 4;
+    StopTask stop = 5;
+    SendToTask send = 6;
+  }
+}
+
+message TaskResponse {
+  oneof response {
+    TargetList targets = 1;
+    TaskStatus status = 2;
+    TaskResult result = 3;
+    Denied denied = 4;
+  }
+}
+
+message ListTargets {}
+
+message TargetList {
+  repeated string aliases = 1;
+}
+
+message StartTask {
+  string alias = 1;
+  string text = 2;
+  string idempotency_key = 3;
+}
+
+message GetTaskStatus {
+  string task_id = 1;
+}
+
+message GetTaskResult {
+  string task_id = 1;
+}
+
+message StopTask {
+  string task_id = 1;
+}
+
+message SendToTask {
+  string task_id = 1;
+  string text = 2;
+  string idempotency_key = 3;
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_RUNNING = 1;
+  TASK_STATE_NEEDS_APPROVAL = 2;
+  TASK_STATE_NEEDS_ANSWER = 3;
+  TASK_STATE_FINISHED = 4;
+  TASK_STATE_FAILED = 5;
+  TASK_STATE_STOPPED = 6;
+}
+
+message TaskStatus {
+  string task_id = 1;
+  string alias = 2;
+  TaskState state = 3;
+  int64 started_at_unix_ms = 4;
+  int64 updated_at_unix_ms = 5;
+}
+
+message TaskResult {
+  TaskStatus status = 1;
+  string text = 2;
+  bool truncated = 3;
+}

@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_OWNER = 1;
+  ROLE_VIEWER = 2;
+  ROLE_ASSISTANT = 3;
+}
+
+enum GrantAction {
+  GRANT_ACTION_UNSPECIFIED = 0;
+  GRANT_ACTION_OPEN = 1;
+  GRANT_ACTION_RENEW = 2;
+  GRANT_ACTION_CLOSE = 3;
+  GRANT_ACTION_REVOKE_CLIENT = 4;
+}
+
+message ChallengeRequest {
+  GrantAction action = 1;
+  string target_client_id = 2;
+  string app_id = 3;
+  uint32 duration_s = 4;
+}
+
+message Challenge {
+  bytes statement = 1;
+  uint32 expires_in_s = 2;
+}
+
+message GrantStatement {
+  string node_id = 1;
+  string client_id = 2;
+  string target_client_id = 3;
+  bytes channel_key_sha256 = 4;
+  string app_id = 5;
+  Role role = 6;
+  GrantAction action = 7;
+  uint32 duration_s = 8;
+  bytes nonce = 9;
+  bytes tls_exporter = 10;
+  uint64 policy_revision = 11;
+}
+
+message SignedEnvelope {
+  string payload_type = 1;
+  bytes payload = 2;
+  oneof signature {
+    bytes ecdsa_p256_der = 3;
+    WebAuthnAssertion webauthn = 4;
+  }
+}
+
+message WebAuthnAssertion {
+  bytes authenticator_data = 1;
+  bytes client_data_json = 2;
+  bytes signature_der = 3;
+}
+
+message ApprovalAccepted {
+  GrantAction action = 1;
+  Grant grant = 2;
+}
+
+message CloseGrant {
+  string app_id = 1;
+}
+
+message CloseGrantResult {
+  bool was_open = 1;
+}
+
+message Grant {
+  string client_id = 1;
+  string app_id = 2;
+  Role role = 3;
+  uint32 remaining_s = 4;
+  int64 opened_at_unix_ms = 5;
+  uint32 open_streams = 6;
+}
+
+message ListGrants {}
+
+message GrantList {
+  repeated Grant grants = 1;
+}

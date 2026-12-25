@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+import "hub/channel/v1/denial.proto";
+import "hub/channel/v1/grant.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+message Lock {}
+
+message LockResult {
+  uint32 closed_grants = 1;
+}
+
+message GetNodeStatus {}
+
+enum AppState {
+  APP_STATE_UNSPECIFIED = 0;
+  APP_STATE_RUNNING = 1;
+  APP_STATE_DOWN = 2;
+}
+
+message AppStatus {
+  string app_id = 1;
+  AppState state = 2;
+  uint32 max_duration_s = 3;
+}
+
+message NodeStatus {
+  string node_id = 1;
+  string node_name = 2;
+  bool locked = 3;
+  Role role = 4;
+  uint64 policy_revision = 5;
+  repeated AppStatus apps = 6;
+  string guard_version = 7;
+}
+
+message ListClients {}
+
+message EnrolledClient {
+  string client_id = 1;
+  string name = 2;
+  Role role = 3;
+  int64 last_seen_unix_ms = 4;
+}
+
+message ClientList {
+  repeated EnrolledClient clients = 1;
+}
+
+message ListHistory {
+  uint64 before_sequence = 1;
+  uint32 page_size = 2;
+}
+
+enum AuditAction {
+  AUDIT_ACTION_UNSPECIFIED = 0;
+  AUDIT_ACTION_ENROL = 1;
+  AUDIT_ACTION_OPEN_GRANT = 2;
+  AUDIT_ACTION_RENEW_GRANT = 3;
+  AUDIT_ACTION_CLOSE_GRANT = 4;
+  AUDIT_ACTION_EXPIRE_GRANT = 5;
+  AUDIT_ACTION_REVOKE_CLIENT = 6;
+  AUDIT_ACTION_LOCK = 7;
+  AUDIT_ACTION_UNLOCK = 8;
+  AUDIT_ACTION_OPEN_APP = 9;
+  AUDIT_ACTION_TASK = 10;
+  AUDIT_ACTION_REPLACE_APPROVAL_KEY = 11;
+}
+
+message HistoryEntry {
+  uint64 sequence = 1;
+  int64 at_unix_ms = 2;
+  string client_id = 3;
+  string client_name = 4;
+  string app_id = 5;
+  AuditAction action = 6;
+  bool allowed = 7;
+  DenyCode deny_code = 8;
+  uint32 duration_s = 9;
+}
+
+message HistoryPage {
+  repeated HistoryEntry entries = 1;
+  uint64 next_before_sequence = 2;
+}

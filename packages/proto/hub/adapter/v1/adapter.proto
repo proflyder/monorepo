@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package hub.adapter.v1;
+
+import "hub/channel/v1/task.proto";
+import "hub/common/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.adapter.v1";
+
+message GuardToAdapter {
+  hub.common.v1.VersionRange versions = 1;
+  uint64 request_id = 2;
+  oneof body {
+    TaskCall task = 10;
+    hub.common.v1.SignalAck signal_ack = 11;
+  }
+}
+
+message AdapterToGuard {
+  hub.common.v1.VersionRange versions = 1;
+  uint64 request_id = 2;
+  oneof body {
+    hub.channel.v1.TaskResponse task = 10;
+    AdapterSignal signal = 11;
+  }
+}
+
+message TaskCall {
+  string client_id = 1;
+  hub.channel.v1.TaskRequest request = 2;
+}
+
+message AdapterSignal {
+  bytes signal_id = 1;
+  hub.common.v1.SignalKind kind = 2;
+  bytes ref = 3;
+  int64 occurred_at_unix_ms = 4;
+}

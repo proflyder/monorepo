@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+import "hub/common/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+enum DenyCode {
+  DENY_CODE_UNSPECIFIED = 0;
+  DENY_CODE_VERSION_UNSUPPORTED = 1;
+  DENY_CODE_PROTOCOL_VIOLATION = 2;
+  DENY_CODE_REQUEST_UNSUPPORTED = 3;
+  DENY_CODE_NOT_ENROLLED = 4;
+  DENY_CODE_ENROLMENT_REFUSED = 5;
+  DENY_CODE_LOCKED = 6;
+  DENY_CODE_NO_GRANT = 7;
+  DENY_CODE_ROLE_FORBIDDEN = 8;
+  DENY_CODE_APP_UNKNOWN = 9;
+  DENY_CODE_APP_UNAVAILABLE = 10;
+  DENY_CODE_CLIENT_UNKNOWN = 11;
+  DENY_CODE_DURATION_NOT_ALLOWED = 12;
+  DENY_CODE_CHALLENGE_INVALID = 13;
+  DENY_CODE_SIGNATURE_INVALID = 14;
+  DENY_CODE_RATE_LIMITED = 15;
+  DENY_CODE_LIMIT_REACHED = 16;
+  DENY_CODE_AUDIT_UNAVAILABLE = 17;
+  DENY_CODE_TARGET_UNKNOWN = 18;
+  DENY_CODE_TASK_UNKNOWN = 19;
+  DENY_CODE_TASK_WAITS_FOR_OWNER = 20;
+  DENY_CODE_IDEMPOTENCY_CONFLICT = 21;
+  DENY_CODE_INTERNAL = 22;
+}
+
+message Denied {
+  DenyCode code = 1;
+  hub.common.v1.VersionRange supported = 2;
+  uint32 retry_after_s = 3;
+}

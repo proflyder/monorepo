@@ -603,7 +603,14 @@ test("real repo: the Android-only bazelrc selects only android units", () => {
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "android-app-tests", "android-app-lint", "kotlin-shared", "bulb-android"],
+    [
+      "agent-hub-kotlin",
+      "android-app",
+      "android-app-tests",
+      "android-app-lint",
+      "kotlin-shared",
+      "bulb-android",
+    ],
   );
   for (const platform of ["bazel", "python", "js", "native"]) {
     assert.deepEqual(result.routes[platform].units, [], platform);
@@ -616,7 +623,14 @@ test("real repo: lint rule change runs every android unit including android-app-
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "android-app-tests", "android-app-lint", "kotlin-shared", "bulb-android"],
+    [
+      "agent-hub-kotlin",
+      "android-app",
+      "android-app-tests",
+      "android-app-lint",
+      "kotlin-shared",
+      "bulb-android",
+    ],
   );
   const entry = affected
     .matrixEntries(result, config)
@@ -628,7 +642,7 @@ test("real repo: lint rule change runs every android unit including android-app-
     artifact: "",
     artifact_name: "",
     sdk_packages: "cmdline-tools;23.0 ndk;28.2.13676358",
-    universe: "//packages/kotlin/... + //projects/mobile/android/... + //solutions/bulb/android/...",
+    universe: "//packages/kotlin/... + //projects/mobile/android/... + //solutions/agent-hub/kotlin/... + //solutions/bulb/android/...",
   });
 });
 
@@ -833,6 +847,19 @@ test("deploy: shared proto package deploys scheduler and ha-bridge", () => {
   );
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id), ["scheduler", "ha-bridge"]);
+});
+
+test("deploy: a hub proto change tests both hub units and deploys nothing", () => {
+  const config = affected.loadConfig();
+  const result = routeReal(
+    ["packages/proto/hub/channel/v1/grant.proto"],
+    undefined,
+    { affectedRules: () => new Set() },
+  );
+  assert.deepEqual(affected.deployEntries(result, config), []);
+  const ids = (platform) => result.routes[platform].units.map((unit) => unit.id);
+  assert.ok(ids("bazel").includes("agent-hub"));
+  assert.ok(ids("android").includes("agent-hub-kotlin"));
 });
 
 test("deploy: a runtime chart change deploys the voice runtime with per-image packages", () => {
@@ -2035,7 +2062,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   ]);
   assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), [
     "platform-deploy",
-    "voice-proxy", "code-index",
+    "voice-proxy", "agent-hub", "code-index",
     "health-exporter",
     "scheduler",
     "wakegrant",

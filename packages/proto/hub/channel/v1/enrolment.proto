@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package hub.channel.v1;
+
+import "hub/channel/v1/grant.proto";
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.channel.v1";
+
+message EnrolmentInvite {
+  bytes node_key_sha256 = 1;
+  string relay_address = 2;
+  bytes secret = 3;
+}
+
+enum ApprovalKeyKind {
+  APPROVAL_KEY_KIND_UNSPECIFIED = 0;
+  APPROVAL_KEY_KIND_ECDSA_P256 = 1;
+  APPROVAL_KEY_KIND_WEBAUTHN_ES256 = 2;
+}
+
+message ApprovalKey {
+  ApprovalKeyKind kind = 1;
+  bytes public_key = 2;
+}
+
+enum AttestationFormat {
+  ATTESTATION_FORMAT_UNSPECIFIED = 0;
+  ATTESTATION_FORMAT_ANDROID_KEY = 1;
+}
+
+message Attestation {
+  AttestationFormat format = 1;
+  repeated bytes certificates = 2;
+}
+
+message Enrol {
+  bytes secret = 1;
+  ApprovalKey approval_key = 2;
+  Attestation channel_attestation = 3;
+  Attestation approval_attestation = 4;
+}
+
+message Enrolled {
+  string client_id = 1;
+  string client_name = 2;
+  Role role = 3;
+  string node_name = 4;
+  repeated string app_ids = 5;
+}
+
+message ReplaceApprovalKey {
+  bytes secret = 1;
+  ApprovalKey approval_key = 2;
+  Attestation approval_attestation = 3;
+}
+
+message ApprovalKeyReplaced {}

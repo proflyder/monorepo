@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package hub.common.v1;
+
+option java_multiple_files = true;
+option java_package = "agenthub.proto.common.v1";
+
+message VersionRange {
+  uint32 min = 1;
+  uint32 max = 2;
+}
+
+enum SignalKind {
+  SIGNAL_KIND_UNSPECIFIED = 0;
+  SIGNAL_KIND_FINISHED = 1;
+  SIGNAL_KIND_FAILED = 2;
+  SIGNAL_KIND_NEEDS_APPROVAL = 3;
+  SIGNAL_KIND_NEEDS_ANSWER = 4;
+  SIGNAL_KIND_RESOLVED = 5;
+}
+
+message Signal {
+  bytes signal_id = 1;
+  SignalKind kind = 2;
+  string node_id = 3;
+  bytes ref = 4;
+  int64 occurred_at_unix_ms = 5;
+}
+
+message SignalAck {
+  bytes signal_id = 1;
+}

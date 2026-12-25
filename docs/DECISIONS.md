@@ -628,3 +628,16 @@ decision changes, update this file and `STATE.md`.
     gain over plain reads). It ships like 34: one public OCI artifact with
     macOS arm64 and static Linux x86_64 programs, both cross-built on Linux with
     zig. Only the owner registers projects.
+90. **Own agent hub with a blind relay and grants on the node (2026-12).**
+    `solutions/agent-hub` gives a phone or PC access to agent programs on own
+    machines. TLS 1.3 runs from the client to a guard on the node with both keys
+    pinned at enrolment; the relay copies bytes and holds nothing a node accepts.
+    A grant is a P-256 signature over a DSSE v1 statement that the node wrote,
+    bound to the TLS connection by its exporter value, and expires on a clock that
+    counts suspend. Rejected: a public or private CA (whoever controls DNS or the
+    CA key becomes every node), bearer tokens (the relay could replay them) and
+    parsing the protocol of the app in the core. The app stays unmodified and only
+    its adapter knows its name. The signed statements are frozen; other messages
+    change by addition. Kotlin gets the messages from `java_lite_proto_library`,
+    the first generated protobuf code for Android here; `home.v1` keeps its JSON
+    DTOs.

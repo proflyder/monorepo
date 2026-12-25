@@ -1,0 +1,14 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+
+package(default_visibility = ["//visibility:public"])
+
+proto_library(
+    name = "hub_proto",
+    srcs = glob(["**/*.proto"]),
+    strip_import_prefix = "/packages/proto",
+)
+
+filegroup(
+    name = "protos",
+    srcs = glob(["**/*.proto"]),
+)

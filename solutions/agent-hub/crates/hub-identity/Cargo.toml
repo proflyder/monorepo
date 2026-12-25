@@ -1,0 +1,22 @@
+[package]
+name = "hub-identity"
+description = "Key interfaces and verification of approvals and node joins"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+data-encoding = { workspace = true }
+hub-protocol = { path = "../hub-protocol" }
+p256 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+hub-testing = { path = "../hub-testing" }
+
+[lints]
+workspace = true

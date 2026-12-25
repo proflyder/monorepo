@@ -1,0 +1,28 @@
+[package]
+name = "hub-testing"
+description = "In-memory fakes and golden fixtures for hub tests"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+data-encoding = { workspace = true }
+hex = { workspace = true }
+hub-connector = { path = "../hub-connector" }
+hub-guard = { path = "../hub-guard" }
+hub-identity = { path = "../hub-identity" }
+hub-policy = { path = "../hub-policy" }
+hub-protocol = { path = "../hub-protocol" }
+hub-transport = { path = "../hub-transport" }
+p256 = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

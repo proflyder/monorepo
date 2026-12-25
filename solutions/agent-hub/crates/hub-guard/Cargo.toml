@@ -1,0 +1,15 @@
+[package]
+name = "hub-guard"
+description = "Guard on a node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol = { path = "../hub-protocol" }
+hub-transport = { path = "../hub-transport" }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

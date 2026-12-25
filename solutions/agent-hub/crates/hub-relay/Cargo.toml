@@ -1,0 +1,17 @@
+[package]
+name = "hub-relay"
+description = "Blind relay between clients and nodes"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol = { path = "../hub-protocol" }
+
+[dev-dependencies]
+hub-testing = { path = "../hub-testing" }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

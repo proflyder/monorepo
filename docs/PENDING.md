@@ -263,6 +263,17 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
 
+### Agent hub
+
+- [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
+      messages, interfaces, fakes and fixtures. Open: transport and relay; guard
+      with enrolment, grants and audit; connector for Windows; Android connector
+      and screens; node package; app adapter; push and assistant routes in the
+      home services; relay deployment; attack and compatibility tests.
+- [ ] **Audit anchors outside the node.** A node administrator can cut the end of
+      the audit log. Decide whether the guard sends record hashes to the relay;
+      that would be an added message in `hub.tunnel.v1`.
+
 ### Infrastructure
 
 - [ ] **Logon provider `1.4.x` on the Windows PC.** The PC has `1.3.15`;
