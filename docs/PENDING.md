@@ -300,12 +300,20 @@ Each stage is its own PR with its own checks; software facts are in
       tested only with a fake built from the v0.1.17 source. Next: run both modes
       in a lab, check sign-in, a restart with an open approval and a launch in a
       new worktree. The guard has to listen on one socket per app and mode.
-- [ ] **Assistant over the agent hub.** `AgentWork` has only the bb
-      implementation. `Enrolment::begin` in `hub-connector` always sends an
-      approval key, but an assistant must not have one, and the guard accepts it
-      without. Next: make the key optional there, then add a hub implementation
-      over `Channels::session`, a key file on the volume of the pod, an enrolment
-      command and egress to the relay. Personal instance only, default bb.
+- [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
+      off and has run only in tests. Next: egress from the personal agent-host and
+      mcp-gateway to the client port of the relay, enrolment in the pods, a check
+      that the volume keeps the key at mode 0600 after a restart, then the options
+      from `solutions/agent-host/README.md`.
+- [ ] **Task list and turn number in the hub contract.** Without them the hub
+      cannot serve `bb_threads`, and a result cannot be tied to one message.
+      Wanted in `task.proto`: `ListTasks list = 7` in `TaskRequest` with
+      `uint32 page_size = 1`; `TaskList list = 5` in `TaskResponse` with
+      `repeated TaskStatus tasks = 1`, newest first and only of the calling client;
+      `uint64 turn = 6` in `TaskStatus`, 1 after `StartTask` and one more after
+      each accepted `SendToTask`; `uint64 after_turn = 2` in `GetTaskResult`, which
+      answers `RUNNING` until a later turn ends; `uint64 completed_turn = 4` in
+      `TaskResult`.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

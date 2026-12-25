@@ -106,6 +106,10 @@ guard and the connector combine them.
 3. Both sides show the 8-digit code over the node, channel and approval keys, and
    the administrator confirms it on the node. The answer is `Enrolled`.
 
+An assistant sends no approval key, because it must not approve anything. The
+guard refuses every other role without one, and the connector library gives up if
+a node answers with another role.
+
 `ReplaceApprovalKey` repeats these steps for an enrolled client whose approval
 key is gone, for example after a new fingerprint was added. It needs a new
 invite from the local administrator. Existing grants of the client close.

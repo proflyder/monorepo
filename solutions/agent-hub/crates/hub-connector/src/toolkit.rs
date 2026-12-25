@@ -93,7 +93,7 @@ impl<K: ClientKeys, C: Consent, D: RelayDialers> Toolkit<K, C, D> {
 
     async fn begin(&self, invite: Invite) -> Result<Enrolment<D>, ActionError> {
         let approval = self.approval_key().await?.key().clone();
-        Ok(Enrolment::begin(&self.channels, invite, approval).await?)
+        Ok(Enrolment::begin(&self.channels, invite, Some(approval)).await?)
     }
 
     pub async fn ask(&self, alias: &Alias, ask: &Ask) -> Result<Option<Grant>, ActionError> {

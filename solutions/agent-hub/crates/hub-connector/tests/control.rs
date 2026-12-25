@@ -6,12 +6,13 @@ use std::time::Duration;
 use hub_connector::approval::{ApprovalFailure, Ask};
 use hub_connector::channels::TcpDialers;
 use hub_connector::cli::{Command, execute};
+use hub_connector::enrolment::Enrolment;
 use hub_connector::registry::{RegistryError, StoreError};
 use hub_connector::session::CallError;
 use hub_connector::toolkit::{ActionError, Toolkit};
 use hub_identity::signer::{Signer as _, SignerError};
-use hub_protocol::channel::DenyCode;
-use hub_protocol::enrolment::InviteError;
+use hub_protocol::channel::{DenyCode, Role};
+use hub_protocol::enrolment::{Invite, InviteError};
 use hub_protocol::statement::StatementError;
 use hub_transport::channel::ChannelError;
 use support::{FakeNode, Keys, Person, alias, app, client, free_port, other_client, toolkit};
@@ -273,4 +274,46 @@ async fn an_unenrolled_device_gets_a_clear_answer() {
     let status = run(&kit, Command::Status { json: false }, "").await;
     let status = status.expect("status");
     assert!(status.contains("refused: this device is not enrolled at the node"));
+}
+
+#[tokio::test]
+async fn only_an_assistant_enrols_without_an_approval_key() {
+    for (role, accepted) in [
+        (Role::ROLE_ASSISTANT, true),
+        (Role::ROLE_VIEWER, false),
+        (Role::ROLE_OWNER, false),
+    ] {
+        let directory = tempfile::tempdir().expect("directory");
+        let (kit, node) = (toolkit(directory.path()), FakeNode::new(1));
+        *node.role.lock().expect("role") = role;
+        let relay = node.listen().await;
+        let invite = Invite::parse(&node.invite(relay)).expect("invite");
+        let enrolment = Enrolment::begin(&kit.channels, invite, None)
+            .await
+            .expect("channel");
+        let code = enrolment.code().to_owned();
+        let result = enrolment.enrol().await;
+        assert_eq!(node.codes(), [code]);
+        match result {
+            Ok(enrolled) => assert!(accepted && enrolled.role == role),
+            Err(error) => assert!(!accepted && error == CallError::NoApprovalKey, "{error}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_missing_approval_key_never_replaces_one() {
+    let directory = tempfile::tempdir().expect("directory");
+    let (kit, node) = (toolkit(directory.path()), FakeNode::new(1));
+    enrolled(&kit, &node).await;
+    node.invite_open.store(true, Ordering::SeqCst);
+    let relay = kit.node(&alias("work-shop")).expect("node").endpoint;
+    let relay = relay.relay_address.parse().expect("address");
+    let invite = Invite::parse(&node.invite(relay)).expect("invite");
+    let enrolment = Enrolment::begin(&kit.channels, invite, None)
+        .await
+        .expect("channel");
+    let result = enrolment.replace_approval_key().await;
+    assert_eq!(result, Err(CallError::NoApprovalKey));
+    assert!(node.invite_open.load(Ordering::SeqCst));
 }

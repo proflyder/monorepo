@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_work::{AgentChoice, StartWork};
+use agent_work_hub::Failure;
 use bb_targets::{BbTargets, Project, PromptTooLong};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -487,12 +488,13 @@ impl SpawnAction {
 
     #[must_use]
     pub fn start(&self) -> StartWork {
+        let chosen = |value: &String| Some(value.clone()).filter(|value| !value.is_empty());
         StartWork {
             target: Some(self.project_id.clone()),
             agent: AgentChoice {
-                provider: Some(self.provider_id.clone()),
-                model: Some(self.model.clone()),
-                effort: Some(self.reasoning_level.clone()),
+                provider: chosen(&self.provider_id),
+                model: chosen(&self.model),
+                effort: chosen(&self.reasoning_level),
                 machine: None,
             },
             title: Some(self.title.clone()),
@@ -543,6 +545,34 @@ pub struct Resolution {
     pub title_prefix: String,
 }
 
+fn unresolved(refusal: &bb_targets::Refusal) -> ResolveError {
+    if refusal.ambiguous {
+        ResolveError::TargetAmbiguous
+    } else {
+        ResolveError::TargetNotFound
+    }
+}
+
+#[must_use]
+pub const fn hub_speech(failure: Failure) -> &'static str {
+    match failure {
+        Failure::NodeAway => "Узел с агентами не отвечает.",
+        Failure::NoGrant => "Доступ к задачам на узле закрыт. Откройте его на своём устройстве.",
+        Failure::Locked => "Узел заблокирован. Разблокируйте его на самом узле.",
+        Failure::NotEnrolled => "Помощник не зарегистрирован на узле.",
+        Failure::TargetNeeded => "Не указан проект.",
+        Failure::TargetUnknown => "На узле нет такого проекта.",
+        Failure::TaskUnknown => "Такая задача не найдена.",
+        Failure::WaitsForOwner => "Агент ждёт вашего решения. Ответьте ему на своём устройстве.",
+        Failure::Busy => "На узле слишком много задач. Попробуйте позже.",
+        Failure::Unavailable => "Узел не ответил. Задача могла запуститься, проверьте её.",
+        Failure::TextSize => "Задача пустая или слишком длинная.",
+        Failure::AgentChosenByNode => "Модель и усилие выбирает узел.",
+        Failure::Refused => "Узел отклонил запрос.",
+        Failure::Protocol => "Узел ответил непонятно.",
+    }
+}
+
 impl BbResolver {
     pub fn load(path: &str) -> Result<Self, String> {
         let data = std::fs::read(path).map_err(|error| format!("bb targets: {error}"))?;
@@ -565,6 +595,25 @@ impl BbResolver {
         self.names.worker_prompt(task)
     }
 
+    pub fn task_target<'a>(
+        &self,
+        targets: &'a [agent_work::Target],
+        spoken: &str,
+    ) -> Result<&'a agent_work::Target, ResolveError> {
+        let live: Vec<Project<'_>> = targets
+            .iter()
+            .map(|target| Project {
+                id: &target.id,
+                name: &target.name,
+            })
+            .collect();
+        let (index, _) = self
+            .names
+            .project(&live, spoken)
+            .map_err(|refusal| unresolved(&refusal))?;
+        targets.get(index).ok_or(ResolveError::TargetNotFound)
+    }
+
     pub fn resolve(
         &self,
         targets: &Targets,
@@ -580,13 +629,10 @@ impl BbResolver {
                 name: &target.name,
             })
             .collect();
-        let (index, entry) = self.names.project(&live, spoken).map_err(|refusal| {
-            if refusal.ambiguous {
-                ResolveError::TargetAmbiguous
-            } else {
-                ResolveError::TargetNotFound
-            }
-        })?;
+        let (index, entry) = self
+            .names
+            .project(&live, spoken)
+            .map_err(|refusal| unresolved(&refusal))?;
         let target = personal.get(index).ok_or(ResolveError::TargetNotFound)?;
         let entry = entry.cloned().unwrap_or_default();
 

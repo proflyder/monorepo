@@ -201,6 +201,8 @@ pub struct BbConfig {
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
+    pub hub_state_dir: Option<PathBuf>,
+    #[serde(default)]
     pub thread_url: Option<String>,
     #[serde(default = "default_child_reasoning")]
     pub child_reasoning_level: String,
@@ -688,6 +690,9 @@ impl InstanceConfig {
         if let Some(dir) = &mut self.skills.dir {
             join(dir);
         }
+        if let Some(dir) = self.bb.as_mut().and_then(|bb| bb.hub_state_dir.as_mut()) {
+            join(dir);
+        }
         if let Some(file) = &mut self.bb_spawn.targets_file {
             join(file);
         }
@@ -840,6 +845,9 @@ impl InstanceConfig {
         if let Some(bb) = &self.bb {
             if !is_loopback(&bb.listen) {
                 return invalid("bb.listen must be a loopback address".into());
+            }
+            if bb.locked && bb.hub_state_dir.is_some() {
+                return invalid("bb.hub_state_dir is not for a locked instance".into());
             }
             if bb.address_env.is_empty() {
                 return invalid("bb.address_env must name the SSH address variable".into());

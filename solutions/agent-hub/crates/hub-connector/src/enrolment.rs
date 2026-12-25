@@ -32,7 +32,7 @@ pub fn endpoint(invite: &Invite) -> Endpoint {
 pub struct Enrolment<D: RelayDialers> {
     session: Session<StreamOf<D>>,
     invite: Invite,
-    approval: ApprovalKey,
+    approval: Option<ApprovalKey>,
     client: ClientId,
     code: String,
 }
@@ -41,13 +41,13 @@ impl<D: RelayDialers> Enrolment<D> {
     pub async fn begin(
         channels: &Channels<D>,
         invite: Invite,
-        approval: ApprovalKey,
+        approval: Option<ApprovalKey>,
     ) -> Result<Self, CallError> {
         let session = channels.session(&endpoint(&invite)).await?;
         let code = confirmation_code(
             session.node_key(),
             channels.key(),
-            Some(approval.public_key()),
+            approval.as_ref().map(ApprovalKey::public_key),
         );
         Ok(Self {
             session,
@@ -66,7 +66,7 @@ impl<D: RelayDialers> Enrolment<D> {
     pub async fn enrol(mut self) -> Result<EnrolledNode, CallError> {
         let request = Enrol {
             secret: self.invite.secret.to_vec(),
-            approval_key: Some(self.approval.to_message()).into(),
+            approval_key: self.approval.as_ref().map(ApprovalKey::to_message).into(),
             ..Enrol::default()
         };
         let answer = self
@@ -80,9 +80,10 @@ impl<D: RelayDialers> Enrolment<D> {
     }
 
     pub async fn replace_approval_key(mut self) -> Result<(), CallError> {
+        let approval = self.approval.as_ref().ok_or(CallError::NoApprovalKey)?;
         let request = ReplaceApprovalKey {
             secret: self.invite.secret.to_vec(),
-            approval_key: Some(self.approval.to_message()).into(),
+            approval_key: Some(approval.to_message()).into(),
             ..ReplaceApprovalKey::default()
         };
         match self
@@ -101,6 +102,9 @@ impl<D: RelayDialers> Enrolment<D> {
             .as_known()
             .filter(|role| *role != Role::ROLE_UNSPECIFIED)
             .ok_or(CallError::Protocol)?;
+        if self.approval.is_none() && role != Role::ROLE_ASSISTANT {
+            return Err(CallError::NoApprovalKey);
+        }
         let apps = parse_apps(enrolled.app_ids.iter().map(String::as_str))?;
         let named = [&enrolled.node_name, &enrolled.client_name]
             .into_iter()

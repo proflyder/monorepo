@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 agent-work = { path = "../agent-work" }
+agent-work-hub = { path = "../agent-work-hub" }
 bb-targets = { path = "../../../../packages/rust/bb-targets" }
 anyhow = { workspace = true }
 axum = { workspace = true }

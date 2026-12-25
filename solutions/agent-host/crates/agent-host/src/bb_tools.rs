@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project};
+use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project, Refusal};
 use home_secret::Token;
 use serde_json::{Value, json};
 
@@ -77,6 +77,7 @@ pub struct BbTools {
     locked: bool,
     token: Token,
     names: BbTargets,
+    hub: Option<Arc<dyn AgentWork>>,
 }
 
 pub const PINNED_KEYS: [&str; 5] = ["project", "provider", "model", "reasoning_level", "machine"];
@@ -138,6 +139,7 @@ impl BbTools {
             locked,
             token: Token::new(token),
             names: BbTargets::default(),
+            hub: None,
         })
     }
 
@@ -166,6 +168,19 @@ impl BbTools {
             locked: self.locked,
             token: self.token.clone(),
             names,
+            hub: self.hub.clone(),
+        })
+    }
+
+    #[must_use]
+    pub fn with_hub(self: Arc<Self>, work: Arc<dyn AgentWork>) -> Arc<Self> {
+        Arc::new(Self {
+            bridge: Arc::clone(&self.bridge),
+            defaults: self.defaults.clone(),
+            locked: self.locked,
+            token: self.token.clone(),
+            names: self.names.clone(),
+            hub: Some(work),
         })
     }
 
@@ -231,6 +246,9 @@ impl BbTools {
     }
 
     pub async fn call_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
+        if let Some(hub) = &self.hub {
+            return self.call_hub(hub.as_ref(), name, args).await;
+        }
         if name != "bb_threads" {
             return work_tools::call(self, name, args).await;
         }
@@ -240,6 +258,43 @@ impl BbTools {
             params["recentHours"] = json!(hours.clamp(1, 168));
         }
         self.plugin("status", params).await
+    }
+
+    async fn call_hub(
+        &self,
+        hub: &dyn AgentWork,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        match name {
+            "bb_threads" => {
+                return Err("the hub has no list of tasks; ask for a task by its id".to_owned());
+            }
+            "bb_thread_start" => {}
+            _ => return work_tools::call(hub, name, args).await,
+        }
+        let spoken = argument(args, "project").ok_or("project is required")?;
+        let targets = hub.targets().await.map_err(|error| error.message)?;
+        let live: Vec<Project<'_>> = targets
+            .iter()
+            .map(|target| Project {
+                id: &target.id,
+                name: &target.name,
+            })
+            .collect();
+        let (index, _) = self
+            .names
+            .project(&live, spoken)
+            .map_err(|refusal| unavailable(spoken, &refusal))?;
+        let task = argument(args, "prompt").ok_or("prompt is required")?;
+        let prompt = self
+            .names
+            .worker_prompt(task)
+            .map_err(|_| "prompt is too long")?;
+        let mut args = args.clone();
+        args["project"] = json!(targets[index].id);
+        args["prompt"] = json!(prompt);
+        work_tools::call(hub, name, &args).await
     }
 
     async fn thread(&self, id: &str) -> Result<Value, String> {
@@ -296,17 +351,7 @@ impl BbTools {
         self.names
             .project(&live, spoken)
             .map(|(index, _)| &projects[index])
-            .map_err(|refusal| {
-                let reason = if refusal.ambiguous {
-                    "matches several projects"
-                } else {
-                    "is not available to this instance"
-                };
-                format!(
-                    "project {spoken} {reason}; available projects: {}",
-                    refusal.available.join(", ")
-                )
-            })
+            .map_err(|refusal| unavailable(spoken, &refusal))
     }
 
     pub async fn pinned_target(&self) -> Result<Target, String> {
@@ -424,6 +469,18 @@ impl BbTools {
         )
         .await
     }
+}
+
+fn unavailable(spoken: &str, refusal: &Refusal) -> String {
+    let reason = if refusal.ambiguous {
+        "matches several projects"
+    } else {
+        "is not available to this instance"
+    };
+    format!(
+        "project {spoken} {reason}; available projects: {}",
+        refusal.available.join(", ")
+    )
 }
 
 fn refused(message: String) -> WorkError {

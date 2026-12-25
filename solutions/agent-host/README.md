@@ -730,6 +730,24 @@ code and `detail` with the unchanged answer of bb for the model. The trait has n
 call that approves or answers a question, so no implementation can offer one.
 Tracks, thread lists and compaction use bb directly.
 
+`bb.hub_state_dir` sends these tools to a node of the agent hub instead
+(`crates/agent-work-hub`); without it they use bb. A locked instance refuses the
+option. Differences of the hub: the project is required, the node chooses
+provider, model, effort and machine, `bb_threads` is refused, and `after_seq` has
+no effect, because the task contract has no task list and no turn number. Before
+the option is set:
+
+1. Create an invite for the role `assistant` on the node.
+2. Run `agent-host hub-enrol --state-dir <dir>` in the pod, give it the invite on
+   standard input and confirm the code on the node. The directory must be on the
+   volume: it keeps the channel key (mode 0600, owned by the user of the pod) and
+   the address of the node.
+3. Open tasks for this client from an owner device and allow egress to the client
+   port of the relay.
+
+The process does not start if the option is set and the directory holds no
+enrolled node.
+
 The personal voice channel starts threads only with `bb_thread_start`: its
 prompt makes it a two-turn flow (say what will start and ask «Да?», call
 the tool only after an explicit «да» in the next turn), and the tool

@@ -9,6 +9,7 @@ fn main() -> ExitCode {
     ) {
         return mcp_gateway::health::run_healthcheck();
     }
+    let enrols = std::env::args().nth(1).as_deref() == Some("hub-enrol");
     let runtime = match Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -17,7 +18,12 @@ fn main() -> ExitCode {
         }
     };
     runtime.block_on(async {
-        match mcp_gateway::app::run().await {
+        let finished = if enrols {
+            mcp_gateway::app::enrol_at_hub().await
+        } else {
+            mcp_gateway::app::run().await
+        };
+        match finished {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("mcp-gateway stopped: {error:#}");

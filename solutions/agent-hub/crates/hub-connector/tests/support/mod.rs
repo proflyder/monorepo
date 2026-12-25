@@ -71,6 +71,7 @@ pub struct FakeNode {
     pub locked: AtomicBool,
     pub invite_open: AtomicBool,
     pub forged_duration: AtomicBool,
+    pub role: Mutex<Role>,
     pub connections: AtomicUsize,
 }
 
@@ -93,6 +94,7 @@ impl FakeNode {
             locked: AtomicBool::new(false),
             invite_open: AtomicBool::new(true),
             forged_duration: AtomicBool::new(false),
+            role: Mutex::new(Role::ROLE_OWNER),
             connections: AtomicUsize::new(0),
         })
     }
@@ -215,12 +217,17 @@ impl FakeNode {
     fn answer(&self, peer: &mut Peer, request: Request) -> Result<Response, DenyCode> {
         if let Request::Enrol(enrol) = &request {
             self.use_invite(&enrol.secret)?;
-            let key = ApprovalKey::from_message(&enrol.approval_key).expect("approval key");
-            self.note_approval(peer, key);
+            match enrol.approval_key.as_option() {
+                Some(key) => {
+                    let key = ApprovalKey::from_message(key).expect("approval key");
+                    self.note_approval(peer, key);
+                }
+                None => self.note_code(peer, None),
+            }
             return Ok(Enrolled {
                 client_id: peer.id.to_string(),
                 client_name: "pc".to_owned(),
-                role: Role::ROLE_OWNER.into(),
+                role: (*self.role.lock().expect("role")).into(),
                 node_name: "Work Shop".to_owned(),
                 app_ids: self.apps.lock().expect("apps").clone(),
                 ..Enrolled::default()
@@ -286,10 +293,13 @@ impl FakeNode {
     }
 
     fn note_approval(&self, peer: &Peer, key: ApprovalKey) {
-        let code = confirmation_code(self.key.public_key(), &peer.key, Some(key.public_key()));
-        let mut state = self.state();
-        state.codes.push(code);
-        state.approvals.insert(peer.id.clone(), key);
+        self.note_code(peer, Some(key.public_key()));
+        self.state().approvals.insert(peer.id.clone(), key);
+    }
+
+    fn note_code(&self, peer: &Peer, approval: Option<&PublicKey>) {
+        let code = confirmation_code(self.key.public_key(), &peer.key, approval);
+        self.state().codes.push(code);
     }
 
     fn challenge(&self, peer: &mut Peer, request: &ChallengeRequest) -> Challenge {

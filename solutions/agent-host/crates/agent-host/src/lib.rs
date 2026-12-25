@@ -201,6 +201,14 @@ pub async fn serve(
         let tools =
             bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked, token)
                 .with_spawn(&config.bb_spawn);
+        let tools = match &bb.hub_state_dir {
+            Some(directory) => {
+                let state = agent_work_hub::HubState::open(directory)?;
+                let work = agent_work_hub::HubWork::open(&state, agent_work_hub::Failure::text)?;
+                tools.with_hub(Arc::new(work))
+            }
+            None => tools,
+        };
         spawner = Some(Arc::clone(&tools));
         let listener = tokio::net::TcpListener::bind(&bb.listen).await?;
         let stopping = stop.clone();

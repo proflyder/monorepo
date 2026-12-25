@@ -1,0 +1,29 @@
+[package]
+name = "agent-work-hub"
+description = "Agent work on a node of the agent hub"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-work = { path = "../agent-work" }
+hub-connector = { path = "../../../agent-hub/crates/hub-connector" }
+hub-identity = { path = "../../../agent-hub/crates/hub-identity" }
+hub-protocol = { path = "../../../agent-hub/crates/hub-protocol" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+hub-guard = { path = "../../../agent-hub/crates/hub-guard" }
+hub-relay = { path = "../../../agent-hub/crates/hub-relay" }
+hub-testing = { path = "../../../agent-hub/crates/hub-testing" }
+hub-transport = { path = "../../../agent-hub/crates/hub-transport" }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

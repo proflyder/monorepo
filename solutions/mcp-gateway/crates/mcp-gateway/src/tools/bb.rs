@@ -5,7 +5,12 @@ use rand::Rng as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::bb::{self, PROFILE_PERSONAL, ResolveError, SpawnAction, speech_for_error};
+use agent_work::AgentWork;
+use agent_work_hub::Failure;
+
+use crate::bb::{
+    self, BbApi, BbResolver, PROFILE_PERSONAL, ResolveError, SpawnAction, speech_for_error,
+};
 
 use super::{
     Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure, respond,
@@ -211,6 +216,82 @@ impl PrepareDetail {
     }
 }
 
+struct Order<'a> {
+    spoken: &'a str,
+    model: &'a str,
+    effort: &'a str,
+    task: &'a str,
+    prompt: String,
+}
+
+fn refused(speech: impl Into<String>, reason: impl Into<String>) -> ToolOutcome {
+    failure(speech, Some(PrepareDetail::refused(reason)))
+}
+
+async fn plan_on_hub(
+    work: &dyn AgentWork,
+    resolver: &BbResolver,
+    order: Order<'_>,
+) -> Result<SpawnAction, ToolOutcome> {
+    if !order.model.trim().is_empty() || !order.effort.trim().is_empty() {
+        let failure = Failure::AgentChosenByNode;
+        return Err(refused(bb::hub_speech(failure), failure.code()));
+    }
+    let targets = work
+        .targets()
+        .await
+        .map_err(|error| refused(error.message, error.code))?;
+    let target = resolver
+        .task_target(&targets, order.spoken)
+        .map_err(|error| {
+            let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+            refused(resolve_speech(error, &names), error.to_string())
+        })?;
+    Ok(SpawnAction {
+        project: target.name.clone(),
+        project_id: target.id.clone(),
+        provider_id: String::new(),
+        model: String::new(),
+        reasoning_level: String::new(),
+        title: title("", order.task),
+        prompt: order.prompt,
+        idempotency_key: new_idempotency_key(),
+    })
+}
+
+async fn plan_on_bb(
+    api: &dyn BbApi,
+    resolver: &BbResolver,
+    order: Order<'_>,
+) -> Result<SpawnAction, ToolOutcome> {
+    let targets = api
+        .targets()
+        .await
+        .map_err(|error| refused(speech_for_error(&error), error.code.clone()))?;
+    let resolved = resolver
+        .resolve(&targets, order.spoken, order.model, order.effort)
+        .map_err(|error| {
+            let names: Vec<&str> = bb::personal_projects(&targets)
+                .map(|target| target.name.as_str())
+                .collect();
+            refused(resolve_speech(error, &names), error.to_string())
+        })?;
+    let action = SpawnAction {
+        title: title(&resolved.title_prefix, order.task),
+        project: resolved.project,
+        project_id: resolved.project_id,
+        provider_id: resolved.provider_id,
+        model: resolved.model,
+        reasoning_level: resolved.effort,
+        prompt: order.prompt,
+        idempotency_key: new_idempotency_key(),
+    };
+    api.validate_spawn(action.request())
+        .await
+        .map_err(|error| refused(speech_for_error(&error), error.code.clone()))?;
+    Ok(action)
+}
+
 async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
     let input: SpawnInput = serde_json::from_value(arguments).unwrap_or_default();
     let Some(api) = deps.bb() else {
@@ -247,42 +328,22 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         );
     }
 
-    let targets = match api.targets().await {
-        Ok(targets) => targets,
-        Err(error) => {
-            return failure(
-                speech_for_error(&error),
-                Some(PrepareDetail::refused(error.code.clone())),
-            );
-        }
-    };
-    let resolved = match resolver.resolve(&targets, spoken, &input.model, &input.effort) {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            return failure(
-                resolve_speech(error, &targets),
-                Some(PrepareDetail::refused(error.to_string())),
-            );
-        }
-    };
-
-    let action = SpawnAction {
-        project: resolved.project.clone(),
-        project_id: resolved.project_id.clone(),
-        provider_id: resolved.provider_id.clone(),
-        model: resolved.model.clone(),
-        reasoning_level: resolved.effort.clone(),
-        title: title(&resolved.title_prefix, &task),
+    let order = Order {
+        spoken,
+        model: &input.model,
+        effort: &input.effort,
+        task: &task,
         prompt,
-        idempotency_key: new_idempotency_key(),
     };
-    if let Err(error) = api.validate_spawn(action.request()).await {
-        return failure(
-            speech_for_error(&error),
-            Some(PrepareDetail::refused(error.code.clone())),
-        );
-    }
-    let created_at = deps.bb_pending.put(BB_PENDING_KEY, action);
+    let planned = match deps.hub_work.as_deref() {
+        Some(work) => plan_on_hub(work, resolver, order).await,
+        None => plan_on_bb(api, resolver, order).await,
+    };
+    let action = match planned {
+        Ok(action) => action,
+        Err(outcome) => return outcome,
+    };
+    let created_at = deps.bb_pending.put(BB_PENDING_KEY, action.clone());
     let ttl = i128::try_from(deps.bb_pending.ttl().as_nanos()).unwrap_or(i128::MAX);
     let expires_at =
         jiff::Timestamp::from_nanosecond(created_at.as_nanosecond().saturating_add(ttl))
@@ -290,24 +351,24 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
     tracing::info!(
         event = "action_prepared",
         action = "bb_spawn",
-        target = %resolved.project_id,
-        provider = %resolved.provider_id,
-        model = %resolved.model,
+        target = %action.project_id,
+        provider = %action.provider_id,
+        model = %action.model,
         "bb spawn prepared"
     );
     let speech = format!(
         "Запустить агента в {}: {}. Подтверждаете?",
-        resolved.project,
+        action.project,
         shorten(&task, 90)
     );
     respond(
         speech,
         Some(PrepareDetail {
             allowed: true,
-            project: resolved.project,
-            provider: resolved.provider_id,
-            model: resolved.model,
-            effort: resolved.effort,
+            project: action.project,
+            provider: action.provider_id,
+            model: action.model,
+            effort: action.reasoning_level,
             task,
             expires_at: expires_at.to_string(),
             ..PrepareDetail::default()
@@ -327,7 +388,7 @@ struct SpawnInput {
     task: String,
 }
 
-fn resolve_speech(error: ResolveError, targets: &bb::Targets) -> String {
+fn resolve_speech(error: ResolveError, names: &[&str]) -> String {
     let speech = match error {
         ResolveError::TargetNotFound => "Не нашёл такой личный проект.",
         ResolveError::TargetAmbiguous => "Подходит несколько проектов.",
@@ -335,9 +396,6 @@ fn resolve_speech(error: ResolveError, targets: &bb::Targets) -> String {
         ResolveError::ModelNotFound => "Эта модель недоступна.",
         ResolveError::EffortNotSupported => "Этот уровень усилия недоступен.",
     };
-    let names: Vec<&str> = bb::personal_projects(targets)
-        .map(|target| target.name.as_str())
-        .collect();
     let lists_projects = matches!(
         error,
         ResolveError::TargetNotFound | ResolveError::TargetAmbiguous
@@ -476,4 +534,127 @@ fn cancel(deps: &Deps) -> ToolOutcome {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use agent_work::{
+        AgentChoice, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
+        WorkStatus,
+    };
+
+    use super::*;
+    use crate::bb::{
+        BbFuture, Error, SendRequest, SendResult, SpawnRequest, SpawnResult, StatusQuery,
+        StatusResult, Targets, TurnResultRequest, TurnResultResult,
+    };
+
+    struct NoBb;
+
+    fn unused<T: Send + 'static>() -> BbFuture<'static, Result<T, Error>> {
+        Box::pin(async { panic!("bb is not asked while the hub is chosen") })
+    }
+
+    impl BbApi for NoBb {
+        fn targets(&self) -> BbFuture<'_, Result<Targets, Error>> {
+            unused()
+        }
+        fn status(&self, _: StatusQuery) -> BbFuture<'_, Result<StatusResult, Error>> {
+            unused()
+        }
+        fn validate_spawn(&self, _: SpawnRequest) -> BbFuture<'_, Result<(), Error>> {
+            unused()
+        }
+        fn spawn(&self, _: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, Error>> {
+            unused()
+        }
+        fn send(&self, _: SendRequest) -> BbFuture<'_, Result<SendResult, Error>> {
+            unused()
+        }
+        fn turn_result(
+            &self,
+            _: TurnResultRequest,
+        ) -> BbFuture<'_, Result<TurnResultResult, Error>> {
+            unused()
+        }
+        fn stop<'a>(&'a self, _: &'a str) -> BbFuture<'a, Result<Value, Error>> {
+            unused()
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeHub(Mutex<Vec<StartWork>>);
+
+    fn no<T: Send + 'static>() -> WorkFuture<'static, T> {
+        Box::pin(async { Err(WorkError::new("unused", "unused")) })
+    }
+
+    impl AgentWork for FakeHub {
+        fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+            let lab = Target {
+                id: "lab".to_owned(),
+                name: "lab".to_owned(),
+            };
+            Box::pin(async { Ok(vec![lab]) })
+        }
+        fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+            self.0.lock().expect("starts").push(request);
+            let started = Started {
+                id: "task-1".to_owned(),
+                repeated: false,
+                detail: Value::Null,
+            };
+            Box::pin(async { Ok(started) })
+        }
+        fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
+            no()
+        }
+        fn result<'a>(&'a self, _: &'a str, _: i64) -> WorkFuture<'a, WorkResult> {
+            no()
+        }
+        fn send(&self, _: SendWork) -> WorkFuture<'_, Sent> {
+            no()
+        }
+        fn stop<'a>(&'a self, _: &'a str) -> WorkFuture<'a, Value> {
+            no()
+        }
+    }
+
+    fn field(outcome: ToolOutcome, name: &str) -> Value {
+        let details = outcome.details.expect("details");
+        let details: Value = serde_json::from_str(&details).expect("json");
+        details[name].clone()
+    }
+
+    #[tokio::test]
+    async fn a_chosen_hub_plans_and_starts_without_bb() {
+        let hub = Arc::new(FakeHub::default());
+        let names = "targets: [{project: lab, aliases: [station lab]}]\nprompt_rules: no deploys";
+        let deps = Deps {
+            bb: Some(Arc::new(NoBb)),
+            bb_targets: Some(Arc::new(
+                BbResolver::parse(names.as_bytes()).expect("names"),
+            )),
+            hub_work: Some(hub.clone()),
+            ..crate::system::tests::empty_deps()
+        };
+        for wrong in [
+            json!({"project": "garden", "task": "fix"}),
+            json!({"project": "lab", "task": "fix", "model": "model-x"}),
+        ] {
+            assert_eq!(field(prepare_spawn(&deps, wrong).await, "allowed"), false);
+        }
+        let order = json!({"project": "station lab", "task": "fix it"});
+        assert_eq!(field(prepare_spawn(&deps, order).await, "allowed"), true);
+        assert!(hub.0.lock().expect("starts").is_empty());
+        assert_eq!(field(confirm(&deps).await, "started"), true);
+        assert_eq!(deps.bb_mode.active().as_deref(), Some("task-1"));
+        let starts = hub.0.lock().expect("starts");
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].target.as_deref(), Some("lab"));
+        assert_eq!(starts[0].agent, AgentChoice::default());
+        assert_eq!(starts[0].text, "fix it\n\nno deploys");
+    }
 }

@@ -204,7 +204,11 @@ impl FakeWork {
 
 impl AgentWork for FakeWork {
     fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
-        self.note("targets".to_owned(), Vec::new())
+        let lab = Target {
+            id: "lab".to_owned(),
+            name: "lab".to_owned(),
+        };
+        self.note("targets".to_owned(), vec![lab])
     }
 
     fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
@@ -312,4 +316,39 @@ async fn bb_fills_the_typed_answers() {
         ..StartWork::default()
     };
     assert_eq!(work.start(request).await.expect("start").id, "thr_1");
+}
+
+#[tokio::test]
+async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
+    let bridge = Arc::new(RecordingBridge::default());
+    let work = Arc::new(FakeWork::default());
+    let tools = BbTools::new(
+        Arc::clone(&bridge) as Arc<dyn Bridge>,
+        BbDefaults::default(),
+        "token".into(),
+    )
+    .with_hub(work.clone());
+    let started = tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "project": "Lab", "prompt": "fix" }),
+        )
+        .await;
+    assert_eq!(started, Ok(json!("started")));
+    for (name, args) in [
+        ("bb_threads", json!({})),
+        ("bb_thread_start", json!({ "prompt": "fix" })),
+        (
+            "bb_thread_start",
+            json!({ "project": "garden", "prompt": "fix" }),
+        ),
+        ("bb_thread_approve", json!({ "thread_id": "task" })),
+    ] {
+        assert!(tools.call_tool(name, &args).await.is_err(), "{name}");
+    }
+    assert_eq!(
+        *work.calls.lock().expect("calls"),
+        ["targets", "start Some(\"lab\") fix", "targets"]
+    );
+    assert!(bridge.requests.lock().expect("requests").is_empty());
 }

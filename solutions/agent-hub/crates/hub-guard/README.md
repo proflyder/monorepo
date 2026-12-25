@@ -104,7 +104,7 @@ hub-guard verify-log
 one device; five wrong secrets end it. Compare the 8 digits with the device before
 typing `yes`. Without `--allow-unattested` the device must prove that its keys are
 in Android key hardware and that the approval key asks for a biometric check on
-each use. An owner needs an approval key, other roles do not.
+each use. Only an assistant may enrol without an approval key.
 
 Only an owner approves grants, also those of viewers and the assistant. `lock`
 closes everything and survives a restart; only the local `unlock` ends it.
