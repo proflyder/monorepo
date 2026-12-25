@@ -33,7 +33,9 @@ export function isNative(unit) {
 }
 
 export function deployableUnits(config) {
-  return config.units.filter((unit) => isNative(unit) || unit.deployImages.length > 0);
+  return config.units.filter((unit) =>
+    isNative(unit) ? unit.nativePublish : unit.deployImages.length > 0,
+  );
 }
 
 export function deployableIds(config) {

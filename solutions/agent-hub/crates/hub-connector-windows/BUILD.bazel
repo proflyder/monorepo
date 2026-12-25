@@ -1,18 +1,65 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
 
 package(default_visibility = ["//visibility:public"])
 
+PACKAGE_VERSION = "0.1.0"
+
 DEPS = [
     "//solutions/agent-hub/crates/hub-connector:hub_connector",
-]
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
+    "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "@crates//:data-encoding",
+    "@crates//:hex",
+    "@crates//:p256",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tokio-util",
+    "@crates//:tracing",
+] + select({
+    "@platforms//os:windows": [
+        "//packages/rust/home-telemetry:home_telemetry",
+        "@crates//:clap",
+        "@crates//:windows",
+    ],
+    "//conditions:default": [],
+})
 
 rust_library(
     name = "hub_connector_windows",
-    srcs = glob(["src/**/*.rs"]),
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
     edition = "2024",
     lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
     deps = DEPS,
+)
+
+rust_binary(
+    name = "hub-connector",
+    srcs = ["src/bin/command.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = ["-C", "strip=symbols"],
+    target_compatible_with = ["@platforms//os:windows"],
+    version = PACKAGE_VERSION,
+    deps = [":hub_connector_windows"],
+)
+
+rust_binary(
+    name = "hub-connector-tray",
+    srcs = ["src/bin/tray.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = ["-C", "strip=symbols"],
+    target_compatible_with = ["@platforms//os:windows"],
+    version = PACKAGE_VERSION,
+    deps = [":hub_connector_windows"],
 )
 
 rust_test(
@@ -21,7 +68,11 @@ rust_test(
     crate = ":hub_connector_windows",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS,
+    deps = DEPS + [
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "@crates//:rand",
+        "@crates//:tempfile",
+    ],
 )
 
 extract_cargo_lints(
@@ -45,5 +96,27 @@ rust_clippy_test(
     targets = [
         ":hub_connector_windows",
         ":unit_tests",
+    ],
+)
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [
+        ":hub-connector",
+        ":hub-connector-tray",
+        ":hub_connector_windows",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [
+        ":hub-connector",
+        ":hub-connector-tray",
+        ":hub_connector_windows",
     ],
 )

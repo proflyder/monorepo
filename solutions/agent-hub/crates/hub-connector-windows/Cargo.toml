@@ -1,13 +1,56 @@
 [package]
 name = "hub-connector-windows"
-description = "Windows parts of the connector"
+description = "Connector for a Windows PC: TPM key, Windows Hello, owner check, tray and command line"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "hub-connector"
+path = "src/bin/command.rs"
+
+[[bin]]
+name = "hub-connector-tray"
+path = "src/bin/tray.rs"
+
 [dependencies]
+data-encoding = { workspace = true }
+hex = { workspace = true }
 hub-connector = { path = "../hub-connector" }
+hub-identity = { path = "../hub-identity" }
+hub-protocol = { path = "../hub-protocol" }
+p256 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+clap = { workspace = true }
+home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Networking_WindowsWebServices",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+hub-testing = { path = "../hub-testing" }
+rand = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

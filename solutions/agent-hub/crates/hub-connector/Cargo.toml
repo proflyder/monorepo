@@ -7,6 +7,25 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes = { workspace = true }
+clap = { workspace = true }
+hex = { workspace = true }
+hub-identity = { path = "../hub-identity" }
+hub-protocol = { path = "../hub-protocol" }
+hub-transport = { path = "../hub-transport" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hub-relay = { path = "../hub-relay" }
+hub-testing = { path = "../hub-testing" }
+rand = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
