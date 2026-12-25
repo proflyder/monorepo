@@ -300,10 +300,13 @@ function nativeUnit(overrides = {}) {
   });
 }
 
-function validateNative(unit) {
+function validateNative(unit, version = "0.1\n") {
   const tmp = tempDir();
   try {
     fs.mkdirSync(path.join(tmp, "native"));
+    if (version !== null) {
+      fs.writeFileSync(path.join(tmp, "native", "VERSION"), version);
+    }
     const config = new affected.Config({ units: [unit], invalidations: [] });
     return checkUnits.validateSchema(config, tmp);
   } finally {
@@ -313,6 +316,17 @@ function validateNative(unit) {
 
 test("native units: valid native unit is accepted", () => {
   assert.deepEqual(validateNative(nativeUnit()), []);
+});
+
+test("native units: a missing or malformed VERSION is rejected", () => {
+  assert.deepEqual(validateNative(nativeUnit(), null), [
+    "unit native: native unit without native/VERSION",
+  ]);
+  for (const version of ["", "1\n", "0.1.2\n", "next\n"]) {
+    assert.deepEqual(validateNative(nativeUnit(), version), [
+      "unit native: native/VERSION must hold only MAJOR.MINOR",
+    ]);
+  }
 });
 
 test("native units: missing artifacts or checksums is rejected", () => {
