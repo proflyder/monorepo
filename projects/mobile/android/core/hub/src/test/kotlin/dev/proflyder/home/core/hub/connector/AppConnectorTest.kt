@@ -17,9 +17,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -146,14 +146,14 @@ class AppConnectorTest {
     }
 
     @Test
-    fun stoppingTheConnectorClosesLiveConnectionsAndThePort() {
-        lateinit var live: Socket
-        connected { client ->
-            ping(client)
-            live = client
-        }
+    fun stoppingTheConnectorClosesLiveConnectionsAndThePort() = runBlocking {
+        val running = launch(Dispatchers.IO) { connector({ _, _ -> true }, ::opened).run() }
+        withTimeout(10.seconds) { events.listening.await() }
+        val live = dialled()
+        eventually { events.log.isNotEmpty() }
+        running.cancelAndJoin()
 
-        assertEnded(live)
+        live.use(::assertEnded)
         ServerSocket().use { it.bind(address) }
     }
 
@@ -179,13 +179,15 @@ class AppConnectorTest {
         open: suspend () -> HubResult<AppStream> = ::opened,
         check: suspend CoroutineScope.(Socket) -> Unit,
     ) = runBlocking {
-        val echoing = async(Dispatchers.IO) { runCatching { while (true) echoTo(echo.accept()) } }
-        val running = async(Dispatchers.IO) { connector(owner, open).run() }
+        launch(Dispatchers.IO) { runCatching { while (true) echoTo(echo.accept()) } }
+        val running = launch(Dispatchers.IO) { connector(owner, open).run() }
+        echo.use { checkWhileListening(check) }
+        running.cancelAndJoin()
+    }
+
+    private suspend fun CoroutineScope.checkWhileListening(check: suspend CoroutineScope.(Socket) -> Unit) {
         withTimeout(10.seconds) { events.listening.await() }
-        dialled().use { check(it).also { running.cancelAndJoin() } }
-        echo.close()
-        echoing.await()
-        Unit
+        dialled().use { check(it) }
     }
 
     private fun connector(owner: OwnerCheck, open: suspend () -> HubResult<AppStream>) =
