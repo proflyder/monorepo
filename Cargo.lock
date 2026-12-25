@@ -90,6 +90,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-hub-e2e"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "buffa",
+ "data-encoding",
+ "hex",
+ "home-runtime",
+ "home-telemetry",
+ "hub-connector",
+ "hub-guard",
+ "hub-identity",
+ "hub-protocol",
+ "hub-relay",
+ "hub-testing",
+ "hub-transport",
+ "p256",
+ "rand 0.10.3",
+ "rustix 1.1.6",
+ "rustls",
+ "serde_json",
+ "sha2 0.11.1",
+ "t3-adapter",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+]
+
+[[package]]
 name = "agent-work"
 version = "0.1.0"
 dependencies = [

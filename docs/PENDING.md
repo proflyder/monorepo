@@ -266,7 +266,8 @@ Each stage is its own PR with its own checks; software facts are in
 ### Agent hub
 
 - [ ] **Build the parts on top of the contracts.** Open: the push and assistant
-      routes in the home services; attack and compatibility tests.
+      routes in the home services; the checks on real machines listed in
+      `projects/home/e2e/agent-hub/README.md`.
 - [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
       publishes no bundle. Next: pack the guard and the T3 adapter in
       `build.sh`, set the publish fields of `node-bundle` in
