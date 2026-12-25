@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,7 +11,7 @@ use std::time::Duration;
 use hub_connector::agent::Agent;
 use hub_connector::approval::{Consent, Prompt};
 use hub_connector::channels::{Channels, Endpoint, TcpDialers};
-use hub_connector::forward::{Forwarder, Observer, Refusal, Route, StdBinder};
+use hub_connector::forward::{Forwarder, LoopbackBinder, Observer, Refusal, Route};
 use hub_connector::keys::ClientKeys;
 use hub_connector::registry::{Alias, AppRoute, Node, Registry, RegistryStore};
 use hub_connector::toolkit::Toolkit;
@@ -458,13 +458,25 @@ pub fn channels(hold: Duration) -> Arc<Channels<TcpDialers>> {
 }
 
 pub fn agent(owner: Owner, hold: Duration) -> (Agent<TcpDialers>, Refusals) {
-    agent_with(Arc::new(FixedOwner(owner)), hold)
+    agent_with(Arc::new(FixedOwner(owner)), Arc::new(OneHost), hold)
 }
 
-pub fn agent_with(owner: Arc<dyn OwnerCheck>, hold: Duration) -> (Agent<TcpDialers>, Refusals) {
+pub struct OneHost;
+
+impl LoopbackBinder for OneHost {
+    fn bind(&self, address: SocketAddrV4) -> io::Result<std::net::TcpListener> {
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, address.port()))
+    }
+}
+
+pub fn agent_with(
+    owner: Arc<dyn OwnerCheck>,
+    binder: Arc<dyn LoopbackBinder>,
+    hold: Duration,
+) -> (Agent<TcpDialers>, Refusals) {
     let refusals = Refusals::default();
     let observer = Arc::new(refusals.clone());
-    let forwarder = Forwarder::new(channels(hold), owner, Arc::new(StdBinder), observer);
+    let forwarder = Forwarder::new(channels(hold), owner, binder, observer);
     (Agent::new(forwarder), refusals)
 }
 

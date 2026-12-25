@@ -121,7 +121,7 @@ impl Node {
         let address = &self.endpoint.relay_address;
         let apps: HashSet<_> = self.apps.iter().map(|route| &route.app).collect();
         let ports: HashSet<_> = self.apps.iter().map(|route| route.port).collect();
-        self.host.is_loopback()
+        host_number(self.host).is_some()
             && (1..=MAX_RELAY_ADDRESS_CHARS).contains(&address.len())
             && address.bytes().all(|byte| byte.is_ascii_graphic())
             && self.apps.len() <= MAX_LIST_ENTRIES
@@ -153,7 +153,8 @@ impl Registry {
         let keys: HashSet<_> = nodes.iter().map(|node| node.endpoint.node_key).collect();
         let hosts: HashSet<_> = nodes.iter().map(|node| node.host).collect();
         let unique = [aliases.len(), keys.len(), hosts.len()] == [count; 3];
-        let fresh = nodes.iter().all(|node| host_number(node.host) < next_host);
+        let given = |node: &Node| host_number(node.host).is_some_and(|number| number < next_host);
+        let fresh = next_host >= FIRST_HOST && nodes.iter().all(given);
         if count > MAX_NODES || !unique || !fresh || !nodes.iter().all(Node::is_valid) {
             return Err(RegistryError::Invalid);
         }
@@ -269,9 +270,11 @@ fn host_address(number: u16) -> Ipv4Addr {
     Ipv4Addr::new(127, 0, high, low)
 }
 
-const fn host_number(host: Ipv4Addr) -> u16 {
+fn host_number(host: Ipv4Addr) -> Option<u16> {
     let [_, _, high, low] = host.octets();
-    u16::from_be_bytes([high, low])
+    let number = u16::from_be_bytes([high, low]);
+    let is_node_host = (FIRST_HOST..=LAST_HOST).contains(&number) && host_address(number) == host;
+    is_node_host.then_some(number)
 }
 
 #[cfg(test)]
