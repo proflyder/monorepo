@@ -150,6 +150,8 @@ export const config = {
         ],
         test_targets: [
           "//solutions/agent-hub/adapters/t3-adapter:unit_tests",
+          "//solutions/agent-hub/adapters/t3-adapter:signals_tests",
+          "//solutions/agent-hub/adapters/t3-adapter:tasks_tests",
           "//solutions/agent-hub/adapters/t3-adapter:rustfmt",
           "//solutions/agent-hub/adapters/t3-adapter:clippy",
           "//solutions/agent-hub/crates/hub-connector-windows:unit_tests",

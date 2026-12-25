@@ -1,0 +1,536 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use home_sqlite::SqliteError;
+use hub_protocol::adapter::TaskCall;
+use hub_protocol::channel::__buffa::oneof::task_request::Request;
+use hub_protocol::channel::{DenyCode, SendToTask, StartTask, TaskResponse, TaskStatus};
+use hub_protocol::contract::{MAX_IDEMPOTENCY_KEY_CHARS, MAX_TASK_TEXT_BYTES};
+use hub_protocol::key::ClientId;
+use hub_protocol::port::{BootTime, Clock};
+use sha2::{Digest as _, Sha256};
+use tracing::{info, warn};
+
+use super::answer::{Refusal, result, status, targets};
+use super::store::{Call, Phase, Task, TaskStore, UNCERTAIN};
+use super::{AllowList, Target};
+use crate::clock::{millis, unix_ms};
+use crate::guard::{TaskHandler, respond};
+use crate::metrics::Metrics;
+use crate::random;
+use crate::t3::{Activity, Launch, Prompt, T3Error, ThreadRunner};
+
+const MAX_ACTIVE: usize = 2;
+const MAX_STARTS_A_DAY: usize = 20;
+const DAY: Duration = Duration::from_hours(24);
+const LONGEST_RUN: Duration = Duration::from_hours(2);
+const WATCH_EVERY: Duration = Duration::from_secs(30);
+
+type Answered<T> = Result<T, Refusal>;
+
+impl From<SqliteError> for Refusal {
+    fn from(error: SqliteError) -> Self {
+        warn!(%error, "the task store failed");
+        Self::new(DenyCode::DENY_CODE_INTERNAL)
+    }
+}
+
+impl From<T3Error> for Refusal {
+    fn from(error: T3Error) -> Self {
+        warn!(%error, "T3 Code did not carry out a call");
+        match error {
+            T3Error::NotSent | T3Error::Unauthorized | T3Error::Interrupted => Self::UNAVAILABLE,
+            T3Error::Refused | T3Error::Unexpected => Self::new(DenyCode::DENY_CODE_INTERNAL),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Order {
+    client: String,
+    key: String,
+    digest: [u8; 32],
+    prompt: Prompt,
+}
+
+#[derive(Debug)]
+pub struct Tasks<R, C> {
+    runner: Arc<R>,
+    store: TaskStore,
+    allowed: AllowList,
+    clock: Arc<C>,
+    metrics: Metrics,
+    admission: tokio::sync::Mutex<()>,
+    deadlines: Mutex<HashMap<String, (i64, BootTime)>>,
+}
+
+impl<R: ThreadRunner, C: Clock> TaskHandler for Tasks<R, C> {
+    async fn handle(&self, call: TaskCall) -> TaskResponse {
+        let request = call
+            .request
+            .into_option()
+            .and_then(|request| request.request);
+        let verb = request.as_ref().map_or("unknown", verb);
+        let answer = match ClientId::parse(&call.client_id) {
+            Ok(client) => self.dispatch(client.as_str(), request).await,
+            Err(_) => Err(Refusal::new(DenyCode::DENY_CODE_PROTOCOL_VIOLATION)),
+        };
+        let label = answer
+            .as_ref()
+            .map_or_else(|refusal| refusal.label(), |_| "done");
+        self.metrics.task_call(verb, label);
+        info!(verb, answer = label, "task call");
+        answer.unwrap_or_else(Into::into)
+    }
+}
+
+const fn verb(request: &Request) -> &'static str {
+    match request {
+        Request::Targets(_) => "targets",
+        Request::Start(_) => "start",
+        Request::Status(_) => "status",
+        Request::Result(_) => "result",
+        Request::Stop(_) => "stop",
+        Request::Send(_) => "send",
+    }
+}
+
+impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
+    pub fn new(
+        runner: Arc<R>,
+        store: TaskStore,
+        allowed: AllowList,
+        clock: Arc<C>,
+        metrics: Metrics,
+    ) -> Self {
+        Self {
+            runner,
+            store,
+            allowed,
+            clock,
+            metrics,
+            admission: tokio::sync::Mutex::new(()),
+            deadlines: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub async fn watch(&self) {
+        loop {
+            if let Err(refusal) = self.look_after().await {
+                warn!(
+                    reason = refusal.label(),
+                    "the running tasks were not checked"
+                );
+            }
+            tokio::time::sleep(WATCH_EVERY).await;
+        }
+    }
+
+    async fn dispatch(&self, client: &str, request: Option<Request>) -> Answered<TaskResponse> {
+        match request {
+            Some(Request::Targets(_)) => Ok(targets(&self.allowed)),
+            Some(Request::Start(start)) => self.start(client, &start).await.map(respond),
+            Some(Request::Status(status)) => self.status(client, &status.task_id).await,
+            Some(Request::Result(result)) => self.result(client, &result.task_id).await,
+            Some(Request::Stop(stop)) => self.stop(client, &stop.task_id).await,
+            Some(Request::Send(send)) => self.send(client, &send).await.map(respond),
+            None => Err(Refusal::new(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED)),
+        }
+    }
+
+    async fn start(&self, client: &str, start: &StartTask) -> Answered<TaskStatus> {
+        let order = Order::new(
+            client,
+            &start.idempotency_key,
+            ["start", &start.alias, &start.text],
+        )?;
+        let _admission = self.admission.lock().await;
+        if let Some(call) = self.repeated(&order).await? {
+            if call.answered_at_ms.is_some() {
+                return self.first_answer(&call).await;
+            }
+            let task = self.known(&call.client, &call.task).await?;
+            if self.recover(&task).await? {
+                return self.first_answer(&call).await;
+            }
+            if self.now().saturating_sub(call.begun_at_ms) < millis(UNCERTAIN) {
+                return Err(Refusal::UNAVAILABLE);
+            }
+        }
+        let target = self
+            .allowed
+            .target(&start.alias)
+            .ok_or_else(|| Refusal::new(DenyCode::DENY_CODE_TARGET_UNKNOWN))?;
+        self.check_limits().await?;
+        self.launch(&start.alias, target, order).await
+    }
+
+    async fn launch(&self, alias: &str, target: &Target, order: Order) -> Answered<TaskStatus> {
+        let now = self.now();
+        let id = hex::encode(random::bytes::<16>());
+        let task = Task {
+            id: id.clone(),
+            client: order.client.clone(),
+            alias: alias.to_owned(),
+            thread: None,
+            phase: Phase::Running,
+            revision: 0,
+            window_from_ms: now,
+            started_at_ms: now,
+            updated_at_ms: now,
+        };
+        let call = order.call(&id, id.clone(), self.runner.session(), now);
+        self.store
+            .begin(task.clone(), call.clone(), true, now)
+            .await?;
+        let launch = Launch {
+            project: target.project.clone(),
+            title: title(&id),
+            provider: target.provider.clone(),
+            model: target.model.clone(),
+            effort: target
+                .effort
+                .clone()
+                .map(|effort| (effort.option, effort.value)),
+            mode: target.mode,
+            prompt: order.prompt,
+            request: id.clone(),
+        };
+        match self.runner.launch(&launch).await {
+            Ok(thread) => self.store.bind(&id, &thread, self.now()).await?,
+            Err(error @ (T3Error::NotSent | T3Error::Unauthorized)) => {
+                self.store.undo_start(&id).await?;
+                return Err(error.into());
+            }
+            Err(error) => {
+                if !self.recover(&task).await? {
+                    if error == T3Error::Refused {
+                        self.store.undo_start(&id).await?;
+                        return Err(error.into());
+                    }
+                    return Err(Refusal::UNAVAILABLE);
+                }
+            }
+        }
+        self.first_answer(&call).await
+    }
+
+    async fn recover(&self, task: &Task) -> Answered<bool> {
+        let found = match self.allowed.target(&task.alias) {
+            Some(target) => self.runner.find(&target.project, &title(&task.id)).await?,
+            None => None,
+        };
+        let now = self.now();
+        if let Some(thread) = found {
+            self.store.bind(&task.id, &thread, now).await?;
+            return Ok(true);
+        }
+        if now.saturating_sub(task.window_from_ms) >= millis(UNCERTAIN) {
+            warn!(task = task.id, "a launch left no thread and is dropped");
+            self.store.undo_start(&task.id).await?;
+        }
+        Ok(false)
+    }
+
+    async fn status(&self, client: &str, id: &str) -> Answered<TaskResponse> {
+        let task = self.refreshed(self.known(client, id).await?).await?;
+        Ok(respond(status(&task)))
+    }
+
+    async fn result(&self, client: &str, id: &str) -> Answered<TaskResponse> {
+        let task = self.refreshed(self.known(client, id).await?).await?;
+        let answer = match &task.thread {
+            Some(thread) if task.phase.is_final() => self.runner.answer(thread).await?,
+            _ => None,
+        };
+        Ok(result(&task, answer))
+    }
+
+    async fn stop(&self, client: &str, id: &str) -> Answered<TaskResponse> {
+        let task = self.known(client, id).await?;
+        if task.phase.is_final() {
+            return Ok(respond(status(&task)));
+        }
+        let thread = task.thread.clone().ok_or(Refusal::UNAVAILABLE)?;
+        let task = match self.runner.stop(&thread).await {
+            Ok(()) => self.store.stopped(id, self.now()).await?,
+            Err(T3Error::Refused) => self.refreshed(task).await?,
+            Err(error) => return Err(error.into()),
+        };
+        if !task.phase.is_final() {
+            return Err(Refusal::new(DenyCode::DENY_CODE_INTERNAL));
+        }
+        Ok(respond(status(&task)))
+    }
+
+    async fn send(&self, client: &str, send: &SendToTask) -> Answered<TaskStatus> {
+        let order = Order::new(
+            client,
+            &send.idempotency_key,
+            ["send", &send.task_id, &send.text],
+        )?;
+        let _admission = self.admission.lock().await;
+        if let Some(call) = self.repeated(&order).await? {
+            return self.repeat_send(&call, &order.prompt).await;
+        }
+        let known = self.known(client, &send.task_id).await?;
+        let thread = known.thread.clone().ok_or(Refusal::UNAVAILABLE)?;
+        let state = self.runner.state(&thread).await?;
+        if Phase::from(state).waits() {
+            return Err(Refusal::new(DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER));
+        }
+        let restarts = known.phase.is_final() || state.activity != Activity::Running;
+        if restarts {
+            self.store
+                .observe(known.clone(), state.into(), state.updated_at_ms, self.now())
+                .await?;
+            self.check_limits().await?;
+        }
+        let now = self.now();
+        let call = order.call(
+            &known.id,
+            hex::encode(random::bytes::<16>()),
+            self.runner.session(),
+            now,
+        );
+        let mut task = known.clone();
+        task.phase = Phase::Running;
+        task.revision += 1;
+        task.updated_at_ms = now;
+        if restarts {
+            task.window_from_ms = now;
+        }
+        self.store.begin(task, call.clone(), restarts, now).await?;
+        match self
+            .runner
+            .send(&thread, &order.prompt, &call.request)
+            .await
+        {
+            Ok(()) => {}
+            Err(error @ (T3Error::NotSent | T3Error::Unauthorized | T3Error::Refused)) => {
+                let began = restarts
+                    && error == T3Error::Refused
+                    && self.runner.state(&thread).await?.activity == Activity::Running;
+                if !began {
+                    self.store.undo_send(&call, known).await?;
+                    return Err(error.into());
+                }
+            }
+            Err(error) => return Err(uncertain(error)),
+        }
+        self.store.answered(&call, self.now()).await?;
+        self.first_answer(&call).await
+    }
+
+    async fn repeat_send(&self, call: &Call, prompt: &Prompt) -> Answered<TaskStatus> {
+        if call.answered_at_ms.is_none() {
+            let task = self.known(&call.client, &call.task).await?;
+            let thread = task.thread.ok_or(Refusal::UNAVAILABLE)?;
+            let recent = self.now().saturating_sub(call.begun_at_ms) < millis(UNCERTAIN);
+            if !recent || call.session.is_none() || call.session != self.runner.session() {
+                return Err(Refusal::new(DenyCode::DENY_CODE_INTERNAL));
+            }
+            self.runner
+                .send(&thread, prompt, &call.request)
+                .await
+                .map_err(uncertain)?;
+            self.store.answered(call, self.now()).await?;
+        }
+        self.first_answer(call).await
+    }
+
+    async fn repeated(&self, order: &Order) -> Answered<Option<Call>> {
+        let call = self.store.call(&order.client, &order.key).await?;
+        if call
+            .as_ref()
+            .is_some_and(|call| call.digest != order.digest)
+        {
+            return Err(Refusal::new(DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT));
+        }
+        Ok(call)
+    }
+
+    async fn first_answer(&self, call: &Call) -> Answered<TaskStatus> {
+        let mut task = self.known(&call.client, &call.task).await?;
+        task.phase = Phase::Running;
+        task.updated_at_ms = call.begun_at_ms;
+        Ok(status(&task))
+    }
+
+    async fn known(&self, client: &str, id: &str) -> Answered<Task> {
+        self.store
+            .task(client, id)
+            .await?
+            .ok_or_else(|| Refusal::new(DenyCode::DENY_CODE_TASK_UNKNOWN))
+    }
+
+    async fn refreshed(&self, task: Task) -> Answered<Task> {
+        let Some(thread) = task.thread.clone().filter(|_| !task.phase.is_final()) else {
+            return Ok(task);
+        };
+        let state = self.runner.state(&thread).await?;
+        Ok(self
+            .store
+            .observe(task, state.into(), state.updated_at_ms, self.now())
+            .await?)
+    }
+
+    async fn check_limits(&self) -> Answered<()> {
+        let mut usage = self.store.usage(self.now()).await?;
+        if usage.active >= MAX_ACTIVE {
+            for task in self.store.active().await? {
+                self.refreshed(task).await?;
+            }
+            usage = self.store.usage(self.now()).await?;
+        }
+        if usage.active >= MAX_ACTIVE {
+            return Err(Refusal::new(DenyCode::DENY_CODE_LIMIT_REACHED));
+        }
+        if usage.starts >= MAX_STARTS_A_DAY {
+            let free_at = usage.oldest_start_ms.unwrap_or_default() + millis(DAY);
+            let wait_s = free_at.saturating_sub(self.now()).max(0) / 1000 + 1;
+            return Err(Refusal::later(
+                DenyCode::DENY_CODE_LIMIT_REACHED,
+                u32::try_from(wait_s).unwrap_or(u32::MAX),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn look_after(&self) -> Answered<()> {
+        let active = self.store.active().await?;
+        self.forget_deadlines(&active);
+        for task in active {
+            let id = task.id.clone();
+            let checked = if task.thread.is_some() {
+                self.enforce_deadline(task).await
+            } else {
+                self.recover_idle(&task).await
+            };
+            if let Err(refusal) = checked {
+                warn!(
+                    task = id,
+                    reason = refusal.label(),
+                    "a task was not checked"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn recover_idle(&self, task: &Task) -> Answered<()> {
+        let Ok(_admission) = self.admission.try_lock() else {
+            return Ok(());
+        };
+        let current = self.known(&task.client, &task.id).await?;
+        if current.thread.is_none() {
+            self.recover(&current).await?;
+        }
+        Ok(())
+    }
+
+    async fn enforce_deadline(&self, task: Task) -> Answered<()> {
+        if !self.is_overdue(&task) {
+            return self.refreshed(task).await.map(drop);
+        }
+        let Some(thread) = task.thread.clone() else {
+            return Ok(());
+        };
+        match self.runner.stop(&thread).await {
+            Ok(()) => {}
+            Err(T3Error::Refused) => match self.runner.state(&thread).await {
+                Ok(state) if !Phase::from(state).is_final() => {
+                    return Err(T3Error::Refused.into());
+                }
+                Ok(_) | Err(T3Error::Refused) => {}
+                Err(error) => return Err(error.into()),
+            },
+            Err(error) => return Err(error.into()),
+        }
+        self.store.stopped(&task.id, self.now()).await?;
+        info!(task = task.id, "a task ran too long and is stopped");
+        Ok(())
+    }
+
+    fn is_overdue(&self, task: &Task) -> bool {
+        let now = self.clock.boot_time();
+        let mut deadlines = self
+            .deadlines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let deadline = deadlines
+            .get(&task.id)
+            .filter(|(window, _)| *window == task.window_from_ms)
+            .map_or_else(
+                || {
+                    let used = self.now().saturating_sub(task.window_from_ms).max(0);
+                    let used = Duration::from_millis(used.unsigned_abs());
+                    now.saturating_add(LONGEST_RUN.saturating_sub(used))
+                },
+                |(_, deadline)| *deadline,
+            );
+        deadlines.insert(task.id.clone(), (task.window_from_ms, deadline));
+        drop(deadlines);
+        now >= deadline
+    }
+
+    fn forget_deadlines(&self, active: &[Task]) {
+        self.deadlines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|id, _| active.iter().any(|task| task.id == *id));
+    }
+
+    fn now(&self) -> i64 {
+        unix_ms(&*self.clock)
+    }
+}
+
+impl Order {
+    fn new(client: &str, key: &str, content: [&str; 3]) -> Answered<Self> {
+        let violation = || Refusal::new(DenyCode::DENY_CODE_PROTOCOL_VIOLATION);
+        let key_fits = (1..=MAX_IDEMPOTENCY_KEY_CHARS).contains(&key.len())
+            && key.bytes().all(|byte| byte.is_ascii_graphic());
+        let text = content[2];
+        if !key_fits || text.len() > MAX_TASK_TEXT_BYTES {
+            return Err(violation());
+        }
+        let mut digest = Sha256::new();
+        for part in content {
+            digest.update(part.len().to_be_bytes());
+            digest.update(part);
+        }
+        Ok(Self {
+            client: client.to_owned(),
+            key: key.to_owned(),
+            digest: digest.finalize().into(),
+            prompt: Prompt::new(text).ok_or_else(violation)?,
+        })
+    }
+
+    fn call(&self, task: &str, request: String, session: Option<i64>, now: i64) -> Call {
+        Call {
+            client: self.client.clone(),
+            key: self.key.clone(),
+            digest: self.digest,
+            task: task.to_owned(),
+            request,
+            session,
+            begun_at_ms: now,
+            answered_at_ms: None,
+        }
+    }
+}
+
+fn uncertain(error: T3Error) -> Refusal {
+    warn!(%error, "a message may or may not have arrived");
+    Refusal::UNAVAILABLE
+}
+
+fn title(task: &str) -> String {
+    format!("Assistant task {task}")
+}
+
+#[cfg(test)]
+mod tests;

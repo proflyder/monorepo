@@ -6669,7 +6669,37 @@ dependencies = [
 name = "t3-adapter"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "axum",
+ "backon",
+ "buffa",
+ "clap",
+ "data-encoding",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "home-http",
+ "home-runtime",
+ "home-secret",
+ "home-sqlite",
+ "home-telemetry",
+ "home-tls",
  "hub-protocol",
+ "hub-testing",
+ "jiff 0.2.41",
+ "prometheus-client",
+ "rand 0.10.3",
+ "reqwest",
+ "rusqlite",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
