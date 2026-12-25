@@ -15,6 +15,8 @@ internal sealed interface PushMessage {
 
     data class Sync(val signal: SyncSignal.Changed) : PushMessage
 
+    data class Agent(val signal: AgentSignal) : PushMessage
+
     data class Notify(
         val title: String,
         val body: String,
@@ -49,6 +51,7 @@ internal object PushPayloads {
         val type = data[KEY_TYPE]?.trim()
         if (type == TYPE_FIND) return find(data)
         if (type == TYPE_SYNC) return sync(data)
+        if (type == AgentSignals.TYPE) return AgentSignals.decode(data)?.let(PushMessage::Agent)
         val title = PlainText.firstLine(firstNonBlank(data[KEY_TITLE], notificationTitle)).take(MAX_TITLE_CHARS)
         val body = PlainText.lines(firstNonBlank(data[KEY_BODY], notificationBody)).take(MAX_BODY_CHARS)
         if (title.isEmpty() || body.isEmpty()) return null
