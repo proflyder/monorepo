@@ -96,13 +96,17 @@ internal class TestPeer(
     }
 
     private fun session(socket: SSLSocket) = socket.use {
-        it.sslParameters = it.sslParameters.apply {
+        shakeHands(it)
+        val exporter = Conscrypt.exportKeyingMaterial(it, HubContract.CHANNEL_EXPORTER_LABEL, null, HubContract.EXPORTER_BYTES)
+        PeerSession(it, exporter).also(sessions::add).serve()
+    }
+
+    private fun shakeHands(socket: SSLSocket) {
+        socket.sslParameters = socket.sslParameters.apply {
             protocols = arrayOf(setup.protocol)
             applicationProtocols = arrayOf(setup.alpn)
         }
-        it.startHandshake()
-        val exporter = Conscrypt.exportKeyingMaterial(it, HubContract.CHANNEL_EXPORTER_LABEL, null, HubContract.EXPORTER_BYTES)
-        PeerSession(it, exporter).also(sessions::add).serve()
+        socket.startHandshake()
     }
 }
 

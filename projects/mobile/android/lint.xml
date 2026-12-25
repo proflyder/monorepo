@@ -2,6 +2,9 @@
 <lint>
     <issue id="all" severity="error" />
     <issue id="HardcodedText" severity="error" />
+    <issue id="CustomX509TrustManager">
+        <ignore regexp="core/hub/src/main/kotlin/dev/proflyder/home/core/hub/PinnedKeys\.kt" />
+    </issue>
     <issue id="Overdraw">
         <ignore regexp="features/settings/impl/src/main/res/layout/item_notification_history\.xml" />
         <ignore regexp="features/vpn/impl/src/main/res/layout/vpn_route_banner\.xml" />

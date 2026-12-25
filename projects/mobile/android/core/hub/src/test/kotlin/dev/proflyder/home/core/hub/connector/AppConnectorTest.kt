@@ -135,12 +135,14 @@ class AppConnectorTest {
     @Test
     fun connectionsAboveTheLimitAreResetAndAFreedPlaceIsUsedAgain() = connected { first ->
         ping(first)
-        val second = dialled().also(::ping)
+        dialled().use(::assertNoPlaceBeside)
+        eventually { dialled().use { runCatching { ping(it) }.isSuccess } }
+    }
+
+    private fun assertNoPlaceBeside(second: Socket) {
+        ping(second)
         dialled().use(::assertEnded)
         assertEquals("TOO_MANY", events.log.last())
-
-        second.close()
-        eventually { dialled().use { runCatching { ping(it) }.isSuccess } }
     }
 
     @Test

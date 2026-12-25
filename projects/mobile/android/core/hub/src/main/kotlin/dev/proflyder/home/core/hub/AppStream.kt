@@ -14,7 +14,7 @@ interface AppStream : Closeable {
     fun abort()
 
     companion object {
-        internal suspend fun over(channel: HubChannel, appId: String): HubResult<AppStream> {
+        internal suspend fun over(channel: FramedHubChannel, appId: String): HubResult<AppStream> {
             val opened = channel.request { setOpenApp(OpenApp.newBuilder().setAppId(appId)) }.then(::opened)
             if (opened !is HubResult.Success) channel.stream.abort()
             return opened.map { OpenedAppStream(channel.stream, it) }

@@ -11,14 +11,28 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-class HubChannel internal constructor(internal val stream: SecureStream) : Closeable by stream {
+interface HubChannel {
+    val exporter: ByteArray
+
+    val nodeKeySpki: ByteArray
+
+    suspend fun request(timeout: Duration = REPLY_TIMEOUT, fill: ClientFrame.Builder.() -> Unit): HubResult<GuardFrame>
+
+    companion object {
+        val REPLY_TIMEOUT: Duration = 10.seconds
+    }
+}
+
+internal class FramedHubChannel(val stream: SecureStream) : HubChannel, Closeable by stream {
     private val frames = FrameStream(stream.input, stream.output)
     private val turn = Mutex()
     private var lastRequest = 0L
 
-    val exporter: ByteArray get() = stream.exporter.copyOf()
+    override val exporter: ByteArray get() = stream.exporter.copyOf()
 
-    suspend fun request(timeout: Duration = REPLY_TIMEOUT, fill: ClientFrame.Builder.() -> Unit): HubResult<GuardFrame> =
+    override val nodeKeySpki: ByteArray get() = stream.nodeKeySpki.copyOf()
+
+    override suspend fun request(timeout: Duration, fill: ClientFrame.Builder.() -> Unit): HubResult<GuardFrame> =
         turn.withLock { exchange(nextFrame(fill), timeout) }
 
     private fun nextFrame(fill: ClientFrame.Builder.() -> Unit): ClientFrame {
@@ -71,7 +85,6 @@ class HubChannel internal constructor(internal val stream: SecureStream) : Close
     }
 
     private companion object {
-        val REPLY_TIMEOUT = 10.seconds
         val versions = HubContract.CHANNEL_VERSIONS.run { min..max }
     }
 }
