@@ -92,7 +92,7 @@ class NodeBoardTest {
         board.refresh(record.id)
         board.refresh(record.id)
 
-        assertEquals(2, gateway.calls.count { it == "close t3" })
+        assertEquals(2, gateway.calls.count { it == "close $T3_APP_ID" })
     }
 
     @Test
@@ -114,7 +114,7 @@ class NodeBoardTest {
         board.approve(record.id, order(GrantAction.GRANT_ACTION_OPEN), noSigner)
 
         assertEquals(setOf(key), harness.sessions.state.value.keys)
-        assertEquals(1, gateway.calls.count { it == "close t3" })
+        assertEquals(1, gateway.calls.count { it == "close $T3_APP_ID" })
     }
 
     @Test
@@ -132,7 +132,7 @@ class NodeBoardTest {
 
         assertTrue(board.closeAllOwnAccess())
         assertTrue(harness.sessions.state.value.isEmpty())
-        assertTrue("close t3" in gateway.calls)
+        assertTrue("close $T3_APP_ID" in gateway.calls)
     }
 
     @Test
