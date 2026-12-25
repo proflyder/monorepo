@@ -19,6 +19,7 @@ import dev.proflyder.home.core.model.AppLogger
 import dev.proflyder.home.core.model.info
 import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.nodes.data.NodeStore
+import dev.proflyder.home.feature.nodes.data.StoredNodes
 import dev.proflyder.home.feature.nodes.hub.answer
 import dev.proflyder.home.feature.nodes.hub.outOfProtocol
 import dev.proflyder.home.feature.nodes.hub.plainName
@@ -35,8 +36,6 @@ import dev.zacsweers.metro.SingleIn
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -66,25 +65,29 @@ internal class Enroller(
 
     fun support(): PhoneSupport = keys.support()
 
-    suspend fun known(nodeId: String): NodeRecord? = records().firstOrNull { it.id == nodeId }
+    suspend fun known(nodeId: String): NodeRecord? = withContext(io) { store.stored()?.let { usable(it, nodeId) } }
 
-    suspend fun deleteUnusedKeys() = turn.withLock { withContext(io) { sweep(records()) } }
+    suspend fun deleteUnusedKeys() = turn.withLock { withContext(io) { store.stored()?.let(::sweep) ?: Unit } }
 
     suspend fun enrol(invite: Invite, onCode: (String) -> Unit): EnrolOutcome = turn.withLock {
         withContext(io) { enrolOnce(invite, onCode) }
     }
 
     private suspend fun enrolOnce(invite: Invite, onCode: (String) -> Unit): EnrolOutcome {
-        val records = records()
-        sweep(records)
-        val existing = records.firstOrNull { it.id == invite.node.id }
-        val outcome = existing?.let { replaceApprovalKey(invite, it, onCode) } ?: enrolNew(invite, records, onCode)
+        val stored = store.stored() ?: return EnrolOutcome.NotSaved
+        sweep(stored)
+        val existing = usable(stored, invite.node.id)
+        val outcome = existing?.let { replaceApprovalKey(invite, it, onCode) } ?: enrolNew(invite, stored, onCode)
         logger.info(TAG, "Enrolment ended: ${outcome::class.simpleName}")
         return outcome
     }
 
-    private suspend fun enrolNew(invite: Invite, records: List<NodeRecord>, onCode: (String) -> Unit): EnrolOutcome {
-        val host = LoopbackPlan.freeHost(records) ?: return EnrolOutcome.TooManyNodes
+    private fun usable(stored: StoredNodes, nodeId: String): NodeRecord? =
+        stored.records.firstOrNull { it.id == nodeId && keys.channel(it.channelAlias) != null }
+
+    private suspend fun enrolNew(invite: Invite, stored: StoredNodes, onCode: (String) -> Unit): EnrolOutcome {
+        val previous = stored.records.firstOrNull { it.id == invite.node.id }
+        val host = previous?.hostNumber ?: LoopbackPlan.host(stored.nextHost) ?: return EnrolOutcome.TooManyNodes
         val challenge = Enrolment.attestationChallenge(invite.secret)
         val channelKey = keys.createChannelKey(challenge) ?: return EnrolOutcome.NoKeys
         val approvalKey = keys.createApprovalKey(challenge) ?: return dropping(EnrolOutcome.NoKeys, channelKey)
@@ -96,7 +99,7 @@ internal class Enroller(
                 .then { checked(it, channelKey) }
         }
         if (answer !is HubResult.Success) return dropping(refused(answer), channelKey, approvalKey)
-        return saved(recordOf(invite, answer.value, NewNode(host, channelKey.alias, approvalKey.alias)))
+        return saved(recordOf(invite, answer.value, NewNode(host, previous?.ports.orEmpty(), channelKey.alias, approvalKey.alias)))
     }
 
     private suspend fun replaceApprovalKey(invite: Invite, record: NodeRecord, onCode: (String) -> Unit): EnrolOutcome {
@@ -128,7 +131,7 @@ internal class Enroller(
         name = plainName(enrolled.nodeName).ifEmpty { invite.node.id.take(SHORT_ID) },
         clientId = enrolled.clientId,
         role = enrolled.role.name,
-        ports = LoopbackPlan.ports(emptyMap(), enrolled.appIdsList),
+        ports = LoopbackPlan.ports(place.ports, enrolled.appIdsList),
         hostNumber = place.hostNumber,
         channelAlias = place.channelAlias,
         approvalAlias = place.approvalAlias,
@@ -146,11 +149,17 @@ internal class Enroller(
         return outcome
     }
 
-    private fun sweep(records: List<NodeRecord>) = keys.deleteAllExcept(records.flatMap { it.aliases }.toSet())
+    private fun sweep(stored: StoredNodes) {
+        val named = stored.records.flatMap { it.aliases }.toSet()
+        if (named.isNotEmpty()) keys.deleteAllExcept(named)
+    }
 
-    private suspend fun records(): List<NodeRecord> = store.records.filterNotNull().first()
-
-    private class NewNode(val hostNumber: Int, val channelAlias: String, val approvalAlias: String)
+    private class NewNode(
+        val hostNumber: Int,
+        val ports: Map<String, Int>,
+        val channelAlias: String,
+        val approvalAlias: String,
+    )
 
     private companion object {
         const val TAG = "Enroller"

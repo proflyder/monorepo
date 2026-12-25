@@ -17,6 +17,7 @@ object PortablePreferences {
     const val VERSION = 1
 
     val deviceBound: Set<String> = setOf(
+        "nodes_next_host",
         "nodes_records",
         "push_token",
         "push_registered_at",

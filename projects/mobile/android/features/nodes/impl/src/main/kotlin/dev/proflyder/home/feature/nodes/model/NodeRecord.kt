@@ -42,10 +42,10 @@ internal object LoopbackPlan {
     private val HOSTS = 2..254
     private const val FIRST_PORT = 42_100
 
-    fun freeHost(taken: Collection<NodeRecord>): Int? {
-        val used = taken.map { it.hostNumber }.toSet()
-        return HOSTS.firstOrNull { it !in used }
-    }
+    fun host(next: Int): Int? = next.takeIf { it in HOSTS }
+
+    fun nextHost(saved: Int?, records: List<NodeRecord>): Int =
+        maxOf(HOSTS.first, saved ?: 0, records.maxOfOrNull { it.hostNumber + 1 } ?: 0)
 
     fun ports(current: Map<String, Int>, appIds: List<String>): Map<String, Int> =
         appIds.fold(current) { ports, appId -> if (appId in ports) ports else ports + (appId to freePort(ports)) }
