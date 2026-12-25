@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 PACKAGE_VERSION = "0.1.0"
 
 LIB_DEPS = [
+    "//packages/rust/home-app-auth:home_app_auth",
     "//packages/rust/home-config:home_config",
     "//packages/rust/home-http:home_http",
     "//packages/rust/home-probe:home_probe",
@@ -58,7 +59,10 @@ rust_test(
     crate = ":phone_push_lib",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = LIB_DEPS + ["@crates//:tempfile"],
+    deps = LIB_DEPS + [
+        "@crates//:rand",
+        "@crates//:tempfile",
+    ],
 )
 
 rust_test(
@@ -84,6 +88,47 @@ rust_test(
     deps = LIB_DEPS + [":phone_push_lib"],
 )
 
+rust_test(
+    name = "signal_api_tests",
+    size = "small",
+    srcs = [
+        "tests/signal_api.rs",
+        "tests/support/mod.rs",
+    ],
+    compile_data = ["testdata/service-account.pem"],
+    crate_root = "tests/signal_api.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = LIB_DEPS + [":phone_push_lib"],
+)
+
+ANDROID_PUSH = "projects/mobile/android/features/push"
+
+rust_test(
+    name = "signal_contract_tests",
+    size = "small",
+    srcs = [
+        "tests/signal_contract.rs",
+        "tests/support/mod.rs",
+    ],
+    compile_data = ["testdata/service-account.pem"],
+    crate_root = "tests/signal_contract.rs",
+    data = [
+        "//%s/api:src/main/kotlin/dev/proflyder/home/feature/push/AgentSignal.kt" % ANDROID_PUSH,
+        "//%s/impl:src/main/kotlin/dev/proflyder/home/feature/push/AgentSignals.kt" % ANDROID_PUSH,
+    ],
+    edition = "2024",
+    env = {"ANDROID_PUSH_FEATURE": ANDROID_PUSH},
+    lint_config = ":workspace_lints",
+    deps = LIB_DEPS + [
+        ":phone_push_lib",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "@crates//:regex",
+    ],
+)
+
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",
@@ -98,6 +143,8 @@ rustfmt_test(
         ":phone-push",
         ":api_tests",
         ":sender_tests",
+        ":signal_api_tests",
+        ":signal_contract_tests",
     ],
 )
 
@@ -109,5 +156,7 @@ rust_clippy_test(
         ":phone-push",
         ":api_tests",
         ":sender_tests",
+        ":signal_api_tests",
+        ":signal_contract_tests",
     ],
 )

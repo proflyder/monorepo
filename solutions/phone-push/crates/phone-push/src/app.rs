@@ -2,7 +2,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use axum::Router;
 use home_runtime::{Supervisor, shutdown_signal};
+use home_secret::Token;
 use home_telemetry::TelemetryBuilder;
 use tokio::net::TcpListener;
 
@@ -11,6 +13,7 @@ use crate::config::Config;
 use crate::devices::Registry;
 use crate::fcm::Sender;
 use crate::history::HistoryClient;
+use crate::signal_api;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -50,13 +53,17 @@ pub async fn run() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?,
     );
 
-    let router = api::router(PushState {
+    let state = PushState {
         sender,
         registry,
         history,
         token: config.token.clone(),
-    })
-    .merge(crate::health::router());
+    };
+    let agent_signals = config.agent_signal_token.clone();
+    if agent_signals.is_none() {
+        tracing::warn!("no separate token for agent signals, their route is off");
+    }
+    let router = service_router(state, agent_signals);
 
     let listener = TcpListener::bind(&config.listen)
         .await
@@ -89,6 +96,15 @@ pub async fn run() -> anyhow::Result<()> {
     serve_result.context("serve")?;
     tracing::info!(event = "stopped", "phone-push stopped");
     Ok(())
+}
+
+pub fn service_router(state: PushState, agent_signals: Option<Token>) -> Router {
+    let signals = agent_signals.map_or_else(Router::new, |token| {
+        signal_api::router(state.clone(), token)
+    });
+    api::router(state)
+        .merge(crate::health::router())
+        .merge(signals)
 }
 
 pub async fn healthcheck_exit() -> ExitCode {

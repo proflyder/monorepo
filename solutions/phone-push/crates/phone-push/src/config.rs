@@ -13,6 +13,7 @@ pub const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging"
 pub struct Config {
     pub listen: String,
     pub token: Token,
+    pub agent_signal_token: Option<Token>,
     pub scheduler_url: String,
     pub scheduler_token: Token,
     pub service_account: String,
@@ -26,6 +27,7 @@ impl std::fmt::Debug for Config {
         formatter
             .debug_struct("Config")
             .field("listen", &self.listen)
+            .field("agent_signals", &self.agent_signal_token.is_some())
             .field("scheduler_url", &self.scheduler_url)
             .field("token_url", &self.token_url)
             .field("fcm_url", &self.fcm_url)
@@ -66,6 +68,7 @@ impl Config {
         let token_url =
             value(getenv, "PUSH_TOKEN_URL").unwrap_or_else(|| DEFAULT_TOKEN_URL.to_owned());
         let fcm_url = value(getenv, "PUSH_FCM_URL").unwrap_or_else(|| DEFAULT_FCM_URL.to_owned());
+        let agent_signal_token = agent_signal_token(read_file, getenv, &token);
         let timeout = match value(getenv, "PUSH_TIMEOUT") {
             None => DEFAULT_TIMEOUT,
             Some(raw) => home_config::parse_go_duration(&raw)
@@ -78,6 +81,7 @@ impl Config {
         Ok(Self {
             listen,
             token,
+            agent_signal_token,
             scheduler_url: scheduler_url.trim_end_matches('/').to_owned(),
             scheduler_token,
             service_account,
@@ -86,6 +90,16 @@ impl Config {
             timeout,
         })
     }
+}
+
+fn agent_signal_token(
+    read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
+    getenv: &dyn Fn(&str) -> Option<String>,
+    service_token: &Token,
+) -> Option<Token> {
+    secret(read_file, getenv, "PUSH_AGENT_SIGNAL_TOKEN_FILE", true)
+        .ok()
+        .filter(|token| !service_token.ct_eq(token.expose()))
 }
 
 fn value(getenv: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
@@ -144,6 +158,35 @@ mod tests {
         assert_eq!(config.timeout, DEFAULT_TIMEOUT);
         assert_eq!(config.service_account, "{\"project_id\":\"example\"}");
         assert!(format!("{config:?}").find("secret").is_none());
+    }
+
+    #[test]
+    fn agent_signals_need_a_token_of_their_own() {
+        let complete = [
+            ("PUSH_SERVICE_TOKEN_FILE", "/token"),
+            ("PUSH_SCHEDULER_URL", "http://scheduler:8098/"),
+            ("PUSH_SCHEDULER_SERVICE_TOKEN_FILE", "/scheduler"),
+            ("PUSH_FCM_SERVICE_ACCOUNT_FILE", "/sa"),
+        ];
+        let read = |path: &str| match path {
+            "/signals" => Ok(b"relay-token\n".to_vec()),
+            "/blank" => Ok(b" \n".to_vec()),
+            "/absent" => Err(std::io::ErrorKind::NotFound.into()),
+            other => read(other),
+        };
+        let signals = |file| {
+            let pairs: Vec<_> = complete
+                .into_iter()
+                .chain([("PUSH_AGENT_SIGNAL_TOKEN_FILE", file)])
+                .collect();
+            Config::load_from(&env(&pairs), &read)
+                .expect("the service starts in any case")
+                .agent_signal_token
+        };
+        assert!(signals("/signals").is_some_and(|token| token.ct_eq("relay-token")));
+        for file in ["", "/absent", "/blank", "/token"] {
+            assert!(signals(file).is_none(), "{file}");
+        }
     }
 
     #[test]
