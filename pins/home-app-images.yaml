@@ -20,11 +20,11 @@ data:
   HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.745@sha256:19cc64bb43aa61765aeb7ce28e1f335afc4eea37ed5ae9f4a2d0d0f1a2f33a6a" # {"$imagepolicy": "flux-system:health-exporter"}
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
-  HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy:1.0.744@sha256:e29e716c82681914b2b54350a86dac9b2e00a9d5d782b49b82fbd15714f437c6" # {"$imagepolicy": "flux-system:home-deploy"}
+  HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy:1.0.745@sha256:5f562d9a84b6487fbb4247238782f525be6e866893045288158dae33627e7617" # {"$imagepolicy": "flux-system:home-deploy"}
   INTERCOM_IMAGE: "ghcr.io/proflyder/intercom:1.0.745@sha256:d4f2aed81b620168365b229d0448aa65c59504df5a5969f492d5138c390b6400" # {"$imagepolicy": "flux-system:intercom"}
   MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway:1.0.745@sha256:3087a0b4b8c7cdfcef8f2deaf2936432e9b9e1e250571ac3a9ef6d7b18f7116f" # {"$imagepolicy": "flux-system:mcp-gateway"}
   PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push:1.0.745@sha256:f22dbbbbd2c4a3fc13a7b9b01d81d688a16f7d86b46eac13a8cb844254b56b03" # {"$imagepolicy": "flux-system:phone-push"}
-  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler:1.0.744@sha256:d264708501612766baf6166d61759f0b2d9d20ce7998aca365abe2a8be9d41f8" # {"$imagepolicy": "flux-system:scheduler"}
+  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler:1.0.745@sha256:86d8ed19c0d5dd50c748b7eb2203682d0d4797f3a4fea7be78558f23da0fc63d" # {"$imagepolicy": "flux-system:scheduler"}
   SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway:1.0.745@sha256:660b296a3429a2f70f4fe03a640c0592ccb92dbbca5cee1abe8cb27e4d8995db" # {"$imagepolicy": "flux-system:secrets-gateway"}
   VOICE_PROXY_IMAGE: "ghcr.io/proflyder/voice-proxy:1.0.745@sha256:873d40ddb975e66a9f792582b143493fc92a444ba16e64f49306f791e9e0900d" # {"$imagepolicy": "flux-system:voice-proxy"}
   WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant:1.0.745@sha256:ec8b6f5428ec7dd32f3a9dc1691feee94017fe15d66aa25e605d55dac112f43d" # {"$imagepolicy": "flux-system:wakegrant"}
