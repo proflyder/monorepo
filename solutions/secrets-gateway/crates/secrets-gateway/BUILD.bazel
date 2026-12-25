@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 PACKAGE_VERSION = "0.1.0"
 
 LIB_DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
     "//packages/rust/home-app-auth:home_app_auth",
     "//packages/rust/home-config:home_config",
     "//packages/rust/home-http:home_http",
@@ -29,7 +30,6 @@ LIB_DEPS = [
     "@crates//:tokio",
     "@crates//:tokio-util",
     "@crates//:tracing",
-    "@crates//:x509-parser",
 ]
 
 rust_library(
@@ -69,8 +69,9 @@ rust_test(
     size = "small",
     srcs = ["tests/gateway.rs"],
     compile_data = [
+        "//packages/rust/android-attestation:test_chains",
         "//projects/home/kubernetes/secrets-gateway:deploy_templates",
-    ] + glob(["tests/fixtures/attestation/**"]),
+    ],
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = LIB_DEPS + [
@@ -78,6 +79,7 @@ rust_test(
         "@crates//:http-body-util",
         "@crates//:tempfile",
         "@crates//:tower",
+        "@crates//:x509-parser",
     ],
 )
 

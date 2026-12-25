@@ -3,6 +3,9 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 package(default_visibility = ["//visibility:public"])
 
 _ALL_TARGETS = [
+    "//packages/rust/android-attestation:android_attestation",
+    "//packages/rust/android-attestation:policy_tests",
+    "//packages/rust/android-attestation:unit_tests",
     "//packages/rust/bb-targets:bb_targets",
     "//packages/rust/bb-targets:unit_tests",
     "//packages/rust/home-actor:home_actor",

@@ -175,7 +175,7 @@ device path
   that leaves drops only the handler, so a change is never left unrecorded.
 - A lost `check-and-set` race rereads the metadata, so `currentVersion` in the
   `409` is the version to retry with.
-- The attestation fixtures come from `tests/fixtures/attestation/generate.py`.
+- The attestation fixtures come from `packages/rust/android-attestation/testdata/generate.py`.
 - A revocation is recorded first and its marker cleared after. If clearing fails,
   the next poll tries again without a second push.
 
