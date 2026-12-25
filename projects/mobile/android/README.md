@@ -1012,6 +1012,10 @@ loopback connector and the screens.
   Android answers only for connections inside the own VPN, so the connector holds
   `VpnHold` for the whole grant, at home too. No answer is a refusal, and the
   socket is reset before a byte is read.
+- **App ids** follow the guard configuration of a node: `t3-owner` is the
+  instance the stock app opens, `t3-assistant` takes only assistant grants. The
+  owner's `NodeStatus` does not list the assistant app, so its id is fixed in
+  `StockApps.kt`.
 - **Closing.** *Close access* stops the connector at once and then tells the
   machine. If the machine does not confirm, the page says so and the request is
   repeated on the next connection while the process lives; the grant also ends by
@@ -1024,9 +1028,9 @@ loopback connector and the screens.
   text. The link is taken out of the intent at once and is never in saved state.
 - **Signals.** FCM data `type=agent_signal`, `v=1`, `kind` (`finished`, `failed`,
   `needs_approval`, `needs_answer`, `resolved`), `node_id`, `ref` and
-  `occurred_at` (ms). The text is local, the name comes from the phone, a signal
-  of an unknown machine is dropped and `resolved` removes the notification with
-  the same `ref`.
+  `occurred_at_unix_ms`, named as in the signal of `hub-relay`. The text is
+  local, the name comes from the phone, a signal of an unknown machine is dropped
+  and `resolved` removes the notification with the same `ref`.
 - When the app side of a stream ends, the TLS socket is aborted without
   `close_notify`; the guard sees a reset, which is expected.
 

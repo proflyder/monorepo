@@ -16,6 +16,7 @@ import dev.proflyder.home.feature.nodes.NodeDestination
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.access.NodeBoard
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
+import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
 import dev.proflyder.home.feature.nodes.connector.SessionKey
@@ -188,10 +189,10 @@ internal class NodeViewModel(
         order(NodeWork.OPENING, GrantOrder(action, clientId, app.id, seconds))
     }
 
-    private fun openForClient(clientId: String) {
-        val app = currentState.app ?: return
-        order(NodeWork.FOR_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, app.id, currentState.assistantSeconds))
-    }
+    private fun openForClient(clientId: String) = order(
+        NodeWork.FOR_CLIENT,
+        GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, ASSISTANT_APP_ID, currentState.assistantSeconds),
+    )
 
     private fun closeForClient(intent: NodeIntent.CloseForClient) =
         order(NodeWork.CLOSING_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_CLOSE, intent.clientId, intent.appId))

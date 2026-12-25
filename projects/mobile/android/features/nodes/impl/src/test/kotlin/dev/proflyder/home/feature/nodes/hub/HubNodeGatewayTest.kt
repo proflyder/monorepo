@@ -49,7 +49,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HubNodeGatewayTest {
     private val record = NodeFixtures.record()
-    private val order = GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, "t3", HOUR)
+    private val order = GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, "t3-owner", HOUR)
     private val keys = FakeNodeKeys()
     private val clock = FakeClock(elapsedNanos = 5)
     private val asked = mutableListOf<ApprovalAsk>()
@@ -67,7 +67,7 @@ class HubNodeGatewayTest {
         val reading = (gateway.read(record) as HubResult.Success).value
 
         assertEquals("studio", reading.name)
-        assertEquals(listOf("t3"), reading.apps.map { it.id })
+        assertEquals(listOf("t3-owner"), reading.apps.map { it.id })
         assertTrue(reading.apps.single().isRunning)
         assertEquals(60 * NodeFixtures.SECOND_NANOS + 5, reading.grants.single().deadlineNanos)
         assertEquals(record.id, hub.nodes.single().id)
@@ -92,10 +92,10 @@ class HubNodeGatewayTest {
         val page = (gateway.history(record, 40) as HubResult.Success).value
         assertEquals(30L, page.nextBefore)
         assertEquals(DenyCode.DENY_CODE_LOCKED, page.lines.single().denial)
-        assertEquals(HubResult.Success(Unit), gateway.closeOwnGrant(record, "t3"))
+        assertEquals(HubResult.Success(Unit), gateway.closeOwnGrant(record, "t3-owner"))
         assertEquals(HubResult.Success(Unit), gateway.lock(record))
         assertEquals(40L, hub.requests[1].listHistory.beforeSequence)
-        assertEquals("t3", hub.requests[2].closeGrant.appId)
+        assertEquals("t3-owner", hub.requests[2].closeGrant.appId)
     }
 
     @Test
@@ -105,7 +105,7 @@ class HubNodeGatewayTest {
         assertEquals(outOfProtocol(), confused.read(record))
         assertEquals(outOfProtocol(), confused.clients(record))
         assertEquals(outOfProtocol(), confused.history(record, 0))
-        assertEquals(outOfProtocol(), confused.closeOwnGrant(record, "t3"))
+        assertEquals(outOfProtocol(), confused.closeOwnGrant(record, "t3-owner"))
         assertEquals(outOfProtocol(), confused.approve(record, order, signs))
         assertTrue(asked.isEmpty())
     }
@@ -123,7 +123,7 @@ class HubNodeGatewayTest {
         val result = gateway.approve(record, order, signs)
 
         val grant = ((result as HubResult.Success).value as Approval.Accepted).grant
-        assertEquals("t3", grant?.appId)
+        assertEquals("t3-owner", grant?.appId)
         val envelope = hub.requests.last().approval
         assertEquals(HubContract.GRANT_PAYLOAD_TYPE, envelope.payloadType)
         assertArrayEquals(byteArrayOf(9), envelope.ecdsaP256Der.toByteArray())
@@ -201,7 +201,7 @@ class HubNodeGatewayTest {
 
     @Test
     fun closingAndRemovingAClientNeedNoGrantInTheAnswer() = runTest {
-        val close = GrantOrder(GrantAction.GRANT_ACTION_CLOSE, record.clientId, "t3")
+        val close = GrantOrder(GrantAction.GRANT_ACTION_CLOSE, record.clientId, "t3-owner")
         val revoke = GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, record.clientId)
 
         assertEquals(HubResult.Success(Approval.Accepted(null)), gateway.approve(record, close, signs))
@@ -241,11 +241,11 @@ class HubNodeGatewayTest {
         .setNodeId(record.id)
         .setNodeName("studio")
         .setRole(Role.ROLE_OWNER)
-        .addApps(AppStatus.newBuilder().setAppId("t3").setState(AppState.APP_STATE_RUNNING).setMaxDurationS(HOUR))
+        .addApps(AppStatus.newBuilder().setAppId("t3-owner").setState(AppState.APP_STATE_RUNNING).setMaxDurationS(HOUR))
         .addApps(AppStatus.newBuilder().setAppId("../etc"))
 
     private fun grant(seconds: Int): Grant.Builder =
-        Grant.newBuilder().setClientId(record.clientId).setAppId("t3").setRole(Role.ROLE_OWNER).setRemainingS(seconds)
+        Grant.newBuilder().setClientId(record.clientId).setAppId("t3-owner").setRole(Role.ROLE_OWNER).setRemainingS(seconds)
 
     private fun client(): EnrolledClient.Builder =
         EnrolledClient.newBuilder().setClientId(NodeFixtures.ASSISTANT_ID).setName("assistant").setRole(Role.ROLE_ASSISTANT)

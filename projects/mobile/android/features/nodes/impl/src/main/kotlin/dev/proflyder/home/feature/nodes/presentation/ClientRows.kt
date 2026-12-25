@@ -57,12 +57,9 @@ internal class ClientRows(private val texts: NodeTexts) {
     }
 
     private fun assistantRows(client: NodeClient, state: NodeUiState): List<Row> {
-        val apps = state.node?.apps.orEmpty()
-        val appOptions = apps.map { ChoiceOption(texts.app(it.id), NodeIntent.ChooseApp(it.id)) }
         val timeOptions = GrantTimes.ASSISTANT.map { ChoiceOption(texts.duration(it.seconds), NodeIntent.ChooseAssistantTime(it)) }
-        return listOfNotNull(
+        return listOf(
             NodeRow.Note("assistant-note", texts.text(R.string.nodes_assistant_note)),
-            NodeRow.Choice("assistant-app", appOptions, apps.indexOf(state.app)).takeIf { apps.size > 1 },
             NodeRow.Choice("assistant-time", timeOptions, GrantTimes.ASSISTANT.indexOf(state.assistantSeconds)),
             NodeRow.Button(
                 key = "assistant-open",
@@ -70,7 +67,6 @@ internal class ClientRows(private val texts: NodeTexts) {
                 kind = ButtonKind.SIDE,
                 intent = NodeIntent.OpenForClient(client.id),
                 isBusy = state.work == NodeWork.FOR_CLIENT,
-                isEnabled = state.app != null,
             ),
         )
     }

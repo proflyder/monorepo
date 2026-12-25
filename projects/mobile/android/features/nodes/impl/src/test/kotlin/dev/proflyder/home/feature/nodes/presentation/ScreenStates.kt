@@ -11,6 +11,7 @@ import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
+import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
 import dev.proflyder.home.feature.nodes.identity.ApprovalKeyState
@@ -28,7 +29,7 @@ internal object ScreenStates {
     private val granted = NodeFixtures.reading(
         grants = listOf(
             NodeFixtures.grant(HOUR * 3 / 2),
-            NodeFixtures.grant(6 * 24 * HOUR, NodeFixtures.ASSISTANT_ID, role = Role.ROLE_ASSISTANT),
+            NodeFixtures.grant(6 * 24 * HOUR, NodeFixtures.ASSISTANT_ID, ASSISTANT_APP_ID, Role.ROLE_ASSISTANT),
         ),
     )
 

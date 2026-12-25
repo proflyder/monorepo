@@ -17,7 +17,7 @@ class NodeRecordTest {
 
         assertEquals("127.0.0.2", first.loopbackHost)
         assertEquals("127.0.0.3", second.loopbackHost)
-        assertTrue(checkNotNull(second.loopback("t3")).address.isLoopbackAddress)
+        assertTrue(checkNotNull(second.loopback("t3-owner")).address.isLoopbackAddress)
     }
 
     @Test
@@ -30,10 +30,10 @@ class NodeRecordTest {
 
     @Test
     fun portsStayWhenAppsAppearOrLeave() {
-        val first = LoopbackPlan.ports(emptyMap(), listOf("t3", "terminal"))
-        val later = LoopbackPlan.ports(first, listOf("editor", "t3"))
+        val first = LoopbackPlan.ports(emptyMap(), listOf("t3-owner", "terminal"))
+        val later = LoopbackPlan.ports(first, listOf("editor", "t3-owner"))
 
-        assertEquals(mapOf("t3" to 42_100, "terminal" to 42_101), first)
+        assertEquals(mapOf("t3-owner" to 42_100, "terminal" to 42_101), first)
         assertEquals(first + ("editor" to 42_102), later)
     }
 

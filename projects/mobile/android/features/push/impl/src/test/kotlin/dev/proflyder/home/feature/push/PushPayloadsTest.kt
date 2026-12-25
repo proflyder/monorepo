@@ -119,9 +119,9 @@ class PushPayloadsTest {
             "node_id" to "../" + NODE_ID.drop(3),
             "ref" to REF + "0",
             "ref" to REF.uppercase(),
-            "occurred_at" to "0",
-            "occurred_at" to "-1",
-            "occurred_at" to "soon",
+            "occurred_at_unix_ms" to "0",
+            "occurred_at_unix_ms" to "-1",
+            "occurred_at_unix_ms" to "soon",
         )
         damages.forEach { damage -> assertNull("$damage", agentSignal(damage)) }
         assertNull(PushPayloads.decode(mapOf("type" to "agent_signal"), "Title", "Body"))
@@ -134,7 +134,7 @@ class PushPayloadsTest {
             "kind" to AgentSignalKind.FINISHED.wire,
             "node_id" to NODE_ID,
             "ref" to REF,
-            "occurred_at" to "1766600000000",
+            "occurred_at_unix_ms" to "1766600000000",
         )
         return PushPayloads.decode(valid + changes, null, null)
     }

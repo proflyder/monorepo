@@ -137,7 +137,7 @@ class EnrolViewModelTest {
     }
 
     private fun enrolled(): Enrolled.Builder =
-        Enrolled.newBuilder().setClientId(NodeFixtures.clientId).setRole(Role.ROLE_OWNER).setNodeName("studio").addAppIds("t3")
+        Enrolled.newBuilder().setClientId(NodeFixtures.clientId).setRole(Role.ROLE_OWNER).setNodeName("studio").addAppIds("t3-owner")
 
     private suspend fun state(isReached: (EnrolUiState) -> Boolean): EnrolUiState =
         withTimeout(NodesHarness.LIMIT) { viewModel.state.first(isReached) }

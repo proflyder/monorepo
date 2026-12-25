@@ -43,7 +43,7 @@ class EnrollerTest {
 
         val record = store.records.value.orEmpty().single()
         assertEquals("studio", record.name)
-        assertEquals(mapOf("t3" to 42_100), record.ports)
+        assertEquals(mapOf("t3-owner" to 42_100), record.ports)
         assertEquals(setOf("nodes.channel.new", "nodes.approval.new1"), record.aliases)
         assertEquals(invite.relay, record.relay)
         assertTrue(keys.deleted.isEmpty())
@@ -161,6 +161,6 @@ class EnrollerTest {
         .setClientId(NodeFixtures.clientId)
         .setRole(Role.ROLE_OWNER)
         .setNodeName("studio")
-        .addAppIds("t3")
+        .addAppIds("t3-owner")
         .apply(enrolled)
 }

@@ -140,7 +140,7 @@ class NodeRowsTest {
     fun aClientOpensItsActionsAndThisPhoneIsMarked() {
         val shown = keys(ScreenStates.clients)
         val assistant = NodeFixtures.ASSISTANT_ID
-        assertTrue(shown.containsAll(listOf("assistant-time", "assistant-open", "close:$assistant:t3", "revoke:$assistant")))
+        assertTrue(shown.containsAll(listOf("assistant-time", "assistant-open", "close:$assistant:t3-assistant", "revoke:$assistant")))
         assertEquals("phone, this phone", entry(ScreenStates.clients, "client:${NodeFixtures.clientId}").title)
 
         val self = keys(ScreenStates.clients.copy(openedClient = NodeFixtures.clientId))
