@@ -11,7 +11,7 @@ use node_admin::activation::activate;
 use node_admin::agents::ProcessAgents;
 use node_admin::bundle::components;
 use node_admin::bundle::pack::{Inputs, pack};
-use node_admin::bundle::stage::{Source, verify};
+use node_admin::bundle::stage::{Source, listed, verify};
 use node_admin::config::NodeConfig;
 use node_admin::confinement;
 use node_admin::database::Databases;
@@ -50,6 +50,14 @@ impl Release {
     }
 }
 
+#[derive(Args)]
+struct Installation {
+    #[command(flatten)]
+    release: Release,
+    #[arg(long, help = "Directory with the files that `downloads` lists")]
+    downloads: PathBuf,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Switch {
     Enable,
@@ -65,32 +73,30 @@ enum DatabaseAction {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "Build a bundle from pinned downloads and local programs")]
+    #[command(about = "Build a bundle from local programs and the list of pinned components")]
     Pack {
         #[arg(long)]
         version: Version,
         #[arg(long)]
         components: PathBuf,
         #[arg(long)]
-        downloads: PathBuf,
-        #[arg(long)]
         programs: PathBuf,
         #[arg(long)]
         output: PathBuf,
     },
-    #[command(about = "List the pinned downloads of a bundle: name and URL")]
+    #[command(about = "List the files that an installation of a bundle needs: name and URL")]
     Downloads {
         #[arg(long)]
-        components: PathBuf,
+        bundle: PathBuf,
     },
     #[command(about = "Check name, digest and signed provenance of a bundle")]
     Verify(Release),
     #[command(about = "Install the first version")]
-    Install(Release),
+    Install(Installation),
     #[command(about = "Replace the version; the old one comes back when a check fails")]
     Update {
         #[command(flatten)]
-        release: Release,
+        installation: Installation,
         #[arg(long, help = "Stop running agents")]
         force: bool,
         #[arg(long)]
@@ -279,7 +285,6 @@ fn run(command: Command) -> anyhow::Result<bool> {
         Command::Pack {
             version,
             components,
-            downloads,
             programs,
             output,
         } => {
@@ -287,7 +292,6 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 &Inputs {
                     version,
                     components: &components::load(&components)?,
-                    downloads: &downloads,
                     programs: &programs,
                 },
                 &output,
@@ -295,8 +299,8 @@ fn run(command: Command) -> anyhow::Result<bool> {
             println!("{}", path.display());
             Ok(true)
         }
-        Command::Downloads { components } => {
-            for component in components::load(&components)? {
+        Command::Downloads { bundle } => {
+            for component in listed(&bundle)? {
                 println!("{} {}", component.name, component.url);
             }
             Ok(true)
@@ -306,15 +310,19 @@ fn run(command: Command) -> anyhow::Result<bool> {
             println!("version {version} is a release");
             Ok(true)
         }
-        Command::Install(release) => change(
+        Command::Install(installation) => change(
             |node, trust| {
-                let (version, created) = node.install(&release.source(), trust)?;
+                let (version, created) = node.install(
+                    &installation.release.source(),
+                    &installation.downloads,
+                    trust,
+                )?;
                 Ok(format!("{created}installed {version}"))
             },
             false,
         ),
         Command::Update {
-            release,
+            installation,
             force,
             allow_downgrade,
             drill,
@@ -326,7 +334,12 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 };
                 Ok(format!(
                     "updated to {}",
-                    node.update(&release.source(), trust, options)?
+                    node.update(
+                        &installation.release.source(),
+                        &installation.downloads,
+                        trust,
+                        options
+                    )?
                 ))
             },
             drill,

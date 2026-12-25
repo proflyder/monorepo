@@ -46,9 +46,8 @@ down but is not a boundary between processes of one account.
 ## Contract for the guard and the adapter
 
 `hub-guard` and `t3-adapter` are inputs of the bundle: static
-`x86_64-unknown-linux-musl` programs. `build.sh` takes their paths from
-`HUB_GUARD` and `T3_ADAPTER`. Without both it builds no bundle, and CI publishes
-nothing.
+`x86_64-unknown-linux-musl` programs. `build.sh` builds them with the programs of
+this folder and, with `RELEASE_VERSION` set, packs the bundle.
 
 | | Guard | Adapter |
 |---|---|---|
@@ -103,7 +102,19 @@ refusal comes from the address and not from the list.
 `components.json` pins T3, Claude Code and Codex by URL and SHA-256. Upstream
 publishes no attestation for the T3 archive: our signature proves what we pinned,
 not that upstream is clean. For an update take the digest from the vendor's release
-page or manifest and run the build with both inputs.
+page or manifest.
+
+The bundle holds our programs and this list, not the components themselves. The
+repository and its packages are public, and Claude Code and the Cursor SDK inside the
+T3 archive may not be passed on. `install` and `update` take the files from
+`--downloads` and check each one against the digest in the signed list.
+
+## Release
+
+A merge that changes the node, the guard or the adapter publishes
+`ghcr.io/proflyder/node-bundle:<version>` with `node-bundle-<version>.tar.gz`,
+`node-admin` and `SHA256SUMS`; both files get an attestation. The group `node_bundle`
+of `deploy-services.yml` builds it again. Nothing installs it by itself.
 
 ## Install
 
@@ -121,13 +132,20 @@ page or manifest and run the build with both inputs.
      branch, because a merge deploys. Install it on selected repositories only and
      save its key as `github-app.pem`. Without `github_app` in `node.json` the node
      has no push access.
-3. Copy `node-bundle-<version>.tar.gz` and its attestation to the node. For the
-   first install take `node-admin` from the same build; later ones use the
+3. Get the release with `oras pull ghcr.io/proflyder/node-bundle:<version>` and copy
+   `node-bundle-<version>.tar.gz` and its attestation to the node. For the first
+   install also copy `node-admin` after `gh attestation verify`; later ones use the
    installed one.
+4. Download the components: `node-admin downloads` prints a name and an address per
+   line, and each file is saved under its name.
 
 ```bash
 node-admin verify  --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
-node-admin install --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
+mkdir downloads
+node-admin downloads --bundle node-bundle-0.1.1.tar.gz | while read -r name url; do
+  curl --fail --location --proto '=https' --output "downloads/$name" "$url"
+done
+node-admin install --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json --downloads downloads
 runuser -u node-guard -- /opt/node/current/bin/hub-guard join --state-dir /var/lib/node-guard
 systemctl restart node-guard.service
 node-admin run --instance owner -- codex login --device-auth

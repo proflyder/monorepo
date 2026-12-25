@@ -2542,7 +2542,7 @@ test("release: a missing base publishes every released native unit and every ima
   assert.equal(outputs.everything, "true");
   assert.deepEqual(
     JSON.parse(outputs.native_units).filter((entry) => !entry.publish).map((entry) => entry.id),
-    ["hub-connector-windows", "node-bundle"],
+    ["hub-connector-windows"],
   );
   assert.deepEqual(
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),

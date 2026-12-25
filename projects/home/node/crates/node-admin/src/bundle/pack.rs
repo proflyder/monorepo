@@ -7,15 +7,13 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use tar::{Builder, EntryType, Header};
 
-use super::archive::{Hashing, Kind, visit};
-use super::components::{Component, ContentKind};
-use super::{Included, Manifest, PROGRAMS, file_name};
+use super::components::Component;
+use super::{Manifest, PROGRAMS, file_name};
 use crate::version::Version;
 
 pub struct Inputs<'a> {
     pub version: Version,
     pub components: &'a [Component],
-    pub downloads: &'a Path,
     pub programs: &'a Path,
 }
 
@@ -30,15 +28,6 @@ pub fn pack(inputs: &Inputs<'_>, output: &Path) -> anyhow::Result<PathBuf> {
         "programs are missing: {}",
         missing.join(", ")
     );
-    for component in inputs.components {
-        let path = inputs.downloads.join(&component.name);
-        let digest = Hashing::new(open(&path)?).finish()?;
-        ensure!(
-            digest == component.sha256,
-            "{}: the download has digest {digest}",
-            component.name
-        );
-    }
     let target = output.join(file_name(inputs.version));
     let staged = output.join(".bundle.new");
     let mut writer = Writer::create(&staged)?;
@@ -46,9 +35,6 @@ pub fn pack(inputs: &Inputs<'_>, output: &Path) -> anyhow::Result<PathBuf> {
     for program in PROGRAMS {
         let path = inputs.programs.join(program);
         writer.file(&format!("bin/{program}"), true, &path)?;
-    }
-    for component in inputs.components {
-        writer.component(component, &inputs.downloads.join(&component.name))?;
     }
     writer.finish()?;
     std::fs::rename(&staged, &target)?;
@@ -95,15 +81,7 @@ impl Writer {
     fn manifest(&mut self, inputs: &Inputs<'_>) -> anyhow::Result<()> {
         let manifest = Manifest {
             version: inputs.version,
-            components: inputs
-                .components
-                .iter()
-                .map(|component| Included {
-                    name: component.name.clone(),
-                    version: component.version.clone(),
-                    sha256: component.sha256.clone(),
-                })
-                .collect(),
+            components: inputs.components.to_vec(),
         };
         let text = serde_json::to_vec_pretty(&manifest)?;
         self.entry(
@@ -119,40 +97,6 @@ impl Writer {
         self.entry(Path::new(name), executable, size, open(source)?)
     }
 
-    fn component(&mut self, component: &Component, source: &Path) -> anyhow::Result<()> {
-        let mut added = 0_usize;
-        match &component.content {
-            ContentKind::File { into } => {
-                self.file(into, true, source)?;
-                added += 1;
-            }
-            ContentKind::Member { member, into } => {
-                visit(open(source)?, |path, kind, size, contents| {
-                    if path == Path::new(member) && matches!(kind, Kind::File { .. }) {
-                        self.entry(Path::new(into), true, size, contents)?;
-                        added += 1;
-                    }
-                    Ok(())
-                })?;
-                ensure!(added == 1, "{}: {member} is not in it", component.name);
-            }
-            ContentKind::Tree { strip, into } => {
-                visit(open(source)?, |path, kind, size, contents| {
-                    let inner = path
-                        .strip_prefix(strip)
-                        .with_context(|| format!("{} is outside {strip}", path.display()))?;
-                    if let Kind::File { executable } = kind {
-                        self.entry(&Path::new(into).join(inner), executable, size, contents)?;
-                        added += 1;
-                    }
-                    Ok(())
-                })?;
-            }
-        }
-        ensure!(added > 0, "{} is empty", component.name);
-        Ok(())
-    }
-
     fn finish(self) -> anyhow::Result<()> {
         let mut file = self.0.into_inner()?.finish()?;
         file.flush()?;
@@ -163,7 +107,8 @@ impl Writer {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::super::archive::tests::archive;
-    use super::super::archive::unpack;
+    use super::super::archive::{Hashing, unpack};
+    use super::super::components::ContentKind;
     use super::*;
 
     fn digest(bytes: &[u8]) -> String {
@@ -222,7 +167,7 @@ pub(crate) mod tests {
                     Component {
                         name: name.to_owned(),
                         version: "1".to_owned(),
-                        url: String::new(),
+                        url: format!("https://example.com/1/{name}"),
                         sha256: digest(&bytes),
                         content,
                     }
@@ -234,12 +179,15 @@ pub(crate) mod tests {
             }
         }
 
+        pub fn downloads(&self) -> PathBuf {
+            self.directory.path().join("downloads")
+        }
+
         pub fn pack(&self, version: &str) -> anyhow::Result<PathBuf> {
             pack(
                 &Inputs {
                     version: version.parse().expect("version"),
                     components: &self.components,
-                    downloads: &self.directory.path().join("downloads"),
                     programs: &self.directory.path().join("programs"),
                 },
                 &self.directory.path().join("out"),
@@ -248,7 +196,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_bundle_has_every_program_and_is_reproducible() {
+    fn a_bundle_has_only_own_programs_and_is_reproducible() {
         let workshop = Workshop::new();
         let bundle = workshop.pack("0.1.2").expect("pack");
         assert_eq!(
@@ -261,18 +209,11 @@ pub(crate) mod tests {
         let target = workshop.directory.path().join("unpacked");
         std::fs::create_dir(&target).expect("create");
         unpack(first.as_slice(), &target).expect("unpack");
-        for (path, contents) in [
-            ("bin/hub-guard", "hub-guard"),
-            ("bin/claude", "claude"),
-            ("bin/codex", "codex"),
-            ("t3/t3", "server"),
-            ("t3/client/index.html", "page"),
-        ] {
-            assert_eq!(
-                std::fs::read_to_string(target.join(path)).expect("read"),
-                contents
-            );
+        for program in PROGRAMS {
+            let path = target.join("bin").join(program);
+            assert_eq!(&std::fs::read_to_string(path).expect("read"), program);
         }
+        assert!(!target.join("bin/claude").exists());
     }
 
     #[test]
@@ -286,13 +227,5 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("hub-guard, t3-adapter"));
         let out = workshop.directory.path().join("out");
         assert_eq!(std::fs::read_dir(out).expect("list").count(), 0);
-    }
-
-    #[test]
-    fn a_changed_download_is_refused() {
-        let workshop = Workshop::new();
-        let path = workshop.directory.path().join("downloads/claude");
-        std::fs::write(path, "other").expect("write");
-        assert!(workshop.pack("0.1.2").is_err());
     }
 }
