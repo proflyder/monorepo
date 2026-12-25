@@ -14,6 +14,7 @@ class SecureStream internal constructor(
     private val raw: Socket,
     private val tls: SSLSocket,
     val exporter: ByteArray,
+    val nodeKeySpki: ByteArray,
 ) : Closeable {
     val input: InputStream = tls.inputStream
     val output: OutputStream = tls.outputStream
@@ -36,7 +37,7 @@ internal class ChannelHandshake(private val platform: TlsPlatform) {
         tls.useClientMode = true
         tls.sslParameters = parametersFor(tls.sslParameters, node)
         tls.startHandshake()
-        return SecureStream(raw, tls, verified(tls, node))
+        return SecureStream(raw, tls, verified(tls, node), tls.session.peerCertificates.first().publicKey.encoded)
     }
 
     private fun parametersFor(current: SSLParameters, node: HubNode): SSLParameters = current.apply {

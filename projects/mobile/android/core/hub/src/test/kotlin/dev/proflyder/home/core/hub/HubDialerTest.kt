@@ -12,8 +12,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -32,18 +34,24 @@ class HubDialerTest {
 
     @Test
     fun bothSidesSeeThePinnedKeysAndTheSameExporter() = runBlocking {
-        TestPeer(serve = status).use { peer ->
-            val exporter = CompletableDeferred<ByteArray>()
-            val result = dialer.useChannel(peer.node(), identity) { channel ->
-                exporter.complete(channel.exporter)
-                nodeName(channel)
-            }
+        TestPeer(serve = status).use { assertBothSidesAgree(it) }
+    }
 
-            assertEquals(HubResult.Success("node"), result)
-            assertArrayEquals(identity.publicKeySpki, peer.sessions.single().clientKey)
-            assertArrayEquals(peer.sessions.single().exporter, exporter.await())
-            assertEquals(peer.node().serverName, peer.sessions.single().serverName)
+    private suspend fun assertBothSidesAgree(peer: TestPeer) {
+        val exporter = CompletableDeferred<ByteArray>()
+        val nodeKey = CompletableDeferred<ByteArray>()
+        val result = dialer.useChannel(peer.node(), identity) { channel ->
+            exporter.complete(channel.exporter)
+            nodeKey.complete(channel.nodeKeySpki)
+            nodeName(channel)
         }
+
+        val session = peer.sessions.single()
+        assertEquals(HubResult.Success("node"), result)
+        assertArrayEquals(identity.publicKeySpki, session.clientKey)
+        assertArrayEquals(session.exporter, exporter.await())
+        assertArrayEquals(peer.identity.publicKeySpki, nodeKey.await())
+        assertEquals(peer.node().serverName, session.serverName)
     }
 
     @Test
@@ -102,34 +110,39 @@ class HubDialerTest {
 
     @Test
     fun cancellingADialReturnsAtOnce() = runBlocking {
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { silent ->
-            val patient = HubDialer(ConscryptPlatform(), Dispatchers.IO, timeout = 60.seconds)
-            val job = launch { patient.useChannel(nodeAt(silent.localPort), identity, ::nodeName) }
-            val accepted = async(Dispatchers.IO) { silent.accept() }.await()
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { assertCancelsAtOnce(it) }
+    }
 
-            val spent = measureTime { withTimeout(5.seconds) { job.cancelAndJoin() } }
+    private suspend fun assertCancelsAtOnce(silent: ServerSocket) = coroutineScope {
+        val patient = HubDialer(ConscryptPlatform(), Dispatchers.IO, timeout = 60.seconds)
+        val job = launch { patient.useChannel(nodeAt(silent.localPort), identity, ::nodeName) }
+        async(Dispatchers.IO) { silent.accept() }.await().use { assertEndsAtOnce(job) }
+    }
 
-            assertTrue(spent < 5.seconds)
-            accepted.close()
-        }
+    private suspend fun assertEndsAtOnce(job: Job) {
+        val spent = measureTime { withTimeout(5.seconds) { job.cancelAndJoin() } }
+        assertTrue(spent < 5.seconds)
     }
 
     @Test
     fun bytesThatFollowOpenedReachTheApp() = runBlocking {
-        val peer = TestPeer {
-            val request = read()
-            answer(request) { setOpened(Opened.newBuilder().setRemainingS(60)) }
-            output.write("hello ${request.openApp.appId}".toByteArray())
-            output.flush()
-            input.read()
+        TestPeer { openAndGreet() }.use { peer ->
+            val opened = dialer.openApp(peer.node(), identity, "terminal") as HubResult.Success
+            opened.value.use(::assertGreeted)
         }
-        peer.use {
-            val opened = dialer.openApp(it.node(), identity, "terminal") as HubResult.Success
+    }
 
-            assertEquals(60, opened.value.remainingSeconds)
-            assertEquals("hello terminal", String(opened.value.input.readNBytes(14)))
-            opened.value.close()
-        }
+    private fun PeerSession.openAndGreet() {
+        val request = read()
+        answer(request) { setOpened(Opened.newBuilder().setRemainingS(60)) }
+        output.write("hello ${request.openApp.appId}".toByteArray())
+        output.flush()
+        input.read()
+    }
+
+    private fun assertGreeted(app: AppStream) {
+        assertEquals(60, app.remainingSeconds)
+        assertEquals("hello terminal", String(app.input.readNBytes(14)))
     }
 
     @Test

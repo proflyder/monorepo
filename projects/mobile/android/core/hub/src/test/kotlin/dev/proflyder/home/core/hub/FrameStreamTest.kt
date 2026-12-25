@@ -56,29 +56,33 @@ class FrameStreamTest {
     @Test
     fun framesSurviveAnySplitOfTheStreamAndLeaveTheRestUnread() {
         val random = Random(SEED)
-        repeat(2_000) {
-            val message = ClientFrame.newBuilder()
-                .setRequestId(random.nextLong())
-                .setOpenApp(OpenApp.newBuilder().setAppId("a".repeat(random.nextInt(1, 200))))
-                .build()
-            val rest = random.nextBytes(random.nextInt(0, 32))
-            val wire = ByteArrayOutputStream().also { FrameStream(InputStream.nullInputStream(), it).write(message) }
-            val input = Trickle(wire.toByteArray() + rest, random)
-
-            assertEquals(message, FrameStream(input, wire).read(ClientFrame.parser()))
-            assertArrayEquals(rest, input.readAllBytes())
-        }
+        repeat(2_000) { assertSurvivesSplitting(randomRequest(random), random) }
     }
 
     @Test
     fun randomBytesNeverFailInAnotherWay() {
         val random = Random(SEED)
         repeat(20_000) {
-            val length = random.nextInt(0, 48)
-            val prefix = byteArrayOf(0, 0, 0, length.toByte())
-            val error = failure(prefix + random.nextBytes(random.nextInt(0, 48)))
+            val error = failure(randomFrame(random))
             assertTrue(error.toString(), error == null || error is ContractViolation || error is EOFException)
         }
+    }
+
+    private fun randomRequest(random: Random): ClientFrame = ClientFrame.newBuilder()
+        .setRequestId(random.nextLong())
+        .setOpenApp(OpenApp.newBuilder().setAppId("a".repeat(random.nextInt(1, 200))))
+        .build()
+
+    private fun randomFrame(random: Random): ByteArray =
+        byteArrayOf(0, 0, 0, random.nextInt(0, 48).toByte()) + random.nextBytes(random.nextInt(0, 48))
+
+    private fun assertSurvivesSplitting(message: ClientFrame, random: Random) {
+        val rest = random.nextBytes(random.nextInt(0, 32))
+        val wire = ByteArrayOutputStream().also { FrameStream(InputStream.nullInputStream(), it).write(message) }
+        val input = Trickle(wire.toByteArray() + rest, random)
+
+        assertEquals(message, FrameStream(input, wire).read(ClientFrame.parser()))
+        assertArrayEquals(rest, input.readAllBytes())
     }
 
     private fun failure(bytes: ByteArray): Throwable? = runCatching {

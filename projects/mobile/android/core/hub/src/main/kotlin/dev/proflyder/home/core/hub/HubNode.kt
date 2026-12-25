@@ -15,9 +15,8 @@ data class RelayAddress(val host: String, val port: Int) {
         fun parse(text: String): RelayAddress? {
             val host = text.substringBeforeLast(':', "").removeSurrounding("[", "]")
             val port = text.substringAfterLast(':').toIntOrNull()?.takeIf { it in PORTS }
-            val bracketed = text.startsWith("[")
-            if (host.isEmpty() || port == null || (':' in host && !bracketed)) return null
-            return RelayAddress(host, port)
+            val isAmbiguous = ':' in host && !text.startsWith("[")
+            return port?.takeIf { host.isNotEmpty() && !isAmbiguous }?.let { RelayAddress(host, it) }
         }
     }
 }

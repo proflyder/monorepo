@@ -78,17 +78,18 @@ class HubChannelTest {
 
     @Test
     fun anOversizedFrameIsRefusedFromItsLength() = runBlocking {
-        val peer = TestPeer {
-            read()
-            output.write(byteArrayOf(0x7f, 0, 0, 0))
-            output.flush()
-            input.read()
-        }
-        peer.use {
+        TestPeer { announceHugeFrame() }.use {
             val result = dialer.useChannel(it.node(), TestKeys.identity(), ::ask)
 
             assertEquals(HubResult.Failed(HubFailure.PROTOCOL), result)
         }
+    }
+
+    private fun PeerSession.announceHugeFrame() {
+        read()
+        output.write(byteArrayOf(0x7f, 0, 0, 0))
+        output.flush()
+        input.read()
     }
 
     private suspend fun assertBroken(fill: GuardFrame.Builder.() -> Unit) {
