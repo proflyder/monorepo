@@ -30,6 +30,12 @@ improvements; P3 is acceptance and new work.
       busy runner the hub idle-flushed and sent a 2-frame packet instead of 5
       (run 50761635342). The test now runs in lockstep (feed one period, wait
       for its 10 frames). Close after a week of green CI without reruns.
+- [ ] **`code-index:cli_tests` failed once on CI.**
+      `adding_from_a_subdirectory_or_a_worktree_registers_the_project_once`: `git
+      worktree add` could not open `.git/worktrees/linked/locked` (PR #660). A
+      guess is a background `git gc` or `prune` after the commit. Next: turn off
+      `gc.auto` and `maintenance.auto` in the test's `git` helper and repeat it
+      under load.
 - [ ] **`pulsar/satellite:bt_ownership_test` under heavy load.** #610 fixed the
       `supervisor did not start` race. Under extreme CPU load one run of 24
       still failed with `test pulsar not running`: the daemon may miss the 2 s
