@@ -31,7 +31,9 @@ pub fn uninstall(lifecycle: &Lifecycle<'_>, purge: bool, force: bool) -> anyhow:
         files
             .iter()
             .filter_map(|path| path.strip_prefix(UNITS)?.strip_prefix('/'))
-            .filter(|unit| unit.starts_with("node-") && *unit != "node-firewall.service"),
+            .filter(|unit| {
+                unit.starts_with("node-") && !unit.contains('@') && *unit != "node-firewall.service"
+            }),
     );
     system.run("systemctl", &arguments)?;
     release_projects(root, system, purge)?;
@@ -187,6 +189,8 @@ mod tests {
         assert!(root.path("/srv/node/owner/projects/one").is_dir());
         assert!(!root.path("/srv/node/owner/home").exists());
         assert!(!root.path("/srv/node/owner/backups").exists());
+        assert!(system.called("stop") && system.called("node-pairing-owner@*.service"));
+        assert!(!system.called("@.service"));
         for account in ACCOUNTS {
             assert!(system.called(&format!("userdel {account}")));
         }

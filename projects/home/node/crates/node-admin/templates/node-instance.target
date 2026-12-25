@@ -1,6 +1,6 @@
 [Unit]
 Description=Apps of the {{instance}} instance
-Wants=node-door-{{instance}}.socket node-t3-{{instance}}.service node-adapter-{{instance}}.service node-pairing-{{instance}}.timer
+Wants=node-door-{{instance}}.socket node-t3-{{instance}}.service node-adapter-{{instance}}.service node-pairing-{{instance}}.socket
 After=node-door-{{instance}}.socket node-t3-{{instance}}.service
 
 [Install]

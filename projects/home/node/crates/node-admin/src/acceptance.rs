@@ -107,7 +107,7 @@ impl Acceptance<'_> {
         if let Some(host) = &self.config.private_probe_host {
             command.extend(["--private-host".to_owned(), host.clone()]);
         }
-        let repository = self.config.instance(instance).repositories.first();
+        let repository = self.config.repositories(instance).first();
         if let (Some(_), Some(repository)) = (&self.config.github_app, repository) {
             command.extend(["--repository".to_owned(), repository.clone()]);
         }

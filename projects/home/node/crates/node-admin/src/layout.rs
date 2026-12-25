@@ -19,6 +19,7 @@ pub const FIREWALL: &str = "/etc/node/firewall.nft";
 pub const PASSWD: &str = "/etc/passwd";
 pub const GROUP: &str = "/etc/group";
 pub const GUARD_BINARY: &str = "/opt/node/current/bin/hub-guard";
+pub const GUARD_USER: &str = "node-guard";
 pub const GUARD_GROUP: &str = "node-guard";
 pub const GITCRED_SOCKET: &str = "/run/node/gitcred.sock";
 pub const T3_PORT: u16 = 3773;

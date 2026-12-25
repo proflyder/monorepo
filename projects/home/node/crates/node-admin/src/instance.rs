@@ -88,6 +88,14 @@ impl Instance {
     }
 
     #[must_use]
+    pub const fn adapter_targets(self) -> &'static str {
+        match self {
+            Self::Owner => "",
+            Self::Assistant => "Environment=TARGETS_FILE=/etc/node/adapter/assistant.json\n",
+        }
+    }
+
+    #[must_use]
     pub const fn pairing_scopes(self) -> &'static str {
         match self {
             Self::Owner => "--scope orchestration:read",

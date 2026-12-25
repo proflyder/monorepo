@@ -52,12 +52,12 @@ nothing.
 
 | | Guard | Adapter |
 |---|---|---|
-| Command | `hub-guard serve --config /etc/node/guard/guard.json` | `t3-adapter signals` (owner) or `tasks` (assistant), `--config /etc/node/adapter/<i>.json` |
-| Config | `guard` in `node.json`, copied as is | `<i>.adapter` in `node.json`, copied as is |
+| Command | `hub-guard serve --config /etc/node/guard/guard.json` | `t3-adapter signals` (owner) or `t3-adapter tasks` (assistant) |
+| Config | `guard` in `node.json`, copied as is | environment of the unit, see below; for `tasks` also `TARGETS_FILE=/etc/node/adapter/assistant.json` |
 | State | `/var/lib/node-guard`, 0700 | `/var/lib/node-adapter/<i>`, 0700 |
 | Log | `/var/log/node-guard`, readable by `adm`; the guard rotates it and keeps 90 days | journal |
 | Sockets it opens | `/run/node-guard/control.sock`, `/run/hub-guard/adapters/t3-owner.signals.sock`, `/run/hub-guard/adapters/t3-assistant.tasks.sock` | none |
-| Sockets it uses | `/run/node/apps/t3-<i>.sock` | its socket in `/run/hub-guard/adapters`, `127.0.0.1:3773` |
+| Sockets it uses | `/run/node/apps/t3-<i>.sock` | its socket in `/run/hub-guard/adapters`, `/run/node/pairing/<i>.sock`, `127.0.0.1:3773` |
 | Account | `node-guard` | account of the app |
 | Start | `Type=notify`: must send `READY=1` within 60 s | restarted after 10 s |
 
@@ -68,10 +68,18 @@ nothing.
   calls for that. The app table should name accounts, not UIDs: `systemd-sysusers`
   picks the numbers on each node.
 - The relay is an IPv4 address and a port in `node.json`. The guard has no DNS.
-- The adapter reads a one-time pairing code from `/run/node/pairing/<i>/code.json`, the
-  output of `t3 auth pairing create --json`. It lives 10 minutes and is renewed at
-  every adapter start and every 6 days. Scope: `orchestration:read` for the owner,
-  plus `orchestration:operate` for the assistant.
+- The adapter gets `T3_ORIGIN`, `PAIRING_SOCKET`, `GUARD_SOCKET`, `GUARD_UID` and
+  `STATE_DIR`. `GUARD_UID` is the number `node-guard` has on this node.
+- For a pairing code the adapter connects to `PAIRING_SOCKET` and reads JSON to the
+  end; it sends nothing. systemd then runs `t3 auth pairing create --json` as the
+  app account with scopes fixed in the unit: `orchestration:read` for the owner,
+  plus `orchestration:operate` for the assistant. A code lives 2 minutes and is not
+  stored. An empty answer means that the command failed; the reason is in the
+  journal. The socket serves 2 connections at a time. More than 12 in a minute stop
+  it until `node-admin apply`, so the adapter must wait between attempts.
+- `TARGETS_FILE` is `{"targets": {...}}` from `assistant.targets` in `node.json`,
+  owned by root and readable by the group of the app. The adapter checks the
+  entries. While the map is empty, `node-admin assistant enable` refuses.
 - An update does not copy guard or adapter state. A version must read the state
   written by the next one, or rollback breaks.
 
@@ -124,6 +132,7 @@ If an install fails at the health check, the files stay for diagnosis: fix
 `node.json` and run `node-admin apply`, or uninstall.
 
 `node-admin assistant enable` starts the assistant instance, `disable` stops it.
+Fill in `assistant.targets` first.
 
 ## Update, return, removal
 

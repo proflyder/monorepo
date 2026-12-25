@@ -1,0 +1,14 @@
+[Unit]
+Description=Pairing codes of the {{instance}} instance for its adapter
+PartOf=node-{{instance}}.target
+
+[Socket]
+ListenStream=/run/node/pairing/{{instance}}.sock
+SocketUser=root
+SocketGroup={{user}}
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=12
+RemoveOnStop=yes

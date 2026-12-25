@@ -82,6 +82,7 @@ fn units(instances: &[Instance]) -> Vec<String> {
         units.push(instance.t3_service());
         units.push(format!("node-egress-{instance}.socket"));
         units.push(format!("node-door-{instance}.socket"));
+        units.push(format!("node-pairing-{instance}.socket"));
         units.push(format!("node-adapter-{instance}.service"));
     }
     units

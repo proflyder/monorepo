@@ -20,8 +20,8 @@ pub struct NodeConfig {
     pub guard: Map<String, Value>,
     pub github_app: Option<GitHubApp>,
     pub private_probe_host: Option<String>,
-    pub owner: InstanceConfig,
-    pub assistant: InstanceConfig,
+    pub owner: OwnerConfig,
+    pub assistant: AssistantConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,10 +40,17 @@ pub struct GitHubApp {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct InstanceConfig {
+pub struct OwnerConfig {
     pub hosts: Vec<String>,
     pub repositories: Vec<String>,
-    pub adapter: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantConfig {
+    pub hosts: Vec<String>,
+    pub repositories: Vec<String>,
+    pub targets: Map<String, Value>,
 }
 
 impl NodeConfig {
@@ -60,11 +67,27 @@ impl NodeConfig {
     }
 
     #[must_use]
-    pub const fn instance(&self, instance: Instance) -> &InstanceConfig {
+    pub fn hosts(&self, instance: Instance) -> &[String] {
         match instance {
-            Instance::Owner => &self.owner,
-            Instance::Assistant => &self.assistant,
+            Instance::Owner => &self.owner.hosts,
+            Instance::Assistant => &self.assistant.hosts,
         }
+    }
+
+    #[must_use]
+    pub fn repositories(&self, instance: Instance) -> &[String] {
+        match instance {
+            Instance::Owner => &self.owner.repositories,
+            Instance::Assistant => &self.assistant.repositories,
+        }
+    }
+
+    pub fn allow_assistant(&self) -> anyhow::Result<()> {
+        ensure!(
+            !self.assistant.targets.is_empty(),
+            "the assistant has no targets: add at least one to assistant.targets in node.json"
+        );
+        Ok(())
     }
 
     fn check(&self) -> anyhow::Result<()> {
@@ -96,14 +119,13 @@ impl NodeConfig {
             );
         }
         for instance in Instance::ALL {
-            let config = self.instance(instance);
-            for host in &config.hosts {
+            for host in self.hosts(instance) {
                 ensure!(
                     host.parse::<HostPattern>().is_ok(),
                     "{instance}.hosts: {host:?} is not a host pattern"
                 );
             }
-            for repository in &config.repositories {
+            for repository in self.repositories(instance) {
                 ensure!(
                     Repository::parse(repository).is_ok(),
                     "{instance}.repositories: {repository:?} is not a repository"
@@ -137,7 +159,7 @@ pub(crate) mod tests {
 
     #[test]
     fn values_that_could_widen_access_are_refused() {
-        let edits: [fn(&mut Value); 12] = [
+        let edits: [fn(&mut Value); 14] = [
             |value| value["extra"] = 1.into(),
             |value| value["node"] = "Node A".into(),
             |value| value["relay"]["port"] = 0.into(),
@@ -149,6 +171,8 @@ pub(crate) mod tests {
             |value| value["owner"]["hosts"] = serde_json::json!(["*"]),
             |value| value["owner"]["hosts"] = serde_json::json!(["10.0.0.1"]),
             |value| value["assistant"]["repositories"] = serde_json::json!(["owner/*"]),
+            |value| value["owner"]["targets"] = serde_json::json!({}),
+            |value| value["assistant"]["targets"] = serde_json::json!([]),
             |value| value["private_probe_host"] = "localhost".into(),
         ];
         for (index, edit) in edits.into_iter().enumerate() {

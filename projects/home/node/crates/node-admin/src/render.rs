@@ -41,12 +41,12 @@ const INSTANCE_UNITS: &[(&str, &str)] = &[
         include_str!("../templates/node-door-instance.service"),
     ),
     (
-        "node-pairing-{{instance}}.service",
-        include_str!("../templates/node-pairing-instance.service"),
+        "node-pairing-{{instance}}.socket",
+        include_str!("../templates/node-pairing-instance.socket"),
     ),
     (
-        "node-pairing-{{instance}}.timer",
-        include_str!("../templates/node-pairing-instance.timer"),
+        "node-pairing-{{instance}}@.service",
+        include_str!("../templates/node-pairing-instance@.service"),
     ),
     (
         "node-adapter-{{instance}}.service",
@@ -132,6 +132,7 @@ impl Rendered {
 
 #[derive(Clone, Copy, Debug)]
 pub struct UserIds {
+    pub guard: u32,
     pub owner: u32,
     pub assistant: u32,
 }
@@ -199,7 +200,7 @@ pub fn files(config: &NodeConfig, users: UserIds) -> Vec<Rendered> {
                 json!({
                     "name": instance.name(),
                     "uid": users.of(instance),
-                    "repositories": config.instance(instance).repositories,
+                    "repositories": config.repositories(instance),
                 })
             })
             .collect();
@@ -215,7 +216,7 @@ pub fn files(config: &NodeConfig, users: UserIds) -> Vec<Rendered> {
         ));
     }
     for instance in Instance::ALL {
-        files.extend(instance_files(config, instance, users.of(instance)));
+        files.extend(instance_files(config, instance, users));
     }
     files
 }
@@ -241,7 +242,8 @@ fn shared_units(config: &NodeConfig) -> Vec<Rendered> {
         .collect()
 }
 
-fn instance_files(config: &NodeConfig, instance: Instance, uid: u32) -> Vec<Rendered> {
+fn instance_files(config: &NodeConfig, instance: Instance, users: UserIds) -> Vec<Rendered> {
+    let guard_uid = users.guard.to_string();
     let values = [
         ("instance", instance.name()),
         ("user", instance.user()),
@@ -250,6 +252,8 @@ fn instance_files(config: &NodeConfig, instance: Instance, uid: u32) -> Vec<Rend
         ("app_hardening", instance.hardening()),
         ("service_hardening", HARDENING.trim_end()),
         ("adapter_mode", instance.adapter_mode()),
+        ("adapter_targets", instance.adapter_targets()),
+        ("guard_uid", &guard_uid),
         ("pairing_scopes", instance.pairing_scopes()),
     ];
     let mut files: Vec<_> = INSTANCE_UNITS
@@ -262,26 +266,27 @@ fn instance_files(config: &NodeConfig, instance: Instance, uid: u32) -> Vec<Rend
             )
         })
         .collect();
-    let settings = config.instance(instance);
-    let mut hosts = settings.hosts.clone();
+    let mut hosts = config.hosts(instance).to_vec();
     hosts.extend(config.private_probe_host.clone());
     files.push(Rendered::text(
         format!("/etc/node/egress/{instance}.json"),
         Access::Group("node-egress"),
         pretty(&json!({"hosts": hosts})),
     ));
-    files.push(Rendered::text(
-        format!("/etc/node/adapter/{instance}.json"),
-        Access::Group(instance.user()),
-        pretty(&Value::Object(settings.adapter.clone())),
-    ));
+    if instance == Instance::Assistant {
+        files.push(Rendered::text(
+            "/etc/node/adapter/assistant.json",
+            Access::Group(instance.user()),
+            pretty(&json!({"targets": config.assistant.targets})),
+        ));
+    }
     files.push(Rendered::text(
         format!("/etc/node/t3/{instance}.json"),
         Access::Public,
         pretty(&t3_policy(&config.node, instance)),
     ));
     files.push(Rendered {
-        path: format!("{UNITS}/user@{uid}.service"),
+        path: format!("{UNITS}/user@{}.service", users.of(instance)),
         access: Access::Public,
         content: Content::Mask,
     });
@@ -364,6 +369,7 @@ pub(crate) mod tests {
     use crate::config::tests::example;
 
     const USERS: UserIds = UserIds {
+        guard: 980,
         owner: 990,
         assistant: 991,
     };
@@ -487,7 +493,7 @@ pub(crate) mod tests {
             let expected = format!("/run/netns/node-{instance}");
             for name in [
                 format!("node-t3-{instance}.service"),
-                format!("node-pairing-{instance}.service"),
+                format!("node-pairing-{instance}@.service"),
                 format!("node-door-{instance}.service"),
                 format!("node-adapter-{instance}.service"),
                 format!("node-egress-{instance}.socket"),
@@ -593,10 +599,103 @@ pub(crate) mod tests {
         for (instance, mode) in [(Instance::Owner, "signals"), (Instance::Assistant, "tasks")] {
             let unit = unit(&format!("node-adapter-{instance}.service"));
             assert_eq!(values(&unit, "User"), [instance.user()]);
-            assert!(values(&unit, "ExecStart")[0].contains(&format!("t3-adapter {mode} ")));
+            assert!(values(&unit, "ExecStart")[0].contains(&format!("t3-adapter {mode}")));
             assert!(values(&unit, "InaccessiblePaths")[0].contains("/srv/node "));
             let state = format!("/var/lib/node-adapter/{instance}");
             assert_eq!(values(&unit, "ReadWritePaths"), [state]);
+        }
+    }
+
+    #[test]
+    fn an_adapter_gets_its_settings_from_the_unit() {
+        let settings = |instance: Instance| {
+            let unit = unit(&format!("node-adapter-{instance}.service"));
+            values(&unit, "Environment")
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            settings(Instance::Owner),
+            [
+                "T3_ORIGIN=http://127.0.0.1:3773",
+                "PAIRING_SOCKET=/run/node/pairing/owner.sock",
+                "GUARD_SOCKET=/run/hub-guard/adapters/t3-owner.signals.sock",
+                "GUARD_UID=980",
+                "STATE_DIR=/var/lib/node-adapter/owner",
+            ]
+        );
+        assert_eq!(
+            settings(Instance::Assistant),
+            [
+                "T3_ORIGIN=http://127.0.0.1:3773",
+                "PAIRING_SOCKET=/run/node/pairing/assistant.sock",
+                "GUARD_SOCKET=/run/hub-guard/adapters/t3-assistant.tasks.sock",
+                "GUARD_UID=980",
+                "STATE_DIR=/var/lib/node-adapter/assistant",
+                "TARGETS_FILE=/etc/node/adapter/assistant.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_assistant_has_a_list_of_targets() {
+        let mut config = example();
+        let target = json!({"project": "p-1", "provider": "claude", "model": "m", "mode": "auto-accept-edits"});
+        config
+            .assistant
+            .targets
+            .insert("home".to_owned(), target.clone());
+        let lists: Vec<_> = files(&config, USERS)
+            .into_iter()
+            .filter(|file| file.path.starts_with("/etc/node/adapter/"))
+            .collect();
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].path, "/etc/node/adapter/assistant.json");
+        assert_eq!(lists[0].access, Access::Group("node-assistant"));
+        let Content::Text(text) = &lists[0].content else {
+            panic!("no text");
+        };
+        let written: Value = serde_json::from_str(text).expect("list");
+        assert_eq!(written, json!({"targets": {"home": target}}));
+    }
+
+    #[test]
+    fn a_pairing_code_goes_only_to_the_adapter_that_asks() {
+        for (instance, scopes) in [
+            (Instance::Owner, "--scope orchestration:read"),
+            (
+                Instance::Assistant,
+                "--scope orchestration:read --scope orchestration:operate",
+            ),
+        ] {
+            let socket = unit(&format!("node-pairing-{instance}.socket"));
+            let path = format!("/run/node/pairing/{instance}.sock");
+            assert_eq!(values(&socket, "ListenStream"), [path]);
+            assert_eq!(values(&socket, "Accept"), ["yes"]);
+            assert_eq!(values(&socket, "SocketUser"), ["root"]);
+            assert_eq!(values(&socket, "SocketGroup"), [instance.user()]);
+            assert_eq!(values(&socket, "SocketMode"), ["0660"]);
+            assert_eq!(values(&socket, "MaxConnections"), ["2"]);
+            assert_eq!(values(&socket, "TriggerLimitBurst"), ["12"]);
+
+            let service = unit(&format!("node-pairing-{instance}@.service"));
+            assert_eq!(values(&service, "User"), [instance.user()]);
+            assert_eq!(values(&service, "StandardOutput"), ["socket"]);
+            assert_eq!(values(&service, "StandardError"), ["journal"]);
+            let command = values(&service, "ExecStart")[0];
+            assert!(command.contains(" --ttl 2m "));
+            assert!(
+                command.ends_with(&format!("node-adapter {scopes}")),
+                "{command}"
+            );
+
+            let app = unit(&instance.t3_service());
+            assert!(
+                values(&app, "InaccessiblePaths")
+                    .join(" ")
+                    .contains("/run/node/pairing")
+            );
         }
     }
 

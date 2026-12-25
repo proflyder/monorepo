@@ -22,12 +22,11 @@
       "index.crates.io",
       "static.crates.io"
     ],
-    "repositories": ["example-owner/example-project"],
-    "adapter": {}
+    "repositories": ["example-owner/example-project"]
   },
   "assistant": {
     "hosts": ["api.anthropic.com", "platform.claude.com", "github.com"],
     "repositories": [],
-    "adapter": {}
+    "targets": {}
   }
 }

@@ -5,7 +5,8 @@ use anyhow::{Context, ensure};
 use crate::config::NodeConfig;
 use crate::instance::Instance;
 use crate::layout::{
-    CONFIG, CREDENTIALS, FILES, GROUP, GUARD_BINARY, GUARD_GROUP, PASSWD, Root, SYSUSERS, TMPFILES,
+    CONFIG, CREDENTIALS, FILES, GROUP, GUARD_BINARY, GUARD_GROUP, GUARD_USER, PASSWD, Root,
+    SYSUSERS, TMPFILES,
 };
 use crate::render::{Access, Content, Rendered, UserIds, accounts, files};
 use crate::state::State;
@@ -14,6 +15,9 @@ use crate::system::{System, remove_if_present, replace_file, replace_link};
 pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<()> {
     let config = NodeConfig::load(&root.path(CONFIG))?;
     let state = State::load(root)?;
+    if state.assistant_enabled {
+        config.allow_assistant()?;
+    }
     let previous = written(root)?;
 
     for file in accounts() {
@@ -122,6 +126,7 @@ fn restrict_guard(root: &Root, system: &dyn System) -> anyhow::Result<()> {
 
 fn user_ids(root: &Root) -> anyhow::Result<UserIds> {
     Ok(UserIds {
+        guard: id_of(root, PASSWD, GUARD_USER)?,
         owner: id_of(root, PASSWD, Instance::Owner.user())?,
         assistant: id_of(root, PASSWD, Instance::Assistant.user())?,
     })
@@ -203,6 +208,23 @@ pub(crate) mod tests {
         let system = FakeSystem::default();
         assert!(activate(&root, &system).is_err());
         assert!(!system.called("enable"));
+    }
+
+    #[test]
+    fn an_enabled_assistant_without_targets_is_not_applied() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = Root::at(directory.path());
+        prepare(&root);
+        State {
+            assistant_enabled: true,
+            previous: None,
+        }
+        .save(&root)
+        .expect("state");
+        let system = FakeSystem::default();
+        let error = activate(&root, &system).expect_err("no targets");
+        assert!(error.to_string().contains("assistant.targets"));
+        assert!(system.calls.borrow().is_empty());
     }
 
     #[test]

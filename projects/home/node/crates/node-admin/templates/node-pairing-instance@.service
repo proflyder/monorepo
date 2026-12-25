@@ -1,5 +1,6 @@
 [Unit]
 Description=One-time pairing code of the {{instance}} instance for its adapter
+CollectMode=inactive-or-failed
 BindsTo=node-netns-{{instance}}.service
 After=node-netns-{{instance}}.service node-t3-{{instance}}.service
 
@@ -10,9 +11,11 @@ Group={{user}}
 NetworkNamespacePath=/run/netns/node-{{instance}}
 Environment=HOME=/srv/node/{{instance}}/home
 Environment=T3CODE_HOME=/srv/node/{{instance}}/home/.t3
-ExecStart=/opt/node/current/t3/t3 auth pairing create --json --ttl 10m --label node-adapter {{pairing_scopes}}
-StandardOutput=truncate:/run/node/pairing/{{instance}}/code.json
-TimeoutStartSec=60
+ExecStart=/opt/node/current/t3/t3 auth pairing create --json --ttl 2m --label node-adapter {{pairing_scopes}}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=30
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

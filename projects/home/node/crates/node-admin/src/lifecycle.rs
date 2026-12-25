@@ -106,6 +106,9 @@ impl Lifecycle<'_> {
     }
 
     pub fn set_assistant(&self, enabled: bool) -> anyhow::Result<()> {
+        if enabled {
+            NodeConfig::load(&self.root.path(CONFIG))?.allow_assistant()?;
+        }
         let mut state = State::load(self.root)?;
         state.assistant_enabled = enabled;
         state.save(self.root)?;
@@ -118,7 +121,7 @@ impl Lifecycle<'_> {
             "systemctl",
             &["disable", "--quiet", "node-assistant.target"],
         )?;
-        self.stop_units(|unit| unit.contains("-assistant."))
+        self.stop_units(|unit| unit.contains("-assistant"))
     }
 
     pub fn stop(&self) -> anyhow::Result<()> {
@@ -195,12 +198,13 @@ impl Lifecycle<'_> {
             .iter()
             .filter_map(|path| path.strip_prefix(UNITS)?.strip_prefix('/'))
             .filter(|unit| unit.starts_with("node-") && chosen(unit))
+            .map(|unit| unit.replace("@.", "@*."))
             .collect();
         if units.is_empty() {
             return Ok(());
         }
         let mut arguments = vec!["stop"];
-        arguments.extend(units);
+        arguments.extend(units.iter().map(String::as_str));
         self.system.run("systemctl", &arguments)?;
         Ok(())
     }
@@ -311,6 +315,7 @@ mod tests {
                 "node-firewall.service",
                 "node-t3-owner.service",
                 "node-t3-assistant.service",
+                "node-pairing-assistant@.service",
                 "user@980.service",
             ]
             .map(|unit| format!("{UNITS}/{unit}"));
@@ -375,6 +380,12 @@ mod tests {
             };
             self.lifecycle()
                 .update(&source, &FakeProvenance { accepts }, options)
+        }
+
+        fn allow_assistant(&self) {
+            let mut config: serde_json::Value = serde_json::from_slice(EXAMPLE).expect("config");
+            config["assistant"]["targets"] = serde_json::json!({"home": {}});
+            std::fs::write(self.root.path(CONFIG), config.to_string()).expect("write");
         }
 
         fn current(&self) -> String {
@@ -508,6 +519,14 @@ mod tests {
     #[test]
     fn the_assistant_runs_only_after_an_explicit_step() {
         let node = Node::installed("0.1.0");
+        let error = node
+            .lifecycle()
+            .set_assistant(true)
+            .expect_err("no targets");
+        assert!(error.to_string().contains("assistant.targets"));
+        assert_eq!(State::load(&node.root).expect("state"), State::default());
+        assert!(node.system.calls.borrow().is_empty());
+        node.allow_assistant();
         node.lifecycle().set_assistant(true).expect("enable");
         assert!(
             node.system
@@ -520,7 +539,7 @@ mod tests {
             *node.system.calls.borrow(),
             [
                 "systemctl disable --quiet node-assistant.target",
-                "systemctl stop node-t3-assistant.service"
+                "systemctl stop node-pairing-assistant@*.service node-t3-assistant.service"
             ]
         );
     }
