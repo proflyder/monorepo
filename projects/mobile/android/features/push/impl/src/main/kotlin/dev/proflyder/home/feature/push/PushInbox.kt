@@ -21,6 +21,7 @@ class PushInbox internal constructor(
     private val findPhone: FindPhoneController,
     private val sync: SyncSignalSink,
     private val clock: Clock,
+    private val agentSignals: Set<AgentSignalReceiver>,
 ) : AppStartable {
     override fun start() {
         PushChannels.ensure(context)
@@ -40,6 +41,7 @@ class PushInbox internal constructor(
         when (message) {
             is PushMessage.Find -> ring(message, sentAtMillis)
             is PushMessage.Notify -> notify(message)
+            is PushMessage.Agent -> agentSignals.forEach { it.received(message.signal) }
             is PushMessage.Sync -> sync.publish(message.signal)
         }
     }

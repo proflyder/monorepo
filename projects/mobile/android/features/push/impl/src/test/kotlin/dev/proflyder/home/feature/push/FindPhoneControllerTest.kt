@@ -71,7 +71,7 @@ class FindPhoneControllerTest {
 
     private fun inbox(): PushInbox {
         shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        return PushInbox(application, NoTokens, registrar(), notifier, controller, FakeSyncSignals(), clock)
+        return PushInbox(application, NoTokens, registrar(), notifier, controller, FakeSyncSignals(), clock, emptySet())
     }
 
     @Test
