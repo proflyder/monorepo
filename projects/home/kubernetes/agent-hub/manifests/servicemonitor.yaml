@@ -1,0 +1,22 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: hub-relay
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    matchNames:
+      - agent-hub
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hub-relay
+      app.kubernetes.io/component: http
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

@@ -26,6 +26,7 @@ patches in `patches/`.
 | `flux-image-automation` / `flux-image-policies` | `flux/image-automation`, `flux/image-automation/policies` |
 | `app-wakegrant`, `app-intercom`, `app-phone-push`, `app-secrets-gateway`, `app-currency-bot`, `app-mcp-gateway` | `<unit>/manifests` |
 | `app-ha-executors` | `scheduler/manifests` (scheduler + ha-bridge + ha-control + ha-scenario) |
+| `app-agent-hub` | `agent-hub/manifests`; suspended until the relay is switched on |
 | `app-ha-config-sync` | `ha-config-sync/manifests` |
 | `app-station-updater` | `station-updater`; also depends on `flux-image-policies` |
 | `app-voice-runtime` | `projects/home-assistant/deploy/flux` (`HelmRelease/runtime`: STT/TTS, voice-proxy, health exporter) |

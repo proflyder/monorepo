@@ -54,6 +54,7 @@ test("deploy images and native publish repositories of units.mjs are considered"
     "ha-scenario",
     "health-exporter",
     "home-deploy",
+    "hub-relay",
     "intercom",
     "mcp-gateway",
     "phone-push",

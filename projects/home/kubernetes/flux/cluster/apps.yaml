@@ -479,3 +479,35 @@ spec:
       kind: Deployment
       name: station-updater
       namespace: home-assistant
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: app-agent-hub
+  namespace: flux-system
+spec:
+  interval: 1m
+  retryInterval: 1m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./projects/home/kubernetes/agent-hub/manifests
+  prune: true
+  wait: true
+  suspend: true
+  dependsOn:
+    - name: platform
+    - name: home-app-pins
+    - name: app-phone-push
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: home-app-images
+      - kind: Secret
+        name: flux-app-settings
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: hub-relay
+      namespace: agent-hub

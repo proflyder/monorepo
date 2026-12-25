@@ -1,0 +1,116 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hub-relay-data
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-retain
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hub-relay
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home
+  annotations:
+    proflyder.dev/build: "${BUILD_ID}"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hub-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hub-relay
+      annotations:
+        proflyder.dev/rollout: ${HUB_RELAY_IMAGE}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub-relay
+          image: ${HUB_RELAY_IMAGE}
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          env:
+            - name: HUB_RELAY_KEY_FILE
+              value: /run/secrets/hub-relay/relay_key.pem
+            - name: HUB_RELAY_STATE
+              value: /data/relay.db
+            - name: HUB_RELAY_PUSH_URL
+              value: http://phone-push.home-assistant.svc.cluster.local:8095/v1/push/agent-signal
+            - name: HUB_RELAY_PUSH_TOKEN_FILE
+              value: /run/secrets/hub-relay/push_token
+          ports:
+            - name: guards
+              containerPort: 7443
+              protocol: TCP
+            - name: clients
+              containerPort: 7444
+              protocol: TCP
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 1
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/hub-relay", "healthcheck"]
+            initialDelaySeconds: 15
+            periodSeconds: 60
+            timeoutSeconds: 7
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: secrets
+              mountPath: /run/secrets/hub-relay
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hub-relay-data
+        - name: secrets
+          secret:
+            secretName: hub-relay
+            defaultMode: 0440

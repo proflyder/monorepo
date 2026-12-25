@@ -134,6 +134,7 @@ interactive CLI in the pod with the same environment as turns. Details:
 | secrets-gateway | `solutions/secrets-gateway/README.md`, `projects/home/kubernetes/secrets-gateway/README.md` |
 | wakegrant | `projects/home/kubernetes/wakegrant/README.md` |
 | currency-bot | `projects/home/kubernetes/currency-bot/README.md` |
+| agent hub relay | `projects/home/kubernetes/agent-hub/README.md` |
 | voice runtime (STT/TTS, voice-proxy) | `projects/home-assistant/deploy/README.md`, `KUBERNETES-OPERATIONS.md` |
 | agent-host assistants | `projects/home/kubernetes/agent-host/README.md` |
 | voice, phrases, profile | `projects/home-assistant/ha-voice/README.md` |

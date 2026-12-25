@@ -17,7 +17,8 @@ FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN"
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
 APP_SETTINGS = {"BB_CT_IP", "BB_PROJECT_ENGLISH_NOTES",
                 "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
-                "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
+                "HAOS_IP", "HA_URL", "HUB_CLIENT_NODE_PORT",
+                "HUB_GUARD_NODE_PORT", "INTERCOM_NODE_PORT", "LAN_CIDR",
                 "NODE_LAN_IP", "PVE_IP", "SCHEDULER_NODE_PORT", "STATION_IP",
                 "VPN_CT_IP", "WAKE_GRANT_NODE_PORT"}
 PINNED_SETTINGS = {"BUILD_ID"}
@@ -244,6 +245,7 @@ class Cluster(unittest.TestCase):
             "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
             "flux-image-automation", "flux-image-policies", "app-station-updater",
+            "app-agent-hub",
         })
         sources = {
             "home-app-pins": ("GitRepository", "flux-pins"),
@@ -360,6 +362,7 @@ class Cluster(unittest.TestCase):
             "secrets-gateway": K8S / "secrets-gateway/manifests",
             "voice-runtime": ROOT / "projects/home-assistant/deploy/flux",
             "agent-host": K8S / "agent-host/work",
+            "hub-relay": K8S / "agent-hub/manifests",
         }
         self.assertEqual({unit["id"] for unit in units}, set(paths))
         unused = {("scheduler", "home-deploy")}

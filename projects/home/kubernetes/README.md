@@ -26,7 +26,7 @@ operations and recovery: `docs/KUBERNETES-OPERATIONS.md`.
 | [ingress/](ingress/) | Traefik, cert-manager, shared routes |
 | `observability/` | kube-prometheus-stack, Loki, Alloy, rules; dashboards live in `projects/home-assistant/observability/` |
 | [vaultwarden/](vaultwarden/), [nexus/](nexus/) | password manager, CI artifact cache |
-| [scheduler/](scheduler/), [mcp-gateway/](mcp-gateway/), [intercom/](intercom/), [phone-push/](phone-push/), [wakegrant/](wakegrant/), [currency-bot/](currency-bot/), [ha-config-sync/](ha-config-sync/), [pve-exporter/](pve-exporter/), [secrets-gateway/](secrets-gateway/), [station-updater/](station-updater/) | application units |
+| [scheduler/](scheduler/), [mcp-gateway/](mcp-gateway/), [intercom/](intercom/), [phone-push/](phone-push/), [wakegrant/](wakegrant/), [agent-hub/](agent-hub/), [currency-bot/](currency-bot/), [ha-config-sync/](ha-config-sync/), [pve-exporter/](pve-exporter/), [secrets-gateway/](secrets-gateway/), [station-updater/](station-updater/) | application units |
 | [agent-host/](agent-host/) | assistants: `work` and `personal` instances |
 | [management-firewall/](management-firewall/), [voice-firewall/](voice-firewall/) | nftables on the K3s node |
 

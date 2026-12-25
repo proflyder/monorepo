@@ -1,0 +1,13 @@
+[Unit]
+Description=Restrict the agent hub NodePorts to the home LAN
+After=nftables.service
+Before=k3s.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/home-agent-hub.nft
+ExecReload=/usr/sbin/nft -f /etc/home-agent-hub.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -179,12 +179,6 @@ export const config = {
           "//solutions/agent-hub/crates/hub-protocol:unit_tests",
           "//solutions/agent-hub/crates/hub-protocol:rustfmt",
           "//solutions/agent-hub/crates/hub-protocol:clippy",
-          "//solutions/agent-hub/crates/hub-relay:unit_tests",
-          "//solutions/agent-hub/crates/hub-relay:relay_tests",
-          "//solutions/agent-hub/crates/hub-relay:attack_tests",
-          "//solutions/agent-hub/crates/hub-relay:load_tests",
-          "//solutions/agent-hub/crates/hub-relay:rustfmt",
-          "//solutions/agent-hub/crates/hub-relay:clippy",
           "//solutions/agent-hub/crates/hub-testing:contract_tests",
           "//solutions/agent-hub/crates/hub-testing:fakes_tests",
           "//solutions/agent-hub/crates/hub-testing:rustfmt",
@@ -201,6 +195,38 @@ export const config = {
           "//solutions/agent-hub/crates/...",
           "//solutions/agent-hub/adapters/...",
         ],
+      },
+    },
+    {
+      id: "hub-relay",
+      platform: "bazel",
+      title: "solutions/agent-hub/crates/hub-relay (relay service) + home deployment",
+      paths: [
+        "solutions/agent-hub/BUILD.bazel",
+        "solutions/agent-hub/crates/hub-relay/**",
+      ],
+      deploy: {
+        builder: "bazel",
+        target_root: "//solutions/agent-hub",
+        images: ["hub-relay"],
+        workloads: ["hub-relay"],
+        namespace: "agent-hub",
+      },
+      rollback: {
+        kind: "flux-pins",
+        source: "DECISIONS 54 and projects/home/kubernetes/agent-hub/README.md",
+      },
+      bazel: {
+        roots: ["//solutions/agent-hub/crates/hub-relay"],
+        test_targets: [
+          "//solutions/agent-hub/crates/hub-relay:unit_tests",
+          "//solutions/agent-hub/crates/hub-relay:relay_tests",
+          "//solutions/agent-hub/crates/hub-relay:attack_tests",
+          "//solutions/agent-hub/crates/hub-relay:load_tests",
+          "//solutions/agent-hub/crates/hub-relay:rustfmt",
+          "//solutions/agent-hub/crates/hub-relay:clippy",
+        ],
+        build_targets: ["//solutions/agent-hub/crates/hub-relay/..."],
       },
     },
     {
@@ -1151,6 +1177,16 @@ export const config = {
     },
 
     {
+      id: "agent-hub-deploy",
+      platform: "python",
+      title: "projects/home/kubernetes/agent-hub (relay manifests, firewall, VPN rules)",
+      paths: ["projects/home/kubernetes/agent-hub/**"],
+      python: {
+        suites: ["projects/home/kubernetes/agent-hub"],
+      },
+    },
+
+    {
       id: "mcp-gateway-deploy",
       platform: "python",
       title: "projects/home/kubernetes/mcp-gateway (catalog/RBAC/manifest contract)",
@@ -1251,6 +1287,7 @@ export const config = {
         "projects/home/kubernetes/ingress/**",
         "projects/home/kubernetes/observability/**",
         "projects/home/kubernetes/vaultwarden/**",
+        "projects/home/kubernetes/agent-hub/manifests/**",
         "projects/home/kubernetes/wakegrant/manifests/**",
         "projects/home/kubernetes/intercom/manifests/**",
         "projects/home/kubernetes/secrets-gateway/manifests/**",

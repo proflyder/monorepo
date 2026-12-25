@@ -1,0 +1,96 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: agent-hub
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-relay
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hub-relay
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: ${LAN_CIDR}
+      ports:
+        - protocol: TCP
+          port: 7443
+        - protocol: TCP
+          port: 7444
+    - from:
+        - ipBlock:
+            cidr: ${NODE_LAN_IP}/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: home-assistant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: phone-push
+      ports:
+        - protocol: TCP
+          port: 8095
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: phone-push-from-hub-relay
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: hub-relay
+    app.kubernetes.io/part-of: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: phone-push
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agent-hub
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hub-relay
+      ports:
+        - protocol: TCP
+          port: 8095
