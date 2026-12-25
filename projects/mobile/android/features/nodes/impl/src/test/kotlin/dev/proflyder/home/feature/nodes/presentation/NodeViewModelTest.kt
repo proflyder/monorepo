@@ -79,7 +79,7 @@ class NodeViewModelTest {
         assertEquals("http://127.0.0.1:${record.ports[T3_APP_ID]}", state.session?.address)
 
         viewModel.dispatch(NodeIntent.LaunchApp)
-        assertEquals("launch.t3", (event() as NodeEvent.Launch).intent.action)
+        assertEquals("launch.$T3_APP_ID", (event() as NodeEvent.Launch).intent.action)
         viewModel.dispatch(NodeIntent.CopyAddress)
         assertEquals(NodeEvent.Copy(checkNotNull(state.session).address), event())
         viewModel.dispatch(NodeIntent.RenewAccess)
