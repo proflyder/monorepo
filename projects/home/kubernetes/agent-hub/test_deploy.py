@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -36,6 +37,14 @@ class Switch(unittest.TestCase):
                  if "kubernetes/agent-hub" in doc["spec"].get("path", "")]
         self.assertEqual([doc["metadata"]["name"] for doc in users], ["app-agent-hub"])
         self.assertIsInstance(users[0]["spec"]["suspend"], bool)
+
+    def test_the_documented_image_objects_follow_the_deployed_ones(self):
+        text = (HERE / "README.md").read_text().split("```yaml\n", 1)[1].split("```", 1)[0]
+        documented = list(yaml.safe_load_all(textwrap.dedent(text)))
+        images = HERE.parent / "flux/image-automation/policies/images.yaml"
+        expected = [json.loads(json.dumps(doc).replace("wakegrant", "hub-relay"))
+                    for doc in load(images) if doc["metadata"]["name"] == "wakegrant"]
+        self.assertEqual([doc for doc in documented if doc], expected)
 
 
 class Workload(unittest.TestCase):

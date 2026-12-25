@@ -42,14 +42,49 @@ a `0600` temporary file with the command from the relay README and delete the fi
 
 1. Write the four values above.
 2. Make the GHCR package `hub-relay` public; the first publication creates it
-   private. Check that `ImagePolicy/hub-relay` shows a tag.
-3. Add `HUB_RELAY_IMAGE` with its setter marker to `deploy/home-apps`
+   private and only the owner can change that, in the web UI.
+3. Add the image objects to `../flux/image-automation/policies/images.yaml` in a
+   PR. They are left out until now because they stay not ready while the package
+   is private. After the merge `ImagePolicy/hub-relay` must show a tag.
+
+   ```yaml
+   ---
+   apiVersion: image.toolkit.fluxcd.io/v1
+   kind: ImageRepository
+   metadata:
+     name: hub-relay
+     namespace: flux-system
+     labels:
+       proflyder.dev/image-set: home-apps
+   spec:
+     image: ghcr.io/proflyder/hub-relay
+     interval: 10m
+     timeout: 1m
+   ---
+   apiVersion: image.toolkit.fluxcd.io/v1
+   kind: ImagePolicy
+   metadata:
+     name: hub-relay
+     namespace: flux-system
+   spec:
+     imageRepositoryRef:
+       name: hub-relay
+     filterTags:
+       pattern: '^1\.0\.[0-9]+$'
+     policy:
+       semver:
+         range: '>=1.0.0 <1.1.0'
+     digestReflectionPolicy: Always
+     interval: 10m
+   ```
+
+4. Add `HUB_RELAY_IMAGE` with its setter marker to `deploy/home-apps`
    ([`../flux/README.md`](../flux/README.md), "Setter markers").
-4. Install the host firewall (next section).
-5. In one PR set `suspend: false` and move the relay from `ignore_workloads` to
+5. Install the host firewall (next section).
+6. In one PR set `suspend: false` and move the relay from `ignore_workloads` to
    `services` in `../mcp-gateway/manifests/catalog.yaml`. While it is off, a
    `services` entry would show it as broken in the cluster report.
-6. Check:
+7. Check:
 
 ```bash
 mise run kubectl -- -n flux-system get kustomization app-agent-hub
