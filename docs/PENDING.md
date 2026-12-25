@@ -312,6 +312,12 @@ Each stage is its own PR with its own checks; software facts are in
       signature. A separate Windows account for the connector would keep its
       files away from other programs of the user; decide whether that is worth
       the installation work.
+- [ ] **Android client on a real phone.** Not proven without a device and a guard:
+      the TLS exporter and hybrid group of the system Conscrypt, the owner check
+      at home under the own VPN, separate T3 Code sessions on `127.0.0.2` and
+      `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
+      approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
+      app targets API 37.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

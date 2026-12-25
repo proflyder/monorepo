@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="@dimen/ds_space_l"
+    android:paddingTop="@dimen/ds_space_s"
+    android:paddingEnd="@dimen/ds_space_l"
+    android:paddingBottom="@dimen/ds_space_xs">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/node_button_main"
+        style="@style/Widget.Home.Button.Filled.L"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        tools:text="@string/nodes_open_access" />
+</FrameLayout>

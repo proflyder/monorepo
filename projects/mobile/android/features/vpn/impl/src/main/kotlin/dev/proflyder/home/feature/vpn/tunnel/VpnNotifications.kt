@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import dev.proflyder.home.core.runtime.IntentToken
 import dev.proflyder.home.feature.push.PushIntents
 import dev.proflyder.home.feature.vpn.VpnConnection
+import dev.proflyder.home.feature.vpn.VpnRoutes
 import dev.proflyder.home.feature.vpn.impl.R
 import dev.proflyder.home.feature.vpn.presentation.VpnTexts
 
@@ -49,7 +50,7 @@ internal object VpnNotifications {
 
     internal fun decorate(context: Context, intent: Intent): Intent =
         intent
-            .putExtra(PushIntents.EXTRA_DEEP_LINK, VpnDestinationRoute.ROUTE)
+            .putExtra(PushIntents.EXTRA_DEEP_LINK, VpnRoutes.MAIN)
             .putExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN, IntentToken(context).current())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
@@ -70,8 +71,4 @@ internal object VpnNotifications {
     )
 
     private const val REQUEST_DISCONNECT = 1
-}
-
-internal object VpnDestinationRoute {
-    const val ROUTE = "vpn/main"
 }

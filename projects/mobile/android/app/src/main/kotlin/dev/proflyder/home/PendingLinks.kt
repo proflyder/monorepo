@@ -2,7 +2,6 @@ package dev.proflyder.home
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.core.os.BundleCompat
 import dev.proflyder.home.core.access.AppAccessSource
 import dev.proflyder.home.core.access.AppAccessState
 import dev.proflyder.home.core.navigation.DeepLinkResolver
@@ -18,25 +17,29 @@ internal class PendingLinks(
     scope: CoroutineScope,
 ) {
     private val waiting = LatestLauncher(scope)
-    private var pending: Intent? = null
+    private var pending: String? = null
 
     fun open(intent: Intent) {
-        val link = Intent(intent)
+        val link = resolver.take(intent)
         waiting.cancel()
         pending = null
-        val unknownAccess = access.state.value == AppAccessState.Unknown
-        if (!resolver.open(intent, navigator) && unknownAccess) openWhenReady(link)
+        link?.let(::openNowOrWhenReady)
     }
 
     fun restore(state: Bundle) {
-        BundleCompat.getParcelable(state, KEY, Intent::class.java)?.let(::open)
+        state.getString(KEY)?.let(::openNowOrWhenReady)
     }
 
     fun save(state: Bundle) {
-        state.putParcelable(KEY, pending)
+        state.putString(KEY, pending)
     }
 
-    private fun openWhenReady(link: Intent) {
+    private fun openNowOrWhenReady(link: String) {
+        val unknownAccess = access.state.value == AppAccessState.Unknown
+        if (!resolver.open(link, navigator) && unknownAccess) openWhenReady(link)
+    }
+
+    private fun openWhenReady(link: String) {
         pending = link
         waiting.launch {
             access.state.first { it is AppAccessState.Ready }

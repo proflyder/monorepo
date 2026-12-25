@@ -20,6 +20,7 @@ import dev.proflyder.home.core.model.Usage
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.access.AccessRoutes
 import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
+import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
 import dev.proflyder.home.feature.system.SystemState
@@ -35,6 +36,7 @@ internal class SystemRows(private val context: Context) {
         if (links.access) add(accessCard())
         if (links.secrets) add(secretsCard())
         if (links.assistant) add(assistantCard())
+        if (links.machines) add(machinesCard())
     }
 
     fun health(snapshot: SystemSnapshot): List<SystemRow> {
@@ -66,6 +68,13 @@ internal class SystemRows(private val context: Context) {
         title = context.getString(R.string.system_card_assistant_panel),
         subtitle = context.getString(R.string.system_card_assistant_panel_subtitle),
         route = Route.Link(AssistantPanelRoutes.OVERVIEW),
+    )
+
+    private fun machinesCard(): SystemRow.Link = SystemRow.Link(
+        key = "machines",
+        title = context.getString(R.string.system_card_machines),
+        subtitle = context.getString(R.string.system_card_machines_subtitle),
+        route = Route.Link(NodesRoutes.MACHINES),
     )
 
     private fun accessCard(): SystemRow.Link = SystemRow.Link(

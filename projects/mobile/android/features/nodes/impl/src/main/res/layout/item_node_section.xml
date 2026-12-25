@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/node_section_title"
+    style="@style/Widget.Home.SectionHeader"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/ds_space_m"
+    android:layout_marginBottom="@dimen/ds_space_xs"
+    android:paddingStart="@dimen/ds_space_l"
+    android:paddingEnd="@dimen/ds_space_l"
+    tools:ignore="SelectableText"
+    tools:text="@string/nodes_app" />
