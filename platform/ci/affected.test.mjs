@@ -2098,7 +2098,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   ]);
   assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), [
     "platform-deploy",
-    "voice-proxy", "agent-hub", "hub-relay", "code-index",
+    "voice-proxy", "agent-hub", "hub-relay", "agent-hub-e2e", "code-index",
     "health-exporter",
     "scheduler",
     "wakegrant",
