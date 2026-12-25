@@ -402,13 +402,14 @@ test("real repo: native workflow change runs native units without releasing them
   );
   assert.equal(result.routes.native.mode, "all");
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
@@ -496,6 +497,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     }),
   );
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
@@ -505,6 +507,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
   assert.deepEqual(
     entries.native.map((entry) => [entry.id, entry.publish]),
     [
+      ["hub-connector-windows", false],
       ["code-index-release", false],
       ["bulb-engine-windows", false],
       ["logon-provider", false],
@@ -2055,6 +2058,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
@@ -2133,6 +2137,7 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
@@ -2146,6 +2151,7 @@ test("platform bazel routing: windows patches reach only native", () => {
   assert.deepEqual(result.changed, [affected.BAZEL_CONFIG_NATIVE]);
   assert.deepEqual(result.routes.android.units, []);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
@@ -2177,6 +2183,7 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
     "solutions/scheduler/crates/scheduler/src/api/service.rs",
   ]);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "hub-connector-windows",
     "code-index-release",
     "bulb-engine-windows",
     "logon-provider",
@@ -2318,7 +2325,7 @@ test("real repo: markdown inside a native unit does not release it when every un
     }),
   );
   const native = affected.matrixEntries(result, config).native;
-  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "logon-provider", "pulsar"]);
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "pulsar"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
 
@@ -2486,7 +2493,7 @@ test("resolveBase: an explicit base that is gone gives no base instead of HEAD",
   assert.match(affected.resolveBase(REPO, "HEAD"), /^[0-9a-f]{40}$/);
 });
 
-test("release: a missing base publishes every native unit and every image", async () => {
+test("release: a missing base publishes every released native unit and every image", async () => {
   const computed = await withAsyncDeps(
     {
       route: (config, changed, options) =>
@@ -2497,8 +2504,8 @@ test("release: a missing base publishes every native unit and every image", asyn
   const outputs = affected.githubOutputs(computed);
   assert.equal(outputs.everything, "true");
   assert.deepEqual(
-    JSON.parse(outputs.native_units).filter((entry) => !entry.publish),
-    [],
+    JSON.parse(outputs.native_units).filter((entry) => !entry.publish).map((entry) => entry.id),
+    ["hub-connector-windows"],
   );
   assert.deepEqual(
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),

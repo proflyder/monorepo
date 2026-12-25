@@ -3,7 +3,30 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_tes
 
 package(default_visibility = ["//visibility:public"])
 
-DEPS = []
+DEPS = [
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
+    "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "//solutions/agent-hub/crates/hub-transport:hub_transport",
+    "@crates//:bytes",
+    "@crates//:clap",
+    "@crates//:hex",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tokio-util",
+    "@crates//:tracing",
+]
+
+TEST_DEPS = [
+    ":hub_connector",
+    "//solutions/agent-hub/crates/hub-identity:hub_identity",
+    "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    "//solutions/agent-hub/crates/hub-testing:hub_testing",
+    "//solutions/agent-hub/crates/hub-transport:hub_transport",
+    "@crates//:tempfile",
+    "@crates//:tokio",
+]
 
 rust_library(
     name = "hub_connector",
@@ -19,7 +42,41 @@ rust_test(
     crate = ":hub_connector",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS,
+    deps = DEPS + [
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "@crates//:rand",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "forward_tests",
+    size = "small",
+    srcs = [
+        "tests/forward.rs",
+        "tests/support/mod.rs",
+    ],
+    crate_root = "tests/forward.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = TEST_DEPS + [
+        "//solutions/agent-hub/crates/hub-relay:hub_relay",
+        "@crates//:sha2",
+        "@crates//:tokio-util",
+    ],
+)
+
+rust_test(
+    name = "control_tests",
+    size = "small",
+    srcs = [
+        "tests/control.rs",
+        "tests/support/mod.rs",
+    ],
+    crate_root = "tests/control.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = TEST_DEPS + ["@crates//:serde_json"],
 )
 
 extract_cargo_lints(
@@ -34,6 +91,8 @@ rustfmt_test(
     targets = [
         ":hub_connector",
         ":unit_tests",
+        ":forward_tests",
+        ":control_tests",
     ],
 )
 
@@ -43,5 +102,7 @@ rust_clippy_test(
     targets = [
         ":hub_connector",
         ":unit_tests",
+        ":forward_tests",
+        ":control_tests",
     ],
 )

@@ -267,13 +267,23 @@ Each stage is its own PR with its own checks; software facts are in
 
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
       messages, interfaces, fakes and fixtures. Open: guard
-      with enrolment, grants and audit; connector for Windows; Android connector
-      and screens; node package; app adapter; push and assistant routes in the
+      with enrolment, grants and audit; Android connector and screens; node package; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
+- [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
+      linted for Windows, but its system part has never run. Next: check that the
+      TPM key cannot be exported, that Windows Hello creates an ES256 key, that a
+      foreign program and a second user are refused, the tray, and the stock app
+      at a `127.0.0.x` address. The test for cookies of two nodes does not run on
+      macOS; it runs on Linux in CI.
+- [ ] **Delivery of the connector.** CI builds the two programs and publishes
+      nothing. Decide on installation, start at logon, updates and a code
+      signature. A separate Windows account for the connector would keep its
+      files away from other programs of the user; decide whether that is worth
+      the installation work.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.
