@@ -65,7 +65,7 @@ internal class ClientRows(private val texts: NodeTexts) {
             NodeRow.Choice("assistant-time", timeOptions, state.assistantTimes.indexOf(state.chosenAssistantTime)),
             NodeRow.Button(
                 key = "assistant-open",
-                text = texts.text(R.string.nodes_open_access),
+                text = texts.text(R.string.nodes_open_tasks),
                 kind = ButtonKind.SIDE,
                 intent = NodeIntent.OpenForClient(client.id),
                 isBusy = state.work == NodeWork.FOR_CLIENT,

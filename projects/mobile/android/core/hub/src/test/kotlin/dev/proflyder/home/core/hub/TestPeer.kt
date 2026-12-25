@@ -51,7 +51,7 @@ internal class PeerSession(private val socket: SSLSocket, val exporter: ByteArra
     fun read(): ClientFrame = frames.read(ClientFrame.parser())
 
     fun answer(request: ClientFrame, fill: GuardFrame.Builder.() -> Unit) =
-        frames.write(GuardFrame.newBuilder().setVersion(1).setRequestId(request.requestId).apply(fill).build())
+        frames.write(GuardFrame.newBuilder().setVersion(HubContract.CHANNEL_VERSIONS.max).setRequestId(request.requestId).apply(fill).build())
 
     fun close() = socket.close()
 }

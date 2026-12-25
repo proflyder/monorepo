@@ -15,7 +15,7 @@ use hub_identity::join;
 use hub_identity::signer::{ApprovalSigner as _, Signer as _};
 use hub_protocol::adapter::{AdapterToGuard, GuardToAdapter};
 use hub_protocol::channel::{
-    ClientFrame, GetNodeStatus, GuardFrame, ListHistory, Lock, SignedEnvelope,
+    ClientFrame, GetNodeStatus, GuardFrame, ListHistory, Lock, PrepareEnrolment, SignedEnvelope,
 };
 use hub_protocol::contract::GRANT_PAYLOAD_TYPE;
 use hub_protocol::enrolment::Invite;
@@ -328,6 +328,10 @@ async fn the_guard_survives_damaged_requests() {
     let mut originals: Vec<_> = [
         client_frame(open_app(APP)),
         client_frame(phone().opening(HOUR)),
+        client_frame(PrepareEnrolment {
+            key_commitment: vec![3; 32],
+            ..PrepareEnrolment::default()
+        }),
         client_frame(phone().enrol_request(&[3; 16])),
         client_frame(phone().sign(&fixtures::statement())),
         client_frame(phone().revoking()),

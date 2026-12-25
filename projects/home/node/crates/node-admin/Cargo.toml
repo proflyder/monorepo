@@ -15,6 +15,7 @@ name = "node-admin"
 path = "src/main.rs"
 
 [dependencies]
+android-attestation = { path = "../../../../../packages/rust/android-attestation" }
 anyhow = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }

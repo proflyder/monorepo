@@ -6,6 +6,7 @@ use std::time::Duration;
 use hub_protocol::key::{AppId, NodeId};
 use hub_protocol::port::SignalSink;
 use hub_transport::ByteStream;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -13,6 +14,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use super::link::AdapterLinks;
 use super::signals::{self, SignalDelivery};
 use super::tasks;
+use crate::access::TaskGrants;
 use crate::config::{AdapterMode, NodeConfig};
 use crate::metrics::Metrics;
 use crate::platform::{self, LocalListener};
@@ -36,6 +38,7 @@ pub struct AdapterServers<K> {
     directory: PathBuf,
     signals: Arc<SignalDelivery<K>>,
     links: Arc<AdapterLinks>,
+    grants: watch::Receiver<TaskGrants>,
     running: BTreeMap<Socket, Running>,
 }
 
@@ -45,6 +48,7 @@ impl<K: SignalSink> AdapterServers<K> {
         node: NodeId,
         sink: K,
         links: Arc<AdapterLinks>,
+        grants: watch::Receiver<TaskGrants>,
         metrics: Arc<Metrics>,
     ) -> Self {
         Self {
@@ -55,6 +59,7 @@ impl<K: SignalSink> AdapterServers<K> {
                 metrics,
             }),
             links,
+            grants,
             running: BTreeMap::new(),
         }
     }
@@ -116,7 +121,10 @@ impl<K: SignalSink> AdapterServers<K> {
             }
             AdapterMode::Tasks => {
                 let link = self.links.add(app.clone());
-                let serve = move |stream| tasks::serve(link.clone(), stream);
+                let (served, grants) = (app.clone(), self.grants.clone());
+                let serve = move |stream| {
+                    tasks::serve(link.clone(), served.clone(), grants.clone(), stream)
+                };
                 let listen = listen(listener, app, account.uid, serve);
                 tokio::spawn(stopping.run_until_cancelled_owned(listen));
             }

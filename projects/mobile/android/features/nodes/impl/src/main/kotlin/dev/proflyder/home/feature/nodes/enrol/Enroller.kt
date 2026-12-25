@@ -7,13 +7,17 @@ import agenthub.proto.channel.v1.AttestationFormat
 import agenthub.proto.channel.v1.Enrol
 import agenthub.proto.channel.v1.Enrolled
 import agenthub.proto.channel.v1.GuardFrame
+import agenthub.proto.channel.v1.PrepareEnrolment
 import agenthub.proto.channel.v1.ReplaceApprovalKey
 import agenthub.protocol.Enrolment
+import agenthub.protocol.EnrolmentKeys
+import agenthub.protocol.HubContract
 import agenthub.protocol.KeyIds
 import com.google.protobuf.ByteString
 import dev.proflyder.home.core.hub.HubChannel
 import dev.proflyder.home.core.hub.HubConnections
 import dev.proflyder.home.core.hub.HubResult
+import dev.proflyder.home.core.hub.map
 import dev.proflyder.home.core.hub.then
 import dev.proflyder.home.core.model.AppLogger
 import dev.proflyder.home.core.model.info
@@ -93,8 +97,8 @@ internal class Enroller(
         val approvalKey = keys.createApprovalKey(challenge) ?: return dropping(EnrolOutcome.NoKeys, channelKey)
         val identity = keys.channel(channelKey.alias) ?: return dropping(EnrolOutcome.NoKeys, channelKey, approvalKey)
         val answer = connections.useChannel(invite.node, identity) { channel ->
-            onCode(codeOf(channel, channelKey.publicKeySpki, approvalKey))
-            channel.request(CONFIRMATION_TIME) { setEnrol(enrolMessage(invite, channelKey, approvalKey)) }
+            agreeOnCode(channel, channelKey.publicKeySpki, approvalKey, onCode)
+                .then { channel.request(CONFIRMATION_TIME) { setEnrol(enrolMessage(invite, channelKey, approvalKey)) } }
                 .then { it.answer(GuardFrame.ResponseCase.ENROLLED, GuardFrame::getEnrolled) }
                 .then { checked(it, channelKey) }
         }
@@ -106,8 +110,8 @@ internal class Enroller(
         val identity = keys.channel(record.channelAlias) ?: return EnrolOutcome.NoKeys
         val approvalKey = keys.createApprovalKey(Enrolment.attestationChallenge(invite.secret)) ?: return EnrolOutcome.NoKeys
         val answer = connections.useChannel(invite.node, identity) { channel ->
-            onCode(codeOf(channel, identity.publicKeySpki, approvalKey))
-            channel.request(CONFIRMATION_TIME) { setReplaceApprovalKey(replacement(invite, approvalKey)) }
+            agreeOnCode(channel, identity.publicKeySpki, approvalKey, onCode)
+                .then { channel.request(CONFIRMATION_TIME) { setReplaceApprovalKey(replacement(invite, approvalKey)) } }
                 .then { it.answer(GuardFrame.ResponseCase.APPROVAL_KEY_REPLACED) { } }
         }
         if (answer !is HubResult.Success) return dropping(refused(answer), approvalKey)
@@ -115,8 +119,21 @@ internal class Enroller(
             .also { keys.delete(record.approvalAlias) }
     }
 
-    private fun codeOf(channel: HubChannel, channelKeySpki: ByteArray, approvalKey: CreatedKey): String =
-        Enrolment.confirmationCode(channel.nodeKeySpki, channelKeySpki, approvalKey.publicKeySpki)
+    private suspend fun agreeOnCode(
+        channel: HubChannel,
+        channelKeySpki: ByteArray,
+        approvalKey: CreatedKey,
+        onCode: (String) -> Unit,
+    ): HubResult<Unit> {
+        val enrolled = EnrolmentKeys(channel.nodeKeySpki, channelKeySpki, approvalKey.publicKeySpki)
+        return channel.request { setPrepareEnrolment(commitmentTo(enrolled)) }
+            .then { it.answer(GuardFrame.ResponseCase.ENROLMENT_PREPARED, GuardFrame::getEnrolmentPrepared) }
+            .then { checkedNonce(it.nonce) }
+            .map { nonce -> onCode(enrolled.confirmationCode(nonce)) }
+    }
+
+    private fun checkedNonce(nonce: ByteString): HubResult<ByteArray> =
+        if (nonce.size() == HubContract.ENROLMENT_NONCE_BYTES) HubResult.Success(nonce.toByteArray()) else outOfProtocol()
 
     private fun checked(enrolled: Enrolled, channelKey: CreatedKey): HubResult<Enrolled> {
         val ownId = KeyIds.fromDigest(KeyIds.digest(channelKey.publicKeySpki))
@@ -167,6 +184,9 @@ internal class Enroller(
         val CONFIRMATION_TIME = 10.minutes
     }
 }
+
+private fun commitmentTo(keys: EnrolmentKeys): PrepareEnrolment =
+    PrepareEnrolment.newBuilder().setKeyCommitment(ByteString.copyFrom(keys.commitment())).build()
 
 private fun enrolMessage(invite: Invite, channelKey: CreatedKey, approvalKey: CreatedKey): Enrol = Enrol.newBuilder()
     .setSecret(ByteString.copyFrom(invite.secret))

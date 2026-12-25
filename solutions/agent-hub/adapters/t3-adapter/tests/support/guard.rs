@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use hub_protocol::adapter::__buffa::oneof::{adapter_to_guard, guard_to_adapter};
-use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskCall};
+use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskAccess, TaskCall};
 use hub_protocol::channel::__buffa::oneof::{task_request, task_response};
 use hub_protocol::channel::TaskRequest;
 use hub_protocol::common::{SignalAck, VersionRange};
@@ -25,7 +25,7 @@ impl FakeGuard {
             .expect("accept");
         GuardSide {
             stream,
-            versions: Some((1, 1)),
+            versions: Some((2, 2)),
             requests: 0,
         }
     }
@@ -65,6 +65,14 @@ impl GuardSide {
         }
         let bytes = frame::encode(&message).expect("frame");
         self.stream.write_all(&bytes).await.expect("write");
+    }
+
+    pub async fn access(&mut self, clients: &[&str]) {
+        let access = TaskAccess {
+            client_ids: clients.iter().map(ToString::to_string).collect(),
+            ..TaskAccess::default()
+        };
+        self.send(0, Some(access.into())).await;
     }
 
     pub async fn signal(&mut self) -> AdapterSignal {

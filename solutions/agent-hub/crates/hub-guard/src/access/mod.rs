@@ -9,8 +9,10 @@ mod views;
 
 pub use approvals::Caller;
 pub use desk::{Candidate, DeskError, INVITE_TTL, Invitation, NewClient, Outcome, Purpose, Ticket};
-pub use enrolment::{EnrolmentRequest, Finished, OpenError, OpenInvite, PendingEnrolment};
-pub use grants::StreamLease;
+pub use enrolment::{
+    EnrolmentRequest, Finished, OpenError, OpenInvite, PendingEnrolment, PreparedKeys,
+};
+pub use grants::{StreamLease, TaskGrants, TaskWeight};
 pub use streams::{Counters, Registration, TooManyConnections};
 
 use std::path::Path;
@@ -26,6 +28,7 @@ use hub_policy::{AuditEvent, GrantStore as _};
 use hub_protocol::channel::{AuditAction, DenyCode};
 use hub_protocol::key::{ClientId, NodeId, PublicKey};
 use hub_protocol::port::Clock;
+use tokio::sync::watch;
 
 use crate::audit::Recorder;
 use crate::config::LiveConfig;
@@ -39,6 +42,8 @@ use streams::Connections;
 
 const REQUEST_BURST: u32 = 200;
 const REQUESTS_PER_SECOND: u32 = 20;
+const NONCE_BURST: u32 = 16;
+const NONCES_PER_SECOND: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("refused: {code:?}")]
@@ -93,6 +98,8 @@ pub struct Access {
     connections: Connections,
     app_health: AppHealth,
     desk: Arc<Desk>,
+    task_grants: watch::Sender<TaskGrants>,
+    enrolment_nonces: RateLimit<Option<ClientId>>,
     transition: Mutex<()>,
 }
 
@@ -116,6 +123,8 @@ impl Access {
             connections: Connections::default(),
             app_health: AppHealth::default(),
             desk: Arc::default(),
+            task_grants: watch::Sender::default(),
+            enrolment_nonces: RateLimit::new(NONCE_BURST, NONCES_PER_SECOND),
             transition: Mutex::default(),
         })
     }
@@ -132,6 +141,11 @@ impl Access {
 
     pub fn register(&self, client: &ClientId) -> Result<Registration, TooManyConnections> {
         self.connections.register(client)
+    }
+
+    #[must_use]
+    pub fn task_grants(&self) -> watch::Receiver<TaskGrants> {
+        self.task_grants.subscribe()
     }
 
     pub fn forget_connection(&self, id: u64) {

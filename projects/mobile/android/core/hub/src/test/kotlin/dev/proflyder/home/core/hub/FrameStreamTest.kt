@@ -102,6 +102,6 @@ class FrameStreamTest {
 
     private companion object {
         const val SEED = 20261225
-        const val FIXTURES = "solutions/agent-hub/testdata/contract/hub-v1.json"
+        const val FIXTURES = "solutions/agent-hub/testdata/contract/hub-v2.json"
     }
 }

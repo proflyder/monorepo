@@ -7,11 +7,12 @@ use hub_protocol::channel::{
 };
 use hub_protocol::contract::{
     ATTESTATION_CHALLENGE_LABEL, CHANNEL_ALPN, CHANNEL_EXPORTER_LABEL, CHANNEL_VERSIONS,
-    ENROLMENT_CODE_LABEL, GRANT_PAYLOAD_TYPE, INVITE_PREFIX, JOIN_PAYLOAD_TYPE, MAX_FRAME_BYTES,
-    MAX_GRANT_SECONDS, SERVER_NAME_SUFFIX, TUNNEL_ALPN, TUNNEL_EXPORTER_LABEL,
+    ENROLMENT_CODE_LABEL, GRANT_PAYLOAD_TYPE, INVITE_PREFIX, JOIN_PAYLOAD_TYPE,
+    KEY_COMMITMENT_LABEL, MAX_FRAME_BYTES, MAX_GRANT_SECONDS, SERVER_NAME_SUFFIX, TUNNEL_ALPN,
+    TUNNEL_EXPORTER_LABEL, TUNNEL_VERSIONS,
 };
 use hub_protocol::dsse::pre_authentication_encoding;
-use hub_protocol::enrolment::{Invite, attestation_challenge, confirmation_code};
+use hub_protocol::enrolment::{EnrolmentKeys, Invite, attestation_challenge};
 use hub_protocol::frame;
 use hub_protocol::key::{AppId, ClientId, NodeId, PublicKey};
 use hub_protocol::statement::GrantTerms;
@@ -24,6 +25,7 @@ const NODE_SEED: u8 = 11;
 const CHANNEL_SEED: u8 = 12;
 const APPROVAL_SEED: u8 = 13;
 const EXPORTER: [u8; 32] = [0x5e; 32];
+const CHANNEL_VERSION: u32 = 2;
 
 #[must_use]
 pub fn node_key() -> TestSigner {
@@ -83,6 +85,7 @@ fn constants() -> Value {
         "join_payload_type": JOIN_PAYLOAD_TYPE,
         "invite_prefix": INVITE_PREFIX,
         "enrolment_code_label": ENROLMENT_CODE_LABEL,
+        "key_commitment_label": KEY_COMMITMENT_LABEL,
         "attestation_challenge_label": ATTESTATION_CHALLENGE_LABEL,
         "max_frame_bytes": MAX_FRAME_BYTES,
         "max_grant_seconds": MAX_GRANT_SECONDS,
@@ -107,6 +110,14 @@ fn keys() -> Value {
 fn enrolment() -> Value {
     let (node, channel, approval) = (node_key(), channel_key(), signer(APPROVAL_SEED));
     let secret = [0x42; 16];
+    let nonce = [0x24; 32];
+    let approval = approval.public_key();
+    let keys = |approval| EnrolmentKeys {
+        node: node.public_key(),
+        channel: channel.public_key(),
+        approval,
+    };
+    let (with_approval, without) = (keys(Some(approval)), keys(None));
     let invite = Invite {
         node_key: node.public_key().digest(),
         relay_address: "192.0.2.10:7443".to_owned(),
@@ -118,16 +129,11 @@ fn enrolment() -> Value {
         "relay_address": invite.relay_address,
         "secret": hex::encode(secret),
         "attestation_challenge": hex::encode(attestation_challenge(&secret)),
-        "code": confirmation_code(
-            node.public_key(),
-            channel.public_key(),
-            Some(approval.public_key()),
-        ),
-        "code_without_approval_key": confirmation_code(
-            node.public_key(),
-            channel.public_key(),
-            None,
-        ),
+        "nonce": hex::encode(nonce),
+        "commitment": hex::encode(with_approval.commitment()),
+        "commitment_without_approval": hex::encode(without.commitment()),
+        "code": with_approval.confirmation_code(&nonce),
+        "code_without_approval_key": without.confirmation_code(&nonce),
         "rejected_invites": [
             "",
             INVITE_PREFIX,
@@ -270,7 +276,7 @@ fn open_app() -> ClientFrame {
 
 fn frame_cases() -> Value {
     let opened = GuardFrame {
-        version: 1,
+        version: CHANNEL_VERSION,
         request_id: 1,
         response: Some(
             Opened {
@@ -282,7 +288,7 @@ fn frame_cases() -> Value {
         ..GuardFrame::default()
     };
     let denied = GuardFrame {
-        version: 1,
+        version: CHANNEL_VERSION,
         request_id: 2,
         response: Some(
             Denied {
@@ -296,7 +302,7 @@ fn frame_cases() -> Value {
     let hello = RelayFrame {
         body: Some(
             RelayHello {
-                versions: buffa::MessageField::some(CHANNEL_VERSIONS.into()),
+                versions: buffa::MessageField::some(TUNNEL_VERSIONS.into()),
                 ..RelayHello::default()
             }
             .into(),

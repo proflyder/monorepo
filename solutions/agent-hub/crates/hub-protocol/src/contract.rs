@@ -1,8 +1,8 @@
 use crate::version::Versions;
 
-pub const CHANNEL_VERSIONS: Versions = Versions::new(1, 1);
+pub const CHANNEL_VERSIONS: Versions = Versions::new(2, 2);
 pub const TUNNEL_VERSIONS: Versions = Versions::new(1, 1);
-pub const ADAPTER_VERSIONS: Versions = Versions::new(1, 1);
+pub const ADAPTER_VERSIONS: Versions = Versions::new(2, 2);
 
 pub const CHANNEL_ALPN: &str = "hub-channel/1";
 pub const TUNNEL_ALPN: &str = "hub-tunnel/1";
@@ -18,7 +18,8 @@ pub const WEBAUTHN_RP_ID: &str = "hub.internal";
 pub const WEBAUTHN_ORIGIN: &str = "https://hub.internal";
 
 pub const INVITE_PREFIX: &str = "agenthub1:";
-pub const ENROLMENT_CODE_LABEL: &str = "agent-hub enrolment code v1";
+pub const ENROLMENT_CODE_LABEL: &str = "agent-hub enrolment code v2";
+pub const KEY_COMMITMENT_LABEL: &str = "agent-hub key commitment v1";
 pub const ATTESTATION_CHALLENGE_LABEL: &str = "agent-hub attestation challenge v1";
 
 pub const MAX_FRAME_BYTES: usize = 16 * 1024;
@@ -26,6 +27,8 @@ pub const EXPORTER_BYTES: usize = 32;
 pub const NONCE_BYTES: usize = 32;
 pub const JOIN_TOKEN_BYTES: usize = 32;
 pub const ENROLMENT_SECRET_BYTES: usize = 16;
+pub const ENROLMENT_NONCE_BYTES: usize = 32;
+pub const KEY_COMMITMENT_BYTES: usize = 32;
 pub const SIGNAL_ID_BYTES: usize = 16;
 pub const SIGNAL_REF_BYTES: usize = 16;
 pub const MAX_APP_ID_CHARS: usize = 32;

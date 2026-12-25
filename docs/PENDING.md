@@ -268,6 +268,9 @@ Each stage is its own PR with its own checks; software facts are in
       and soft delete on a real OpenBao path.
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
+- [ ] **View model tests stop their coroutines.** The tests of `features/nodes` end
+      `viewModelScope` before `Dispatchers.resetMain()`. Check the other features
+      that replace the main dispatcher.
 
 ### Agent hub
 
@@ -275,9 +278,10 @@ Each stage is its own PR with its own checks; software facts are in
       `projects/home/e2e/agent-hub/README.md`.
 - [ ] **First agent node.** Next: after the first release of `node-bundle` check
       that its package can be pulled, create CT 104, install, and pass `node-admin
-      self-check`. Not tried on a machine yet: the units and namespaces in an
-      unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
-      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
+      self-check`. Not tried on a machine yet: `node-admin revocations` against
+      the published list, the units and namespaces in an unprivileged CT, the
+      Codex sandbox and Chromium inside the T3 unit, T3 with only
+      `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
@@ -321,6 +325,8 @@ Each stage is its own PR with its own checks; software facts are in
       `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
       approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
       app targets API 37.
+- [ ] **Host rule in the connector.** Decide whether the connector accepts only its
+      own address as `Host`. It needs HTTP parsing outside the app-neutral core.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

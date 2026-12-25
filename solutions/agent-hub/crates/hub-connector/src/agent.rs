@@ -136,7 +136,13 @@ impl<D: RelayDialers> Agent<D> {
                 tracing::error!(%error, "all access is closed until the list can be read");
             }
             readable = registry.is_ok();
-            self.apply(&registry.unwrap_or_default()).await;
+            match registry {
+                Ok(registry) => {
+                    self.forwarder.gate().open();
+                    self.apply(&registry).await;
+                }
+                Err(_) => self.forwarder.gate().close(),
+            }
             let pause = tokio::time::sleep(RELOAD_INTERVAL);
             if stop.run_until_cancelled(pause).await.is_none() {
                 self.stop().await;

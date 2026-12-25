@@ -75,6 +75,13 @@ impl ::buffa::Message for GuardToAdapter {
                     size +=
                         1u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
                 }
+                __buffa::oneof::guard_to_adapter::Body::TaskAccess(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size +=
+                        1u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
+                }
             }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -103,6 +110,14 @@ impl ::buffa::Message for GuardToAdapter {
                 __buffa::oneof::guard_to_adapter::Body::SignalAck(x) => {
                     ::buffa::types::put_len_delimited_header(
                         11u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::guard_to_adapter::Body::TaskAccess(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        12u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -172,6 +187,26 @@ impl ::buffa::Message for GuardToAdapter {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.body = ::core::option::Option::Some(
                         __buffa::oneof::guard_to_adapter::Body::SignalAck(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::guard_to_adapter::Body::TaskAccess(ref mut existing),
+                ) = self.body
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.body = ::core::option::Option::Some(
+                        __buffa::oneof::guard_to_adapter::Body::TaskAccess(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -536,6 +571,102 @@ impl ::buffa::ExtensionSet for TaskCall {
     }
 }
 #[derive(Clone, PartialEq, Default)]
+pub struct TaskAccess {
+    /// Field 1: `client_ids`
+    pub client_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for TaskAccess {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskAccess")
+            .field("client_ids", &self.client_ids)
+            .finish()
+    }
+}
+impl TaskAccess {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.adapter.v1.TaskAccess";
+}
+::buffa::impl_default_instance!(TaskAccess);
+impl ::buffa::MessageName for TaskAccess {
+    const PACKAGE: &'static str = "hub.adapter.v1";
+    const NAME: &'static str = "TaskAccess";
+    const FULL_NAME: &'static str = "hub.adapter.v1.TaskAccess";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.adapter.v1.TaskAccess";
+}
+impl ::buffa::Message for TaskAccess {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.client_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.client_ids {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(::buffa::__private::element_footprint(&__elem))?;
+                self.client_ids.push(__elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.client_ids.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for TaskAccess {
+    const PROTO_FQN: &'static str = "hub.adapter.v1.TaskAccess";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
 pub struct AdapterSignal {
     /// Field 1: `signal_id`
     pub signal_id: ::buffa::alloc::vec::Vec<u8>,
@@ -708,6 +839,7 @@ pub mod __buffa {
                         super::super::super::super::super::common::v1::SignalAck,
                     >,
                 ),
+                TaskAccess(::buffa::alloc::boxed::Box<super::super::super::TaskAccess>),
             }
             impl ::buffa::Oneof for Body {}
             impl From<super::super::super::TaskCall> for Body {
@@ -729,6 +861,16 @@ pub mod __buffa {
                 for ::core::option::Option<Body>
             {
                 fn from(v: super::super::super::super::super::common::v1::SignalAck) -> Self {
+                    Self::Some(Body::from(v))
+                }
+            }
+            impl From<super::super::super::TaskAccess> for Body {
+                fn from(v: super::super::super::TaskAccess) -> Self {
+                    Self::TaskAccess(::buffa::alloc::boxed::Box::new(v))
+                }
+            }
+            impl From<super::super::super::TaskAccess> for ::core::option::Option<Body> {
+                fn from(v: super::super::super::TaskAccess) -> Self {
                     Self::Some(Body::from(v))
                 }
             }

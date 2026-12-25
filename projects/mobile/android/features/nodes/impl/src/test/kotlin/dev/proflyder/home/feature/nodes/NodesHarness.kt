@@ -19,10 +19,16 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+
+internal fun stopAndWait(scope: CoroutineScope) = runBlocking {
+    withTimeout(NodesHarness.LIMIT) { scope.coroutineContext.job.cancelAndJoin() }
+}
 
 internal class NodesHarness(vararg records: NodeRecord) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -44,7 +50,7 @@ internal class NodesHarness(vararg records: NodeRecord) {
         withTimeout(LIMIT) { sessions.state.first { isReached(it[key]) }[key] }
     }
 
-    fun close() = scope.cancel()
+    fun close() = stopAndWait(scope)
 
     companion object {
         val LIMIT = 10.seconds

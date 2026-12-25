@@ -4,6 +4,10 @@
   "relay_key": "abababababababababababababababababababababababababababababababab",
   "client_relay_address": "relay.example.com:7444",
   "resolvers": ["192.0.2.1"],
+  "android_app": {
+    "package": "com.example.app",
+    "signing_certificate_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
   "github_app": { "app_id": 1, "installation_id": 1 },
   "private_probe_host": "private.example.com",
   "owner": {

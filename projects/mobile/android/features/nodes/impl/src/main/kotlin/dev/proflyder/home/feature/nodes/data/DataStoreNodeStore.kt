@@ -74,12 +74,18 @@ internal class DataStoreNodeStore(
     }
 
     private suspend fun FlowCollector<List<NodeRecord>>.emitUsable(all: List<NodeRecord>) {
-        emit(all.filter(::isUsable))
+        var isComplete = emitUsableOnce(all)
         for (pause in RETRIES) {
-            if (all.all(::isUsable)) break
+            if (isComplete) break
             delay(pause)
-            emit(all.filter(::isUsable))
+            isComplete = emitUsableOnce(all)
         }
+    }
+
+    private suspend fun FlowCollector<List<NodeRecord>>.emitUsableOnce(all: List<NodeRecord>): Boolean {
+        val usable = all.filter(::isUsable)
+        emit(usable)
+        return usable.size == all.size
     }
 
     private fun isUsable(record: NodeRecord): Boolean = record.hubNode() != null && keys.channel(record.channelAlias) != null

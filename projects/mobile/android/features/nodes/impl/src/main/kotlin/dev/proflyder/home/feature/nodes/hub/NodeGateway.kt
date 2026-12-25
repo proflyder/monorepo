@@ -28,6 +28,8 @@ internal sealed interface Approval {
 
     data object Cancelled : Approval
 
+    data object OtherRole : Approval
+
     data class KeyFailed(val reason: DeviceSignatureFailure) : Approval
 }
 

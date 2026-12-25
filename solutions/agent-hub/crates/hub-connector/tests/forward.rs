@@ -199,6 +199,20 @@ async fn a_taken_port_is_reported_and_used_once_it_is_free() {
 }
 
 #[tokio::test]
+async fn an_address_stays_held_while_access_is_closed() {
+    let node = FakeNode::enrolled(NODE);
+    let closed = ([127, 0, 0, 1], free_port()).into();
+    let (agent, refusals) = agent(Owner::AllowedApp, Duration::ZERO);
+    let port = listening(&agent, &node, closed).await;
+    for _ in 0..3 {
+        assert!(is_cut(&mut connect(port).await).await);
+        let taken = TcpListener::bind(("127.0.0.1", port)).await;
+        assert_eq!(taken.expect_err("held").kind(), ErrorKind::AddrInUse);
+    }
+    assert_eq!(refusals.all().len(), 3);
+}
+
+#[tokio::test]
 async fn forgetting_a_node_closes_its_port_and_streams() {
     let node = FakeNode::enrolled(NODE);
     let relay = node.listen().await;
@@ -215,7 +229,7 @@ async fn forgetting_a_node_closes_its_port_and_streams() {
 }
 
 #[tokio::test]
-async fn a_damaged_list_closes_all_access() {
+async fn a_damaged_list_closes_all_access_and_keeps_the_addresses() {
     let node = FakeNode::enrolled(NODE);
     let relay = node.listen().await;
     node.grant(HOUR);
@@ -233,7 +247,7 @@ async fn a_damaged_list_closes_all_access() {
             Ok(())
         })
         .expect("update");
-    let (agent, _) = agent(Owner::AllowedApp, HOLD);
+    let (agent, refusals) = agent(Owner::AllowedApp, HOLD);
     let stop = CancellationToken::new();
     let damage = async {
         while agent.states().is_empty() {
@@ -241,8 +255,24 @@ async fn a_damaged_list_closes_all_access() {
         }
         let mut stream = connect(port).await;
         echo(&mut stream, b"open").await.expect("echo");
-        std::fs::write(directory.path().join("nodes.json"), "{").expect("write");
+        let list = directory.path().join("nodes.json");
+        let whole = std::fs::read(&list).expect("list");
+        std::fs::write(&list, "{").expect("write");
         assert!(is_cut(&mut stream).await);
+        for _ in 0..3 {
+            assert!(is_cut(&mut connect(port).await).await);
+            let taken = TcpListener::bind(("127.0.0.1", port)).await;
+            assert_eq!(taken.expect_err("held").kind(), ErrorKind::AddrInUse);
+        }
+        assert_eq!(refusals.first().await, Refusal::Suspended);
+        std::fs::write(&list, whole).expect("write");
+        tokio::time::timeout(PATIENCE, async {
+            while echo(&mut connect(port).await, b"again").await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("open again");
         stop.cancel();
     };
     let (followed, ()) = tokio::join!(agent.follow(&store, stop.clone()), damage);

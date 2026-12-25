@@ -20,12 +20,13 @@ import dev.proflyder.home.feature.vpn.VpnHold
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import java.net.InetSocketAddress
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
@@ -70,11 +70,19 @@ internal class AccessSessions(
 ) {
     private val mutable = MutableStateFlow<Map<SessionKey, AccessSession>>(emptyMap())
     private val refusedNodes = Channel<String>(Channel.CONFLATED)
-    private val jobs = mutableMapOf<SessionKey, Job>()
+    private val deadlines = mutableMapOf<SessionKey, Job>()
+    private val held = mutableMapOf<SessionKey, HeldAddress>()
 
     val state: StateFlow<Map<SessionKey, AccessSession>> = mutable.asStateFlow()
 
     val refusals: Flow<String> = refusedNodes.receiveAsFlow()
+
+    @Synchronized
+    fun keepAddresses(records: List<NodeRecord>) {
+        val wanted = records.flatMap { record -> record.ports.keys.map { SessionKey(record.id, it) } }.toSet()
+        held.keys.filter { it !in wanted }.forEach(::freeAddress)
+        records.forEach { record -> record.ports.keys.forEach { holdAddress(record, it) } }
+    }
 
     @Synchronized
     fun follow(record: NodeRecord, ownGrants: List<NodeGrant>) {
@@ -88,17 +96,21 @@ internal class AccessSessions(
     @Synchronized
     fun restart(record: NodeRecord, appId: String) {
         val key = SessionKey(record.id, appId)
-        val session = mutable.value[key] ?: return
+        if (key !in mutable.value) return
         hold.acquire()
-        launchSession(record, session.copy(link = SessionLink.STARTING, hasStranger = false, problem = null))
+        held[key]?.connector?.endConnections()
+        change(key) { copy(hasStranger = false, problem = null) }
+        holdAddress(record, appId)
+        showLink(key)
     }
 
     @Synchronized
     fun end(key: SessionKey) {
         if (key !in mutable.value) return
         mutable.update { it - key }
-        jobs[key]?.cancel()
-        logger.info(TAG, "The connector closed")
+        deadlines.remove(key)?.cancel()
+        held[key]?.connector?.endConnections()
+        logger.info(TAG, "The access closed")
         if (mutable.value.isEmpty()) hold.release()
     }
 
@@ -111,36 +123,61 @@ internal class AccessSessions(
         if (key in mutable.value) return change(key) { copy(deadlineNanos = grant.deadlineNanos) }
         val address = record.loopback(grant.appId) ?: return
         if (mutable.value.isEmpty()) hold.acquire()
+        holdAddress(record, grant.appId)
         val url = "http://${record.loopbackHost}:${address.port}"
-        launchSession(record, AccessSession(key, record.name, url, grant.deadlineNanos))
-    }
-
-    private fun launchSession(record: NodeRecord, session: AccessSession) {
-        mutable.update { it + (session.key to session) }
-        val previous = jobs[session.key]
-        jobs[session.key] = scope.launch(io) {
-            previous?.cancelAndJoin()
-            listenUntilDeadline(record, session.key)
-            end(session.key)
+        mutable.update { it + (key to AccessSession(key, record.name, url, grant.deadlineNanos)) }
+        showLink(key)
+        deadlines[key] = scope.launch(io) {
+            awaitDeadline(key)
+            end(key)
         }
     }
 
-    private suspend fun listenUntilDeadline(record: NodeRecord, key: SessionKey) = coroutineScope {
-        val serving = launch { listen(record, key) }
-        awaitDeadline(key)
-        serving.cancel()
+    private fun holdAddress(record: NodeRecord, appId: String) {
+        val key = SessionKey(record.id, appId)
+        val address = record.loopback(appId) ?: return
+        val current = held[key]
+        current?.record = record
+        if (current != null && current.serving.isActive && current.address == address) return
+        current?.serving?.cancel()
+        held[key] = startListening(key, address, record, after = current?.serving)
     }
 
-    private suspend fun listen(record: NodeRecord, key: SessionKey) {
-        val address = record.loopback(key.appId) ?: return
-        AppConnector(
+    private fun startListening(key: SessionKey, address: InetSocketAddress, record: NodeRecord, after: Job?): HeldAddress {
+        val current = HeldAddress(address, record)
+        current.connector = AppConnector(
             address = address,
             ownerCheck = StockAppOwnerCheck(key.appId, owners, apps),
-            events = SessionEvents(key),
+            events = SessionEvents(key, current),
             dispatcher = io,
-            openApp = { openApp(record, key.appId) },
-        ).run()
-        change(key) { copy(link = SessionLink.ADDRESS_TAKEN) }
+            hasAccess = { key in mutable.value },
+            openApp = { openApp(current.record, key.appId) },
+        )
+        current.serving = scope.launch(io, CoroutineStart.LAZY) { listen(key, current, after) }
+        current.serving.start()
+        return current
+    }
+
+    private suspend fun listen(key: SessionKey, address: HeldAddress, after: Job?) {
+        after?.join()
+        address.connector.run()
+        linkIs(key, address, SessionLink.ADDRESS_TAKEN)
+    }
+
+    @Synchronized
+    private fun linkIs(key: SessionKey, address: HeldAddress, link: SessionLink) {
+        address.link = link
+        showLink(key)
+    }
+
+    private fun showLink(key: SessionKey) {
+        val link = held[key]?.link ?: return
+        change(key) { copy(link = link) }
+    }
+
+    private fun freeAddress(key: SessionKey) {
+        end(key)
+        held.remove(key)?.serving?.cancel()
     }
 
     private suspend fun openApp(record: NodeRecord, appId: String): HubResult<AppStream> {
@@ -164,8 +201,14 @@ internal class AccessSessions(
     private fun change(key: SessionKey, change: AccessSession.() -> AccessSession) =
         mutable.update { sessions -> sessions[key]?.let { sessions + (key to it.change()) } ?: sessions }
 
-    private inner class SessionEvents(private val key: SessionKey) : ConnectorEvents {
-        override fun onListening() = change(key) { copy(link = SessionLink.LISTENING) }
+    private class HeldAddress(val address: InetSocketAddress, @Volatile var record: NodeRecord) {
+        lateinit var connector: AppConnector
+        lateinit var serving: Job
+        var link = SessionLink.STARTING
+    }
+
+    private inner class SessionEvents(private val key: SessionKey, private val address: HeldAddress) : ConnectorEvents {
+        override fun onListening() = linkIs(key, address, SessionLink.LISTENING)
 
         override fun onRefused(reason: RefusedConnection) {
             logger.info(TAG, "A local connection was refused: $reason")

@@ -183,7 +183,7 @@ impl Access {
         };
         self.check(&approver, &wish)?;
         event.evidence = Some(envelope.encode_to_vec());
-        self.carry_out(wish, event)
+        self.carry_out(&approver.id(), wish, event)
     }
 
     fn verified_terms(
@@ -218,7 +218,12 @@ impl Access {
         }
     }
 
-    fn carry_out(&self, wish: Wish, event: &AuditEvent) -> Result<ApprovalAccepted, Refusal> {
+    fn carry_out(
+        &self,
+        approver: &ClientId,
+        wish: Wish,
+        event: &AuditEvent,
+    ) -> Result<ApprovalAccepted, Refusal> {
         let mut accepted = ApprovalAccepted {
             action: wish.action.into(),
             ..ApprovalAccepted::default()
@@ -232,11 +237,17 @@ impl Access {
                     client: wish.target.id(),
                     app,
                 });
-                self.recorder.note(event.clone());
+                if closed.is_some() {
+                    self.recorder.note(event.clone());
+                } else {
+                    self.recorder
+                        .refusal(&Some(approver.clone()), event.clone());
+                }
                 self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
             }
             (GrantAction::GRANT_ACTION_OPEN | GrantAction::GRANT_ACTION_RENEW, Some(app)) => {
-                self.recorder.require(event.clone())?;
+                self.recorder
+                    .limited(&Some(approver.clone()), event.clone())?;
                 let key = GrantKey {
                     client: wish.target.id(),
                     app,
@@ -249,8 +260,10 @@ impl Access {
                     opened_at: running
                         .map_or_else(|| self.clock.wall_time(), |grant| grant.opened_at),
                     deadline: now.saturating_add(wish.duration),
+                    approved_by: approver.clone(),
                 };
                 self.grants.put(grant.clone());
+                self.announce_task_grants();
                 accepted.grant = self.grant_message(&grant).into();
             }
             _ => return Err(DenyCode::DENY_CODE_PROTOCOL_VIOLATION.into()),
@@ -268,7 +281,7 @@ impl Access {
     }
 
     fn revoke(&self, client: &ClientId, mut event: AuditEvent) -> Result<(), Refusal> {
-        let closed = self.grants.take_where(|grant| grant.key.client == *client);
+        let closed = self.grants.take_where(|grant| grant.depends_on(client));
         self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         let removed = self.clients.remove(client);
         self.connections.end_client(client);
@@ -289,11 +302,12 @@ impl Access {
     }
 
     fn refuse(&self, event: AuditEvent, refusal: Refusal) -> Refusal {
-        self.recorder.refusal(AuditEvent {
+        let event = AuditEvent {
             outcome: Err(refusal.code),
             evidence: None,
             ..event
-        });
+        };
+        self.recorder.refusal(&event.client.clone(), event);
         refusal
     }
 }

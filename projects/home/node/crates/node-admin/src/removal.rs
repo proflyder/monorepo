@@ -3,7 +3,8 @@ use anyhow::Context;
 use crate::activation::written;
 use crate::instance::Instance;
 use crate::layout::{
-    ACCOUNTS, CONFIG_DIRECTORY, GROUP, PASSWD, PREFIX, Root, STATE_DIRECTORY, UNITS,
+    ACCOUNTS, ATTESTATION_DIRECTORY, CONFIG_DIRECTORY, GROUP, PASSWD, PREFIX, Root,
+    STATE_DIRECTORY, UNITS,
 };
 use crate::lifecycle::Lifecycle;
 use crate::system::{System, remove_if_present};
@@ -13,6 +14,7 @@ const DIRECTORIES: &[&str] = &[
     CONFIG_DIRECTORY,
     "/var/lib/node-guard",
     "/var/lib/node-adapter",
+    ATTESTATION_DIRECTORY,
     "/run/node",
     "/run/hub-guard",
     STATE_DIRECTORY,

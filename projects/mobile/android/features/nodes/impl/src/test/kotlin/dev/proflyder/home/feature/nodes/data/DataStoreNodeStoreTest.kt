@@ -5,12 +5,15 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.proflyder.home.core.hub.ChannelIdentity
 import dev.proflyder.home.core.testing.FakeAppLogger
 import dev.proflyder.home.feature.nodes.FakeNodeKeys
 import dev.proflyder.home.feature.nodes.NodeFixtures
+import dev.proflyder.home.feature.nodes.identity.NodeKeys
 import dev.proflyder.home.feature.nodes.model.NodeRecord
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +83,13 @@ class DataStoreNodeStoreTest {
     }
 
     @Test
+    fun aKeyThatReturnsRightAfterItsCheckShowsTheMachine() = runBlocking {
+        store.put(NodeFixtures.record())
+
+        awaitNames(newStore(keys = ReturningKey(keys)), setOf("studio"))
+    }
+
+    @Test
     fun aFailedReadIsUnknownAndIsRepeated() = runBlocking {
         store.put(NodeFixtures.record())
         val failing = Failing(data)
@@ -116,6 +126,13 @@ class DataStoreNodeStoreTest {
         assertEquals("{broken", data.data.first()[key])
     }
 
+    private class ReturningKey(private val source: NodeKeys) : NodeKeys by source {
+        private val checks = AtomicInteger()
+
+        override fun channel(alias: String): ChannelIdentity? =
+            source.channel(alias).takeIf { checks.getAndIncrement() > 0 }
+    }
+
     private class Failing(private val source: DataStore<Preferences>) : DataStore<Preferences> by source {
         @Volatile
         var isBroken = true
@@ -126,7 +143,8 @@ class DataStoreNodeStoreTest {
         }
     }
 
-    private fun newStore(data: DataStore<Preferences> = this.data) = DataStoreNodeStore(data, keys, logger, scope, Dispatchers.IO)
+    private fun newStore(data: DataStore<Preferences> = this.data, keys: NodeKeys = this.keys) =
+        DataStoreNodeStore(data, keys, logger, scope, Dispatchers.IO)
 
     private suspend fun awaitNames(store: NodeStore, names: Set<String>) {
         val records = withTimeout(10.seconds) { store.records.first { it?.map(NodeRecord::name)?.toSet() == names } }

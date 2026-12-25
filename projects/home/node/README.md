@@ -66,7 +66,7 @@ this folder and, with `RELEASE_VERSION` set, packs the bundle.
   0660 and the group of the app account; its unit has both groups and the `chown`
   calls for that.
 - `guard.json` is `root:node-guard` 0640. `node-admin` takes the node name and the
-  relay from `node.json`, the numeric ids from `passwd` and `group`, and the longest
+  relay and `android_app` from `node.json`, the numeric ids from `passwd` and `group`, and the longest
   grants from the code: 8 hours for an owner, 1 hour for a viewer, 30 days for the
   assistant. `t3-assistant` is in the file only while the assistant is enabled, and
   it has no `connect`. `hub-guard check-config` must accept the new file before it
@@ -134,10 +134,24 @@ of `deploy-services.yml` builds it again. Nothing installs it by itself.
      has no push access.
 3. Get the release with `oras pull ghcr.io/proflyder/node-bundle:<version>` and copy
    `node-bundle-<version>.tar.gz` and its attestation to the node. For the first
-   install also copy `node-admin` after `gh attestation verify`; later ones use the
-   installed one.
+   install also copy `node-admin`, checked as below; later ones use the installed one.
 4. Download the components: `node-admin downloads` prints a name and an address per
    line, and each file is saved under its name.
+
+The first `node-admin` cannot check itself. Do it on another machine before the
+program starts anywhere, with `gh` logged in:
+
+```bash
+gh attestation verify node-admin \
+  --repo proflyder/monorepo \
+  --signer-workflow proflyder/monorepo/.github/workflows/_native-publish.yml \
+  --source-ref refs/heads/develop
+sha256sum node-admin
+```
+
+The command must end with exit code 0 and print the same digest that `sha256sum`
+shows. Copy the file, run `sha256sum node-admin` on the node, and start it only if the
+digest is the same again.
 
 ```bash
 node-admin verify  --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
@@ -156,6 +170,13 @@ node-admin self-check --bundle node-bundle-0.1.1.tar.gz --attestation node-bundl
 create` from standard input: paste it there, never into an argument, a file or
 `node.json`. The guard uses it at the restart and deletes it. Clients are enrolled
 with [`hub-guard enrol`](../../../solutions/agent-hub/README.md).
+
+Before you enrol a phone, set `android_app` in `node.json` to the package and the
+SHA-256 of the signing certificate of your app (`apksigner verify --print-certs`) and
+run `node-admin revocations`. It fetches the list of revoked attestation keys from
+Google with `curl` and stores it for the guard in `/var/lib/hub-guard-attestation`. The
+list serves for 24 hours and nothing renews it by itself; without a fresh one the
+guard refuses the enrolment and says so.
 
 The attestation is the answer of
 `https://api.github.com/repos/<repository>/attestations/sha256:<digest>`, checked

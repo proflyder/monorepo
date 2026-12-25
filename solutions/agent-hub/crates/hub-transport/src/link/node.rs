@@ -13,7 +13,6 @@ use super::{
 use crate::ByteStream;
 
 const CONTROL_STREAMS: u32 = 1;
-const PENDING_STREAMS: usize = 16;
 
 #[derive(Debug)]
 pub struct NodeLink {
@@ -37,7 +36,7 @@ impl NodeLink {
             .await
             .map_err(|_| LinkClosed)?;
         let pings = connection.ping_pong().ok_or(LinkClosed)?;
-        let (stream_sender, streams) = mpsc::channel(PENDING_STREAMS);
+        let (stream_sender, streams) = mpsc::channel(max_streams.max(1) as usize);
         let (control_sender, control) = oneshot::channel();
         let finish = CancellationToken::new();
         let driver = Driver {

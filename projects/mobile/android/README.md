@@ -994,7 +994,8 @@ loopback connector and the screens.
   handshakes without a prompt, the approval key asks for `BIOMETRIC_STRONG` on
   every signature and has no PIN fallback. A newly added fingerprint invalidates
   the approval key; the page then offers a key replacement, which uses a new
-  invite and keeps the channel key. Both keys carry an attestation over the
+  invite and keeps the channel key. The phone commits to its keys first and shows the
+  code only after the machine has answered; the secret goes out after that. Both keys carry an attestation over the
   challenge from the invite. The TLS certificate is the attested leaf alone, so
   it is not self-signed: the guard must read the key and ignore the issuer.
 - **Saved machines.** A Keystore or DataStore error may pass, so it never costs an
@@ -1008,9 +1009,14 @@ loopback connector and the screens.
   exporter, and without it a grant cannot be bound to the connection.
 - **A grant** is one channel: challenge, check, prompt, signature. The phone signs
   only a statement whose node, client, target, app, action, duration and exporter
-  equal its own order. The prompt shows them.
-- **Connector.** While an own grant is open, the app listens on
-  `127.0.0.<machine>:<port>`. The host differs per machine because cookies ignore
+  equal its own order, and whose role is the one saved at the enrolment (for another
+  client, the one in the client list). The prompt has different titles for own access
+  and assistant tasks and shows the exact duration without rounding.
+- **Connector.** While the process lives, the app listens on
+  `127.0.0.<machine>:<port>` for every saved machine. Without an own open grant it
+  resets each connection. Android may end the process at any time, and until the next
+  start another app can take the address. The owner check protects the machine from
+  such an app, but nothing protects the stock app from it. The host differs per machine because cookies ignore
   ports: with one host two machines would share a session of the stock app. Host
   and port are stored and never change; a taken address is an error, not a reason
   to pick another one, since the stock app keeps the address it was given. The
@@ -1027,12 +1033,12 @@ loopback connector and the screens.
   instance the stock app opens, `t3-assistant` takes only assistant grants. The
   owner's `NodeStatus` does not list the assistant app, so its id is fixed in
   `StockApps.kt`.
-- **Closing.** *Close access* stops the connector at once and then tells the
+- **Closing.** *Close access* cuts all connections at once and then tells the
   machine. If the machine does not confirm, the page says so and the request is
   repeated on the next connection while the process lives; the grant also ends by
   its own deadline. *Stop all* locks every machine and names those that did not
   confirm. Unlocking is possible only on the machine.
-- **Service.** `NodeAccessService` runs only while a connector is open and carries
+- **Service.** `NodeAccessService` runs only while access is open and carries
   the *Close access* action. Without an enrolled machine the feature makes no
   connection. Readings happen every 15 s only while a page is visible.
 - **Invites** come as an `agenthub1:` link from the system camera or as pasted

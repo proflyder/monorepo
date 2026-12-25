@@ -18,7 +18,7 @@ use hub_guard::control::{Command, ControlClient, EnrolmentStep, Reply, RoleName}
 use hub_guard::platform::SystemClock;
 use hub_guard::relay::store_join_token;
 use hub_guard::service::{Guard, Settings, StartError, System, initialise};
-use hub_identity::attestation::{AttestationError, AttestationVerifier, KeyUse};
+use hub_identity::attestation::{AttestationError, AttestationVerifier, KeyClaim};
 use hub_identity::entropy::SystemEntropy;
 use hub_identity::signer::{ApprovalSigner as _, Signer as _};
 use hub_protocol::adapter::adapter_to_guard::Body as FromAdapter;
@@ -33,7 +33,7 @@ use hub_protocol::channel::{
 use hub_protocol::common::VersionRange;
 use hub_protocol::contract::{ADAPTER_VERSIONS, GRANT_PAYLOAD_TYPE};
 use hub_protocol::enrolment::Invite;
-use hub_protocol::key::{ClientId, PublicKey};
+use hub_protocol::key::ClientId;
 use hub_relay::metrics::Metrics;
 use hub_relay::relay::{Relay, RelayLimits};
 use hub_relay::store::Store;
@@ -66,10 +66,7 @@ impl AttestationVerifier for NoAttestation {
     fn verify(
         &self,
         _attestation: &Attestation,
-        _key: &PublicKey,
-        _key_use: KeyUse,
-        _challenge: &[u8; 32],
-        _now: SystemTime,
+        _claim: &KeyClaim<'_>,
     ) -> Result<(), AttestationError> {
         Err(AttestationError::Refused)
     }
@@ -340,8 +337,10 @@ async fn start_adapter(node: &Node) -> Seen {
     tokio::spawn(async move {
         let mut framed = Framed::new(stream);
         while let Ok(frame) = framed.read::<GuardToAdapter>().await {
-            let Some(FromGuard::Task(call)) = frame.body else {
-                return;
+            let call = match frame.body {
+                Some(FromGuard::Task(call)) => call,
+                Some(FromGuard::TaskAccess(_)) => continue,
+                _ => return,
             };
             let request = call.request.request.clone().expect("request");
             let answer = AdapterToGuard {

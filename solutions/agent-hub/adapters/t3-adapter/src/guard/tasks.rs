@@ -91,6 +91,11 @@ impl<H: TaskHandler> TaskLink<H> {
                 calls.spawn(async move { (request_id, handler.handle(*call).await) });
                 Ok(())
             }
+            Some(Body::TaskAccess(access)) => {
+                self.handler
+                    .set_access(access.client_ids.into_iter().collect());
+                Ok(())
+            }
             Some(Body::SignalAck(_)) => Err(LinkError::OutOfPlace),
             None => {
                 let answer = denied(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED);

@@ -11,6 +11,7 @@ const FREE_FAILURES: u32 = 5;
 const FIRST_BLOCK: Duration = Duration::from_secs(60);
 const LONGEST_BLOCK: Duration = Duration::from_secs(3600);
 const MAX_DOUBLINGS: u32 = 6;
+const SHORTEST_INTERVAL: Duration = Duration::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("blocked for {} s", .0.as_secs())]
@@ -76,9 +77,18 @@ pub struct RateLimit<K> {
 impl<K: Eq + Hash + Clone> RateLimit<K> {
     #[must_use]
     pub fn new(burst: u32, per_second: u32) -> Self {
+        Self::with_rate(burst, f64::from(per_second.max(1)))
+    }
+
+    #[must_use]
+    pub fn one_every(interval: Duration, burst: u32) -> Self {
+        Self::with_rate(burst, interval.max(SHORTEST_INTERVAL).as_secs_f64().recip())
+    }
+
+    fn with_rate(burst: u32, per_second: f64) -> Self {
         Self {
             burst: f64::from(burst),
-            per_second: f64::from(per_second.max(1)),
+            per_second,
             buckets: Mutex::new(HashMap::new()),
         }
     }
@@ -145,5 +155,13 @@ mod tests {
         assert!(!limit.allow(&1, at(1)));
         limit.forget(&1);
         assert!(limit.allow(&1, at(1)));
+    }
+
+    #[test]
+    fn a_slow_limit_gives_one_place_per_interval() {
+        let limit = RateLimit::one_every(Duration::from_mins(5), 1);
+        assert!(limit.allow(&1, at(0)));
+        assert!(!limit.allow(&1, at(299)));
+        assert!(limit.allow(&1, at(600)));
     }
 }

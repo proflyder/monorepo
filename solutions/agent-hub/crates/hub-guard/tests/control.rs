@@ -4,6 +4,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hub_guard::config::{ConfigSource as _, LiveConfig};
 use hub_guard::control::{Command, ControlClient, ControlServer, Reply};
@@ -34,6 +35,42 @@ async fn a_lock_outlives_a_restart_and_only_the_node_undoes_it() {
     assert_eq!(owner.refused(phone().open(HOUR)).await, locked);
     assert_eq!(node.command(Command::Unlock).await, Reply::Done);
     owner.approve(&phone(), phone().open(HOUR)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_lock_is_written_once_per_change() {
+    let node = TestNode::start().await;
+    let mut guest = node.enrol(&viewer()).await;
+    let written = || node.log().matches("AUDIT_ACTION_LOCK").count();
+    for _ in 0..3000 {
+        node.clock.advance(Duration::from_millis(50));
+        guest.ask(Lock::default()).await;
+    }
+    assert!(node.access.is_locked());
+    assert!((1..=4).contains(&written()), "{}", written());
+    let before = written();
+    node.command(Command::Unlock).await;
+    guest.ask(Lock::default()).await;
+    assert!(node.access.is_locked());
+    assert_eq!(written(), before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_metrics_address_is_loopback() {
+    for (address, accepted) in [
+        ("127.0.0.1:0", true),
+        ("[::1]:0", true),
+        ("0.0.0.0:0", false),
+        ("[::]:0", false),
+        ("192.0.2.1:9100", false),
+    ] {
+        let node = TestNode::start().await;
+        let address = address.parse().expect("address");
+        let started = node.restart_with(Some(address)).await;
+        let refused =
+            matches!(started.err(), Some(StartError::MetricsAddress(it)) if it == address);
+        assert_eq!(refused, !accepted, "{address}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

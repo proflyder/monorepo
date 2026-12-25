@@ -3,7 +3,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::channel::EnrolmentInvite;
 use crate::contract::{
-    ATTESTATION_CHALLENGE_LABEL, ENROLMENT_CODE_LABEL, ENROLMENT_SECRET_BYTES, INVITE_PREFIX,
+    ATTESTATION_CHALLENGE_LABEL, ENROLMENT_CODE_LABEL, ENROLMENT_NONCE_BYTES,
+    ENROLMENT_SECRET_BYTES, INVITE_PREFIX, KEY_COMMITMENT_BYTES, KEY_COMMITMENT_LABEL,
     MAX_RELAY_ADDRESS_CHARS,
 };
 use crate::frame::decode_canonical;
@@ -69,19 +70,38 @@ impl Invite {
     }
 }
 
-#[must_use]
-pub fn confirmation_code(
-    node: &PublicKey,
-    channel: &PublicKey,
-    approval: Option<&PublicKey>,
-) -> String {
-    let approval = approval.map_or(&[][..], PublicKey::spki);
-    let digest = labelled_digest(
-        ENROLMENT_CODE_LABEL,
-        &[node.spki(), channel.spki(), approval],
-    );
-    let (head, _) = digest.split_first_chunk().expect("a digest has 32 bytes");
-    format!("{:08}", u64::from_be_bytes(*head) % CODE_MODULUS)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnrolmentKeys<'a> {
+    pub node: &'a PublicKey,
+    pub channel: &'a PublicKey,
+    pub approval: Option<&'a PublicKey>,
+}
+
+impl EnrolmentKeys<'_> {
+    fn approval_spki(&self) -> &[u8] {
+        self.approval.map_or(&[][..], PublicKey::spki)
+    }
+
+    #[must_use]
+    pub fn commitment(&self) -> [u8; KEY_COMMITMENT_BYTES] {
+        let parts = [self.node.spki(), self.channel.spki(), self.approval_spki()];
+        labelled_digest(KEY_COMMITMENT_LABEL, &parts)
+    }
+
+    #[must_use]
+    pub fn confirmation_code(&self, nonce: &[u8; ENROLMENT_NONCE_BYTES]) -> String {
+        let commitment = self.commitment();
+        let parts = [
+            &commitment,
+            nonce,
+            self.node.spki(),
+            self.channel.spki(),
+            self.approval_spki(),
+        ];
+        let digest = labelled_digest(ENROLMENT_CODE_LABEL, &parts);
+        let (head, _) = digest.split_first_chunk().expect("a digest has 32 bytes");
+        format!("{:08}", u64::from_be_bytes(*head) % CODE_MODULUS)
+    }
 }
 
 #[must_use]
@@ -149,18 +169,27 @@ mod tests {
     }
 
     #[test]
-    fn the_code_depends_on_every_key_and_its_place() {
-        let (node, channel, approval) = (key(1), key(2), key(3));
-        let code = confirmation_code(&node, &channel, Some(&approval));
+    fn the_code_depends_on_the_nonce_and_on_every_key_and_its_place() {
+        let (node, channel, approval, other) = (&key(1), &key(2), &key(3), &key(4));
+        let of = |node, channel, approval| EnrolmentKeys {
+            node,
+            channel,
+            approval,
+        };
+        let nonce = [5; ENROLMENT_NONCE_BYTES];
+        let keys = of(node, channel, Some(approval));
+        let code = keys.confirmation_code(&nonce);
         assert_eq!(code.len(), 8);
-        for other in [
-            confirmation_code(&key(4), &channel, Some(&approval)),
-            confirmation_code(&node, &key(4), Some(&approval)),
-            confirmation_code(&node, &channel, Some(&key(4))),
-            confirmation_code(&node, &channel, None),
-            confirmation_code(&channel, &node, Some(&approval)),
+        assert_ne!(code, keys.confirmation_code(&[6; ENROLMENT_NONCE_BYTES]));
+        for changed in [
+            of(other, channel, Some(approval)),
+            of(node, other, Some(approval)),
+            of(node, channel, Some(other)),
+            of(node, channel, None),
+            of(channel, node, Some(approval)),
         ] {
-            assert_ne!(code, other);
+            assert_ne!(code, changed.confirmation_code(&nonce));
+            assert_ne!(keys.commitment(), changed.commitment());
         }
     }
 }

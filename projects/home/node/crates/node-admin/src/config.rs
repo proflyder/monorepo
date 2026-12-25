@@ -4,12 +4,13 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use node_egress::hosts::{HostName, HostPattern};
 use node_gitcred::repository::Repository;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::instance::Instance;
 
 const MAX_NAME: usize = 40;
+const MAX_PACKAGE: usize = 255;
 const KEY_DIGITS: usize = 64;
 
 #[derive(Debug, Deserialize)]
@@ -20,10 +21,18 @@ pub struct NodeConfig {
     pub relay_key: String,
     pub client_relay_address: String,
     pub resolvers: Vec<Ipv4Addr>,
+    pub android_app: Option<AndroidApp>,
     pub github_app: Option<GitHubApp>,
     pub private_probe_host: Option<String>,
     pub owner: OwnerConfig,
     pub assistant: AssistantConfig,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AndroidApp {
+    pub package: String,
+    pub signing_certificate_sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +117,12 @@ impl NodeConfig {
             "client_relay_address is not a host and a port"
         );
         ensure!(!self.resolvers.is_empty(), "resolvers is empty");
+        if let Some(app) = &self.android_app {
+            ensure!(
+                is_package(&app.package) && is_key(&app.signing_certificate_sha256),
+                "android_app is not a package name and a SHA-256 in lower-case hexadecimal digits"
+            );
+        }
         if let Some(app) = &self.github_app {
             ensure!(
                 app.app_id > 0 && app.installation_id > 0,
@@ -145,6 +160,17 @@ fn is_key(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn is_package(text: &str) -> bool {
+    text.len() <= MAX_PACKAGE
+        && text.contains('.')
+        && text.split('.').all(|part| {
+            part.starts_with(|first: char| first.is_ascii_alphabetic())
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
 fn is_client_address(text: &str) -> bool {
     text.rsplit_once(':').is_some_and(|(host, port)| {
         port.parse::<u16>().is_ok_and(|port| port > 0)
@@ -175,7 +201,7 @@ pub(crate) mod tests {
 
     #[test]
     fn values_that_could_widen_access_are_refused() {
-        let edits: [fn(&mut Value); 19] = [
+        let edits: [fn(&mut Value); 23] = [
             |value| value["extra"] = 1.into(),
             |value| value["node"] = "Node A".into(),
             |value| value["relay_address"] = "192.0.2.10:0".into(),
@@ -188,6 +214,10 @@ pub(crate) mod tests {
             |value| value["client_relay_address"] = "relay.example.com:0".into(),
             |value| value["resolvers"] = serde_json::json!([]),
             |value| value["guard"] = serde_json::json!({"node_name": "other"}),
+            |value| value["android_app"]["package"] = "app".into(),
+            |value| value["android_app"]["package"] = "com.example.*".into(),
+            |value| value["android_app"]["signing_certificate_sha256"] = "CD".repeat(32).into(),
+            |value| value["android_app"] = serde_json::json!({"package": "com.example.app"}),
             |value| value["github_app"]["app_id"] = 0.into(),
             |value| value["owner"]["hosts"] = serde_json::json!(["*"]),
             |value| value["owner"]["hosts"] = serde_json::json!(["10.0.0.1"]),

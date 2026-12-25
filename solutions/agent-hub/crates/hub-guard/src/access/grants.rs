@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use hub_policy::{AuditEvent, Grant, GrantKey, GrantStore as _, Policy as _};
@@ -13,6 +14,14 @@ use crate::config::{ConfigError, NodeConfig};
 use crate::lock;
 use crate::state::Client;
 use crate::whole_seconds;
+
+pub type TaskGrants = BTreeMap<AppId, BTreeSet<ClientId>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskWeight {
+    Starts,
+    Light,
+}
 
 pub struct StreamLease {
     access: Arc<Access>,
@@ -47,7 +56,7 @@ impl StreamLease {
         let mut event = access.event(AuditAction::AUDIT_ACTION_OPEN_APP, Some(&self.client));
         event.app = Some(self.grant.app.clone());
         access.app_health.answered(&self.grant.app, true);
-        access.recorder.require(event)?;
+        access.recorder.repeatable(&Some(self.client.id()), event)?;
         self.counters.opened();
         let remaining = access
             .grants
@@ -150,6 +159,7 @@ impl Access {
 
     pub fn lock(&self, by: Option<&Client>) -> Result<LockResult, Refusal> {
         let transition = lock(&self.transition);
+        let was_locked = self.node_lock.is_locked();
         let stored = self.node_lock.engage();
         self.challenges.clear();
         self.desk.cancel();
@@ -161,7 +171,12 @@ impl Access {
             tracing::error!(%error, "the node is locked, but only until a restart");
             event.outcome = Err(DenyCode::DENY_CODE_INTERNAL);
         }
-        self.recorder.note(event);
+        let source = by.map(Client::id);
+        if was_locked {
+            self.recorder.refusal(&source, event);
+        } else {
+            self.recorder.change(source, event);
+        }
         drop(transition);
         stored.map_err(|_| DenyCode::DENY_CODE_INTERNAL)?;
         Ok(LockResult {
@@ -250,18 +265,19 @@ impl Access {
         client: &Client,
         app: Option<&AppId>,
         outcome: Result<(), DenyCode>,
+        weight: TaskWeight,
     ) -> Result<(), DenyCode> {
         let event = AuditEvent {
             app: app.cloned(),
             outcome,
             ..self.event(AuditAction::AUDIT_ACTION_TASK, Some(client))
         };
-        if outcome.is_ok() {
-            self.recorder.require(event)
-        } else {
-            self.recorder.refusal(event);
-            Ok(())
+        let source = Some(client.id());
+        if outcome.is_ok() && weight == TaskWeight::Starts {
+            return self.recorder.limited(&source, event);
         }
+        self.recorder.refusal(&source, event);
+        Ok(())
     }
 
     pub(super) fn may_use(&self, client: &Client, app: &AppId) -> bool {
@@ -279,14 +295,34 @@ impl Access {
                 ..self.event(action, None)
             });
         }
+        self.announce_task_grants();
+    }
+
+    pub(super) fn announce_task_grants(&self) {
+        self.task_grants.send_if_modified(|announced| {
+            let mut current = TaskGrants::new();
+            let assistants = self
+                .grants
+                .list(self.clock.boot_time())
+                .into_iter()
+                .filter(|grant| grant.role == Role::ROLE_ASSISTANT);
+            for grant in assistants {
+                let clients = current.entry(grant.key.app).or_default();
+                clients.insert(grant.key.client);
+            }
+            let changed = *announced != current;
+            *announced = current;
+            changed
+        });
     }
 
     fn refuse_app(&self, client: &Client, app: &AppId, code: DenyCode) -> Refusal {
-        self.recorder.refusal(AuditEvent {
+        let event = AuditEvent {
             app: Some(app.clone()),
             outcome: Err(code),
             ..self.event(AuditAction::AUDIT_ACTION_OPEN_APP, Some(client))
-        });
+        };
+        self.recorder.refusal(&Some(client.id()), event);
         code.into()
     }
 }

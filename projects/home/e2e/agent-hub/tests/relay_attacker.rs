@@ -154,20 +154,23 @@ async fn the_relay_cannot_enrol_itself_or_borrow_a_client() {
         let stream = relay.stream(&node).await;
         device.secure(stream, node.key).await.expect("handshake")
     };
+    let guess = async |secret: &[u8]| {
+        let mut channel = intrude(&intruder).await;
+        channel.prepare(&intruder).await;
+        channel.refused(intruder.enrol_request(secret)).await
+    };
     let refused = DenyCode::DENY_CODE_ENROLMENT_REFUSED;
-    let request = intruder.enrol_request(&[0; 16]);
-    assert_eq!(intrude(&intruder).await.refused(request).await, refused);
+    assert_eq!(guess(&[0; 16]).await, refused);
 
     let (mut control, invite) = node.invite(&phone()).await;
-    for guess in 1..=4 {
-        let request = intruder.enrol_request(&[guess; 16]);
-        assert_eq!(intrude(&intruder).await.refused(request).await, refused);
+    for secret in 1..=6 {
+        assert_eq!(guess(&[secret; 16]).await, refused);
     }
     let mut channel = node.dial(&phone()).await;
+    channel.prepare(&phone()).await;
     channel.send(phone().enrol_request(&invite.secret)).await;
     control.receive().await.expect("candidate");
-    let late = intruder.enrol_request(&invite.secret);
-    assert_eq!(intrude(&intruder).await.refused(late).await, refused);
+    assert_eq!(guess(&invite.secret).await, refused);
     let confirm = hub_guard::control::Command::Confirm;
     control.call(&confirm).await.expect("confirmed");
     channel.receive().await;

@@ -1,14 +1,15 @@
 use std::time::Duration;
 
 use hub_identity::approval::ApprovalKey;
-use hub_identity::attestation::KeyUse;
+use hub_identity::attestation::{AttestationError, KeyClaim, KeyUse};
 use hub_identity::entropy::random;
 use hub_policy::{AuditEvent, Policy as _};
 use hub_protocol::channel::{
-    ApprovalKeyReplaced, Attestation, AuditAction, DenyCode, Enrol, Enrolled, ReplaceApprovalKey,
-    Role,
+    ApprovalKeyReplaced, Attestation, AuditAction, DenyCode, Enrol, Enrolled, EnrolmentPrepared,
+    PrepareEnrolment, ReplaceApprovalKey, Role,
 };
-use hub_protocol::enrolment::{Invite, attestation_challenge, confirmation_code};
+use hub_protocol::contract::{ENROLMENT_NONCE_BYTES, KEY_COMMITMENT_BYTES};
+use hub_protocol::enrolment::{EnrolmentKeys, Invite, attestation_challenge};
 use hub_protocol::key::{AppId, ClientId, PublicKey};
 use tokio::sync::oneshot;
 
@@ -46,7 +47,24 @@ pub struct OpenInvite {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedKeys {
+    commitment: [u8; KEY_COMMITMENT_BYTES],
+    nonce: [u8; ENROLMENT_NONCE_BYTES],
+}
+
+impl PreparedKeys {
+    #[must_use]
+    pub fn answer(&self) -> EnrolmentPrepared {
+        EnrolmentPrepared {
+            nonce: self.nonce.to_vec(),
+            ..EnrolmentPrepared::default()
+        }
+    }
+}
+
 pub struct EnrolmentRequest<'a> {
+    pub prepared: PreparedKeys,
     pub channel: &'a PublicKey,
     pub enrolled: Option<ClientId>,
     pub secret: &'a [u8],
@@ -57,8 +75,14 @@ pub struct EnrolmentRequest<'a> {
 
 impl<'a> EnrolmentRequest<'a> {
     #[must_use]
-    pub fn enrol(channel: &'a PublicKey, enrolled: Option<ClientId>, request: &'a Enrol) -> Self {
+    pub fn enrol(
+        prepared: PreparedKeys,
+        channel: &'a PublicKey,
+        enrolled: Option<ClientId>,
+        request: &'a Enrol,
+    ) -> Self {
         Self {
+            prepared,
             channel,
             enrolled,
             secret: &request.secret,
@@ -70,11 +94,13 @@ impl<'a> EnrolmentRequest<'a> {
 
     #[must_use]
     pub fn replace(
+        prepared: PreparedKeys,
         channel: &'a PublicKey,
         client: ClientId,
         request: &'a ReplaceApprovalKey,
     ) -> Self {
         Self {
+            prepared,
             channel,
             enrolled: Some(client),
             secret: &request.secret,
@@ -88,6 +114,7 @@ impl<'a> EnrolmentRequest<'a> {
 struct Keys {
     channel: PublicKey,
     approval: Option<ApprovalKey>,
+    code: String,
     attested: bool,
 }
 
@@ -146,6 +173,27 @@ impl Access {
         missing.map_or(Ok(()), |app| Err(OpenError::App(app.clone())))
     }
 
+    pub fn commit_keys(
+        &self,
+        enrolled: &Option<ClientId>,
+        request: &PrepareEnrolment,
+    ) -> Result<PreparedKeys, Refusal> {
+        let commitment = request
+            .key_commitment
+            .as_slice()
+            .try_into()
+            .map_err(|_| DenyCode::DENY_CODE_PROTOCOL_VIOLATION)?;
+        if !self
+            .enrolment_nonces
+            .allow(enrolled, self.clock.boot_time())
+        {
+            let wait = Duration::from_secs(1);
+            return Err(Refusal::later(DenyCode::DENY_CODE_RATE_LIMITED, wait));
+        }
+        let nonce = random(&*self.entropy).map_err(|_| DenyCode::DENY_CODE_INTERNAL)?;
+        Ok(PreparedKeys { commitment, nonce })
+    }
+
     pub fn prepare_enrolment(
         &self,
         request: &EnrolmentRequest<'_>,
@@ -169,7 +217,7 @@ impl Access {
                 return Err(REFUSED.into());
             }
         };
-        let confirmed = self.present(claim, &keys);
+        let confirmed = present(claim, &keys);
         Ok(PendingEnrolment {
             number,
             purpose,
@@ -177,18 +225,6 @@ impl Access {
             time_left,
             confirmed,
         })
-    }
-
-    fn present(&self, claim: Claim, keys: &Keys) -> oneshot::Receiver<oneshot::Sender<Outcome>> {
-        let (confirm, confirmed) = oneshot::channel();
-        let approval = keys.approval.as_ref().map(ApprovalKey::public_key);
-        claim.present(Ok(Candidate {
-            client: ClientId::from(keys.channel.digest()),
-            code: confirmation_code(&self.node, &keys.channel, approval),
-            attested: keys.attested,
-            confirm,
-        }));
-        confirmed
     }
 
     fn check_keys(
@@ -202,9 +238,16 @@ impl Access {
             .transpose()
             .map_err(|_| DeskError::Keys)?;
         let approval_key = approval.as_ref().map(ApprovalKey::public_key);
-        if approval_key == Some(request.channel) {
+        let keys = EnrolmentKeys {
+            node: &self.node,
+            channel: request.channel,
+            approval: approval_key,
+        };
+        let kept = keys.commitment() == request.prepared.commitment;
+        if !kept || approval_key == Some(request.channel) {
             return Err(DeskError::Keys);
         }
+        let code = keys.confirmation_code(&request.prepared.nonce);
         let enrols = match &invitation.purpose {
             Purpose::Enrol(client) => {
                 let complete = approval.is_some() || client.role == Role::ROLE_ASSISTANT;
@@ -246,6 +289,7 @@ impl Access {
         Ok(Keys {
             channel: request.channel.clone(),
             approval,
+            code,
             attested,
         })
     }
@@ -257,16 +301,21 @@ impl Access {
     ) -> Result<bool, DeskError> {
         let secret = secret.try_into().map_err(|_| DeskError::Keys)?;
         let challenge = attestation_challenge(secret);
-        let now = self.clock.wall_time();
+        let config = self.config.current();
         let mut attested = true;
         for (attestation, key, key_use) in checks {
-            match attestation {
-                Some(attestation) => self
-                    .attestation
-                    .verify(attestation, key, *key_use, &challenge, now)
-                    .map_err(|_| DeskError::Attestation)?,
-                None => attested = false,
-            }
+            let Some(attestation) = attestation else {
+                attested = false;
+                continue;
+            };
+            let claim = KeyClaim {
+                key,
+                key_use: *key_use,
+                challenge: &challenge,
+                app: config.android_app.as_ref(),
+                now: self.clock.wall_time(),
+            };
+            self.attestation.verify(attestation, &claim)?;
         }
         Ok(attested)
     }
@@ -333,7 +382,7 @@ impl Access {
             AuditAction::AUDIT_ACTION_REPLACE_APPROVAL_KEY,
             Some(&client),
         );
-        let closed = self.grants.take_where(|grant| grant.key.client == *id);
+        let closed = self.grants.take_where(|grant| grant.depends_on(id));
         self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         self.challenges.forget_client(id);
         self.store_enrolment(event, || self.clients.replace_approval(id, approval))?;
@@ -360,21 +409,44 @@ impl Access {
     }
 
     pub fn decline_enrolment(&self, pending: &PendingEnrolment) -> Refusal {
-        self.recorder.refusal(AuditEvent {
+        let event = AuditEvent {
             client: Some(ClientId::from(pending.keys.channel.digest())),
             outcome: Err(REFUSED),
             ..self.event(enrolment_action(Some(&pending.purpose)), None)
-        });
+        };
+        self.recorder.refusal(&None, event);
         REFUSED.into()
     }
 
     fn refuse_enrolment(&self, request: &EnrolmentRequest<'_>, purpose: Option<&Purpose>) {
-        self.recorder.refusal(AuditEvent {
+        let event = AuditEvent {
             client: Some(ClientId::from(request.channel.digest())),
             outcome: Err(REFUSED),
             ..self.event(enrolment_action(purpose), None)
-        });
+        };
+        self.recorder.refusal(&request.enrolled.clone(), event);
     }
+}
+
+impl From<AttestationError> for DeskError {
+    fn from(error: AttestationError) -> Self {
+        match error {
+            AttestationError::NoApp => Self::NoAttestedApp,
+            AttestationError::RevocationList => Self::RevocationList,
+            AttestationError::Format | AttestationError::Refused => Self::Attestation,
+        }
+    }
+}
+
+fn present(claim: Claim, keys: &Keys) -> oneshot::Receiver<oneshot::Sender<Outcome>> {
+    let (confirm, confirmed) = oneshot::channel();
+    claim.present(Ok(Candidate {
+        client: ClientId::from(keys.channel.digest()),
+        code: keys.code.clone(),
+        attested: keys.attested,
+        confirm,
+    }));
+    confirmed
 }
 
 const fn enrolment_action(purpose: Option<&Purpose>) -> AuditAction {

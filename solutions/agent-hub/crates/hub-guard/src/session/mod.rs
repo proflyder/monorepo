@@ -9,23 +9,22 @@ use std::time::Duration;
 
 use hub_protocol::channel::client_frame::Request;
 use hub_protocol::channel::guard_frame::Response;
-use hub_protocol::channel::{ClientFrame, Denied, DenyCode, GuardFrame, Opened};
+use hub_protocol::channel::{ClientFrame, Denied, DenyCode, GuardFrame, Opened, PrepareEnrolment};
 use hub_protocol::contract::{CHANNEL_VERSIONS, EXPORTER_BYTES};
-use hub_protocol::key::PublicKey;
+use hub_protocol::key::{ClientId, PublicKey};
 use hub_protocol::version::VersionError;
 use hub_transport::ByteStream;
-use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use crate::access::{Access, Refusal, Registration, StreamLease};
+use crate::access::{Access, PreparedKeys, Refusal, Registration, StreamLease};
 use crate::adapter::AdapterLinks;
 use crate::channel::{ChannelAcceptor, Secured};
 use crate::dial::AppDialer;
 use crate::metrics::{Metrics, Refused};
 use crate::state::Client;
 
-use places::Places;
+use places::{Place, Places};
 use wire::{FrameChannel, WireError};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,7 +39,7 @@ pub struct Sessions<D> {
     adapters: Arc<AdapterLinks>,
     metrics: Arc<Metrics>,
     handshakes: Places,
-    strangers: Semaphore,
+    strangers: Places,
 }
 
 struct Registered {
@@ -65,14 +64,20 @@ impl Drop for Registered {
 }
 
 enum Standing<'a> {
-    Stranger { _permit: SemaphorePermit<'a> },
+    Stranger(Option<Place<'a>>),
     Known(Registered),
 }
 
 impl Standing<'_> {
+    fn keep(&mut self) {
+        if let Self::Stranger(place) = self {
+            *place = None;
+        }
+    }
+
     fn closed(&self) -> CancellationToken {
         match self {
-            Self::Stranger { .. } => CancellationToken::new(),
+            Self::Stranger(place) => place.as_ref().map(Place::token).unwrap_or_default(),
             Self::Known(known) => known.registration.token.clone(),
         }
     }
@@ -90,6 +95,7 @@ struct Session<'a, D, S> {
     peer: PublicKey,
     exporter: [u8; EXPORTER_BYTES],
     version: u32,
+    prepared: Option<PreparedKeys>,
 }
 
 enum Next {
@@ -130,7 +136,7 @@ impl<D: AppDialer> Sessions<D> {
             adapters,
             metrics,
             handshakes: Places::new(MAX_HANDSHAKES),
-            strangers: Semaphore::new(MAX_STRANGERS),
+            strangers: Places::new(MAX_STRANGERS),
         }
     }
 
@@ -164,6 +170,7 @@ impl<D: AppDialer> Sessions<D> {
             peer,
             exporter,
             version: 0,
+            prepared: None,
         };
         session.run().await;
     }
@@ -190,10 +197,16 @@ impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
             let closed = standing.closed();
             let step = tokio::select! {
                 biased;
-                step = self.step(first, &standing) => step,
-                () = closed.cancelled() => return None,
+                step = self.step(first, &mut standing) => step,
+                () = closed.cancelled() => {
+                    if matches!(standing, Standing::Stranger(Some(_))) {
+                        self.sessions.metrics.refused(Refused::Limit);
+                    }
+                    return None;
+                }
             };
             let (request_id, next) = step?;
+            let enrolled = matches!(next, Next::Reply(Response::Enrolled(_)));
             first = false;
             match next {
                 Next::Reply(response) => {
@@ -213,7 +226,7 @@ impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
                     });
                 }
             }
-            if matches!(standing, Standing::Stranger { .. }) {
+            if enrolled {
                 standing = self.standing()?;
             }
         }
@@ -224,11 +237,10 @@ impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
         if let Some(client) = access.client(&self.peer) {
             return Registered::new(access, &client).map(Standing::Known);
         }
-        let permit = self.sessions.strangers.try_acquire().ok()?;
-        Some(Standing::Stranger { _permit: permit })
+        Some(Standing::Stranger(Some(self.sessions.strangers.take())))
     }
 
-    async fn step(&mut self, first: bool, standing: &Standing<'_>) -> Option<(u64, Next)> {
+    async fn step(&mut self, first: bool, standing: &mut Standing<'_>) -> Option<(u64, Next)> {
         let wait = if first {
             FIRST_FRAME_TIMEOUT
         } else {
@@ -251,8 +263,11 @@ impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
             return Some((request_id, Next::Last(refused)));
         };
         let next = match standing {
-            Standing::Known(known) => self.known(first, &known.registration, request).await,
-            Standing::Stranger { .. } => self.stranger(request).await,
+            Standing::Known(known) => {
+                let registration = known.registration.clone();
+                self.known(first, &registration, standing, request).await
+            }
+            Standing::Stranger(_) => self.stranger(standing, request).await,
         };
         Some((request_id, next))
     }
@@ -321,12 +336,25 @@ impl<'a, D: AppDialer, S: ByteStream> Session<'a, D, S> {
         }
     }
 
-    async fn stranger(&mut self, request: Request) -> Next {
-        if let Request::Enrol(request) = request {
-            return self.enrol(None, *request).await;
+    async fn stranger(&mut self, standing: &mut Standing<'_>, request: Request) -> Next {
+        match request {
+            Request::PrepareEnrolment(request) => self.prepare(&None, &request),
+            Request::Enrol(request) => self.enrol(standing, None, *request).await,
+            _ => {
+                self.sessions.metrics.refused(Refused::NotEnrolled);
+                Next::Last(denied(DenyCode::DENY_CODE_NOT_ENROLLED.into()))
+            }
         }
-        self.sessions.metrics.refused(Refused::NotEnrolled);
-        Next::Last(denied(DenyCode::DENY_CODE_NOT_ENROLLED.into()))
+    }
+
+    fn prepare(&mut self, enrolled: &Option<ClientId>, request: &PrepareEnrolment) -> Next {
+        if self.prepared.is_some() {
+            return Next::Last(violation());
+        }
+        match self.sessions.access.commit_keys(enrolled, request) {
+            Ok(prepared) => Next::Reply(self.prepared.insert(prepared).answer().into()),
+            Err(refusal) => Next::Last(denied(refusal)),
+        }
     }
 }
 

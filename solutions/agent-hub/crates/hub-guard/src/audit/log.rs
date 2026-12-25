@@ -154,12 +154,16 @@ impl FileAudit {
 }
 
 impl Writer {
+    fn is_untouched(&self) -> bool {
+        self.file.size().is_ok_and(|size| size == self.length)
+    }
+
     fn append(&mut self, line: &str, durable: bool) -> io::Result<()> {
         if self.torn {
             self.file.cut(self.length)?;
             self.torn = false;
         }
-        if self.file.size()? != self.length {
+        if !self.is_untouched() {
             return Err(io::Error::other("another program changed the log"));
         }
         let result = self
@@ -228,7 +232,7 @@ impl AuditTrail for FileAudit {
     }
 
     fn is_writable(&self) -> bool {
-        self.writable.load(Ordering::Relaxed)
+        self.writable.load(Ordering::Relaxed) && lock(&self.writer).is_untouched()
     }
 }
 

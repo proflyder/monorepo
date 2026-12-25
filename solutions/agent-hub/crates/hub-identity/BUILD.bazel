@@ -38,6 +38,8 @@ rust_test(
         ":hub_identity",
         "//packages/rust/android-attestation:android_attestation",
         "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "@crates//:rustix",
+        "@crates//:tempfile",
         "@crates//:x509-parser",
     ],
 )

@@ -16,6 +16,7 @@
     <string name="nodes_hours">%1$d ч</string>
     <string name="nodes_minutes">%1$d мин</string>
     <string name="nodes_hours_minutes">%1$d ч %2$d мин</string>
+    <string name="nodes_seconds">%1$d с</string>
     <string name="nodes_date_time">%1$s, %2$s</string>
     <string name="nodes_role_owner">Владелец</string>
     <string name="nodes_role_viewer">Наблюдатель</string>
@@ -93,9 +94,16 @@
     <string name="nodes_action_task">Задача ассистента</string>
     <string name="nodes_action_key">Замена ключа подтверждения</string>
     <string name="nodes_action_other">Другое событие</string>
+    <string name="nodes_open_tasks">Разрешить задачи ассистента</string>
+    <string name="nodes_renew_tasks">Продлить задачи ассистента</string>
+    <string name="nodes_close_tasks">Завершить задачи ассистента</string>
+    <string name="nodes_scope_owner">полный доступ владельца</string>
+    <string name="nodes_scope_viewer">только просмотр</string>
+    <string name="nodes_scope_assistant">только собственные задачи ассистента</string>
+    <string name="nodes_other_role">Машина назвала не ту роль, которая известна телефону. Ничего не подписано.</string>
     <string name="nodes_prompt_client">Клиент: %1$s</string>
     <string name="nodes_prompt_app">Приложение: %1$s</string>
-    <string name="nodes_prompt_role">Роль: %1$s</string>
+    <string name="nodes_prompt_role">Разрешает: %1$s</string>
     <string name="nodes_prompt_duration">Срок: %1$s</string>
     <string name="nodes_problem_offline">Машина недоступна</string>
     <string name="nodes_problem_other_key">Машина ответила другим ключом. Соединение закрыто.</string>

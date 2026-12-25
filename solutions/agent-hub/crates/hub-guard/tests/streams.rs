@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use hub_guard::control::Command;
 use hub_protocol::channel::guard_frame::Response;
-use hub_protocol::channel::{ClientFrame, DenyCode, GrantAction, Lock};
+use hub_protocol::channel::{ClientFrame, DenyCode, GrantAction, Lock, ReplaceApprovalKey};
 use hub_protocol::common::VersionRange;
 use hub_protocol::contract::CHANNEL_VERSIONS;
 use hub_protocol::frame;
+use hub_testing::TestApproval;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
@@ -182,6 +183,75 @@ async fn every_way_to_end_access_closes_live_streams_without_the_relay() {
     while let Some(ended) = endings.join_next().await {
         ended.expect("ended");
     }
+}
+
+async fn guest_stream(node: &TestNode, app: &mut AppServer) -> (TestChannel, DuplexStream) {
+    let mut channel = node.connect(viewer().seed, 51).await;
+    let response = channel.ask(open_app(APP)).await;
+    assert!(matches!(response, Response::Opened(_)), "{response:?}");
+    let server = app.recv().await.expect("connection");
+    (channel, server)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_goes_takes_the_access_it_approved_with_it() {
+    for replaced in [false, true] {
+        let node = TestNode::start().await;
+        let mut app = node.start_app();
+        let mut owner = node.enrol(&phone()).await;
+        let mut second = node.enrol(&laptop()).await;
+        node.enrol(&viewer()).await;
+        second.approve(&laptop(), viewer().open(HOUR)).await;
+        owner.approve(&phone(), phone().open(HOUR)).await;
+        let (mut kept, mut kept_server) = open_stream(&node, &mut app).await;
+        let (mut ended, mut ended_server) = guest_stream(&node, &mut app).await;
+        echo_once(&mut ended, &mut ended_server).await;
+
+        let client = laptop().id().to_string();
+        if replaced {
+            let renewed = Device {
+                approval: Some(TestApproval::ecdsa(130)),
+                ..laptop()
+            };
+            let command = Command::ReplaceApprovalKey {
+                client,
+                require_attestation: true,
+            };
+            let (control, invite) = node.invite(&command).await;
+            node.prepare(&mut second, &renewed).await;
+            let request = ReplaceApprovalKey {
+                secret: invite.secret.to_vec(),
+                approval_key: renewed.approval_message().into(),
+                approval_attestation: attestation(&invite.secret).into(),
+                ..ReplaceApprovalKey::default()
+            };
+            second.send(request).await;
+            confirm(control).await;
+        } else {
+            node.command(Command::Revoke { client }).await;
+        }
+        assert!(ended.is_closed().await);
+        assert!(everything(ended_server).await.is_empty());
+        echo_once(&mut kept, &mut kept_server).await;
+        assert_eq!(node.access.open_grants().len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_belongs_to_the_client_that_approved_it_last() {
+    let node = TestNode::start().await;
+    let mut owner = node.enrol(&phone()).await;
+    let mut second = node.enrol(&laptop()).await;
+    node.enrol(&viewer()).await;
+    owner.approve(&phone(), viewer().open(HOUR)).await;
+    let renew = viewer().wish(GrantAction::GRANT_ACTION_RENEW, HOUR);
+    second.approve(&laptop(), renew).await;
+    let phone = phone().id().to_string();
+    node.command(Command::Revoke { client: phone }).await;
+    assert_eq!(node.access.open_grants().len(), 1);
+    let laptop = laptop().id().to_string();
+    node.command(Command::Revoke { client: laptop }).await;
+    assert!(node.access.open_grants().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

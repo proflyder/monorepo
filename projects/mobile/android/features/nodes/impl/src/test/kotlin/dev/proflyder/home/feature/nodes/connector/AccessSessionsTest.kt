@@ -10,9 +10,14 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.SECOND_NANOS
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.vpn.VpnHoldState
+import java.net.ConnectException
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -35,14 +40,53 @@ class AccessSessionsTest {
     fun tearDown() = harness.close()
 
     @Test
-    fun aGrantOpensTheListenerAndHoldsTheVpnUntilItEnds() = runBlocking {
+    fun aGrantOpensTheAddressAndHoldsTheVpnUntilItEnds() = runBlocking {
         listening()
         assertEquals(listOf("acquire"), harness.hold.calls)
 
         sessions.end(key)
 
-        awaitClosedPort()
+        assertHeldWithoutAccess()
         assertEquals(listOf("acquire", "release"), harness.hold.calls)
+    }
+
+    @Test
+    fun theAddressOfAMachineIsHeldWithoutAccessAndOpensNoStream() = runBlocking {
+        val dials = AtomicInteger()
+        harness.hub.app = {
+            dials.incrementAndGet()
+            HubResult.Failed(HubFailure.INTERNAL)
+        }
+        sessions.keepAddresses(listOf(record))
+        awaitHeld()
+
+        repeat(3) { connect() }
+
+        assertTrue(sessions.state.value.isEmpty())
+        assertTrue(harness.hold.calls.isEmpty())
+        assertEquals(0, dials.get())
+    }
+
+    @Test
+    fun aForgottenMachineFreesItsAddress() = runBlocking {
+        listening()
+        sessions.keepAddresses(emptyList())
+
+        withTimeout(NodesHarness.LIMIT) { while (isHeld()) delay(10) }
+        assertTrue(sessions.state.value.isEmpty())
+    }
+
+    @Test
+    fun theEndOfAccessCutsAnOpenConnection() = runBlocking<Unit> {
+        harness.hub.app = { awaitCancellation() }
+        listening()
+        val ended = async { connect() }
+        delay(100)
+        assertTrue(ended.isActive)
+
+        sessions.end(key)
+
+        withTimeout(NodesHarness.LIMIT) { ended.await() }
     }
 
     @Test
@@ -60,13 +104,13 @@ class AccessSessionsTest {
     }
 
     @Test
-    fun aGrantThatDisappearsClosesTheListenerAndARenewalMovesTheDeadline() = runBlocking {
+    fun aGrantThatDisappearsEndsAccessAndARenewalMovesTheDeadline() = runBlocking {
         listening()
         sessions.follow(record, listOf(NodeFixtures.grant(2 * HOUR)))
         assertEquals(2 * HOUR * SECOND_NANOS, sessions.state.value.getValue(key).deadlineNanos)
 
         sessions.follow(record, emptyList())
-        awaitClosedPort()
+        assertHeldWithoutAccess()
     }
 
     @Test
@@ -90,7 +134,7 @@ class AccessSessionsTest {
     }
 
     @Test
-    fun aRefusalThatEndsAccessClosesTheListenerAndAsksForAReading() = runBlocking {
+    fun aRefusalThatEndsAccessIsFollowedByAReading() = runBlocking {
         val gone = listOf(
             DenyCode.DENY_CODE_NO_GRANT,
             DenyCode.DENY_CODE_LOCKED,
@@ -138,7 +182,7 @@ class AccessSessionsTest {
     }
 
     @Test
-    fun aRestartAndAQuickReopeningWaitForTheOldListener() = runBlocking {
+    fun aRestartAndAQuickReopeningKeepTheAddress() = runBlocking {
         listening()
         repeat(20) { restartAndReopen() }
     }
@@ -169,12 +213,16 @@ class AccessSessionsTest {
     private suspend fun settled(): SessionLink? = harness.session(key) { it != null && it.link != SessionLink.STARTING }?.link
 
     private suspend fun connect() = withContext(Dispatchers.IO) {
-        Socket(address.address, address.port).use { client -> runCatching { client.getInputStream().read() } }
+        runCatching { Socket(address.address, address.port).use { client -> client.getInputStream().read() } }
     }
 
-    private suspend fun awaitClosedPort() = withContext(Dispatchers.IO) {
-        withTimeout(NodesHarness.LIMIT) {
-            while (runCatching { Socket(address.address, address.port).close() }.isSuccess) kotlinx.coroutines.delay(10)
-        }
+    private suspend fun awaitHeld() = withTimeout(NodesHarness.LIMIT) { while (!isHeld()) delay(10) }
+
+    private fun isHeld(): Boolean = runCatching { Socket(address.address, address.port).close() }.exceptionOrNull() !is ConnectException
+
+    private suspend fun assertHeldWithoutAccess() {
+        assertTrue(isHeld())
+        withTimeout(NodesHarness.LIMIT) { connect() }
+        assertNull(sessions.state.value[key])
     }
 }

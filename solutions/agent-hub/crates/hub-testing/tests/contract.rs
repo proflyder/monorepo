@@ -11,7 +11,7 @@ use hub_testing::{TestApproval, fixtures};
 use serde_json::Value;
 
 fn committed() -> Value {
-    serde_json::from_str(include_str!("../../../testdata/contract/hub-v1.json")).expect("JSON")
+    serde_json::from_str(include_str!("../../../testdata/contract/hub-v2.json")).expect("JSON")
 }
 
 fn cases<'a>(contract: &'a Value, name: &str) -> &'a [Value] {
@@ -43,7 +43,7 @@ fn the_committed_fixtures_match_the_code() {
     assert_eq!(
         committed(),
         fixtures::contract(),
-        "regenerate testdata/contract/hub-v1.json with the contract_fixtures example"
+        "regenerate testdata/contract/hub-v2.json with the contract_fixtures example"
     );
 }
 

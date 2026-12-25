@@ -5,6 +5,7 @@ load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
 package(default_visibility = ["//visibility:public"])
 
 DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
     "//packages/rust/release-provenance:release_provenance",
     "//projects/home/node/crates/node-egress:node_egress_lib",
     "//projects/home/node/crates/node-gitcred:node_gitcred_lib",

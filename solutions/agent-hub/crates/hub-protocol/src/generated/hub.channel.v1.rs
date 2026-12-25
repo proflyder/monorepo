@@ -145,6 +145,13 @@ impl ::buffa::Message for ClientFrame {
                     size +=
                         2u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
                 }
+                __buffa::oneof::client_frame::Request::PrepareEnrolment(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size +=
+                        2u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
+                }
             }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -253,6 +260,14 @@ impl ::buffa::Message for ClientFrame {
                 __buffa::oneof::client_frame::Request::ReplaceApprovalKey(x) => {
                     ::buffa::types::put_len_delimited_header(
                         21u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::client_frame::Request::PrepareEnrolment(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        22u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -525,6 +540,26 @@ impl ::buffa::Message for ClientFrame {
                     );
                 }
             }
+            22u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::client_frame::Request::PrepareEnrolment(ref mut existing),
+                ) = self.request
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.request = ::core::option::Option::Some(
+                        __buffa::oneof::client_frame::Request::PrepareEnrolment(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -699,6 +734,13 @@ impl ::buffa::Message for GuardFrame {
                     size +=
                         2u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
                 }
+                __buffa::oneof::guard_frame::Response::EnrolmentPrepared(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size +=
+                        2u64 + ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64;
+                }
             }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -814,6 +856,14 @@ impl ::buffa::Message for GuardFrame {
                 __buffa::oneof::guard_frame::Response::ApprovalKeyReplaced(x) => {
                     ::buffa::types::put_len_delimited_header(
                         21u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::guard_frame::Response::EnrolmentPrepared(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        22u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1095,6 +1145,26 @@ impl ::buffa::Message for GuardFrame {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.response = ::core::option::Option::Some(
                         __buffa::oneof::guard_frame::Response::ApprovalKeyReplaced(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            22u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::guard_frame::Response::EnrolmentPrepared(ref mut existing),
+                ) = self.response
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.response = ::core::option::Option::Some(
+                        __buffa::oneof::guard_frame::Response::EnrolmentPrepared(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2174,6 +2244,194 @@ impl ::buffa::Message for Attestation {
 }
 impl ::buffa::ExtensionSet for Attestation {
     const PROTO_FQN: &'static str = "hub.channel.v1.Attestation";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+pub struct PrepareEnrolment {
+    /// Field 1: `key_commitment`
+    pub key_commitment: ::buffa::alloc::vec::Vec<u8>,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for PrepareEnrolment {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PrepareEnrolment")
+            .field("key_commitment", &self.key_commitment)
+            .finish()
+    }
+}
+impl PrepareEnrolment {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.PrepareEnrolment";
+}
+::buffa::impl_default_instance!(PrepareEnrolment);
+impl ::buffa::MessageName for PrepareEnrolment {
+    const PACKAGE: &'static str = "hub.channel.v1";
+    const NAME: &'static str = "PrepareEnrolment";
+    const FULL_NAME: &'static str = "hub.channel.v1.PrepareEnrolment";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.PrepareEnrolment";
+}
+impl ::buffa::Message for PrepareEnrolment {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.key_commitment.is_empty() {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(&self.key_commitment) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.key_commitment.is_empty() {
+            ::buffa::types::put_shared_bytes_field(1u32, &self.key_commitment, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.key_commitment, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.key_commitment.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for PrepareEnrolment {
+    const PROTO_FQN: &'static str = "hub.channel.v1.PrepareEnrolment";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+pub struct EnrolmentPrepared {
+    /// Field 1: `nonce`
+    pub nonce: ::buffa::alloc::vec::Vec<u8>,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for EnrolmentPrepared {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("EnrolmentPrepared")
+            .field("nonce", &self.nonce)
+            .finish()
+    }
+}
+impl EnrolmentPrepared {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.EnrolmentPrepared";
+}
+::buffa::impl_default_instance!(EnrolmentPrepared);
+impl ::buffa::MessageName for EnrolmentPrepared {
+    const PACKAGE: &'static str = "hub.channel.v1";
+    const NAME: &'static str = "EnrolmentPrepared";
+    const FULL_NAME: &'static str = "hub.channel.v1.EnrolmentPrepared";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.EnrolmentPrepared";
+}
+impl ::buffa::Message for EnrolmentPrepared {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.nonce.is_empty() {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(&self.nonce) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.nonce.is_empty() {
+            ::buffa::types::put_shared_bytes_field(1u32, &self.nonce, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.nonce, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.nonce.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for EnrolmentPrepared {
+    const PROTO_FQN: &'static str = "hub.channel.v1.EnrolmentPrepared";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -8026,6 +8284,7 @@ pub mod __buffa {
                 ReplaceApprovalKey(
                     ::buffa::alloc::boxed::Box<super::super::super::ReplaceApprovalKey>,
                 ),
+                PrepareEnrolment(::buffa::alloc::boxed::Box<super::super::super::PrepareEnrolment>),
             }
             impl ::buffa::Oneof for Request {}
             impl From<super::super::super::OpenApp> for Request {
@@ -8148,6 +8407,16 @@ pub mod __buffa {
                     Self::Some(Request::from(v))
                 }
             }
+            impl From<super::super::super::PrepareEnrolment> for Request {
+                fn from(v: super::super::super::PrepareEnrolment) -> Self {
+                    Self::PrepareEnrolment(::buffa::alloc::boxed::Box::new(v))
+                }
+            }
+            impl From<super::super::super::PrepareEnrolment> for ::core::option::Option<Request> {
+                fn from(v: super::super::super::PrepareEnrolment) -> Self {
+                    Self::Some(Request::from(v))
+                }
+            }
         }
         pub mod guard_frame {
             #[allow(unused_imports)]
@@ -8168,6 +8437,9 @@ pub mod __buffa {
                 Task(::buffa::alloc::boxed::Box<super::super::super::TaskResponse>),
                 ApprovalKeyReplaced(
                     ::buffa::alloc::boxed::Box<super::super::super::ApprovalKeyReplaced>,
+                ),
+                EnrolmentPrepared(
+                    ::buffa::alloc::boxed::Box<super::super::super::EnrolmentPrepared>,
                 ),
             }
             impl ::buffa::Oneof for Response {}
@@ -8298,6 +8570,16 @@ pub mod __buffa {
             }
             impl From<super::super::super::ApprovalKeyReplaced> for ::core::option::Option<Response> {
                 fn from(v: super::super::super::ApprovalKeyReplaced) -> Self {
+                    Self::Some(Response::from(v))
+                }
+            }
+            impl From<super::super::super::EnrolmentPrepared> for Response {
+                fn from(v: super::super::super::EnrolmentPrepared) -> Self {
+                    Self::EnrolmentPrepared(::buffa::alloc::boxed::Box::new(v))
+                }
+            }
+            impl From<super::super::super::EnrolmentPrepared> for ::core::option::Option<Response> {
+                fn from(v: super::super::super::EnrolmentPrepared) -> Self {
                     Self::Some(Response::from(v))
                 }
             }

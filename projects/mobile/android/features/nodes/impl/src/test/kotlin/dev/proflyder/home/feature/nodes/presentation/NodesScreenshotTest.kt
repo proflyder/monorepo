@@ -1,14 +1,18 @@
 package dev.proflyder.home.feature.nodes.presentation
 
+import agenthub.proto.channel.v1.GrantStatement
+import agenthub.proto.channel.v1.Role
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.impl.databinding.FragmentEnrolBinding
@@ -36,6 +40,25 @@ class NodesScreenshotTest {
 
     @Test
     fun theEnrolment() = ScreenStates.enrolments.forEach { (name, state) -> renderAll(name) { enrolment(it, state) } }
+
+    @Test
+    fun theApproval() = mapOf(
+        "approval-owner" to ApprovalTextsTest.statement(Role.ROLE_OWNER),
+        "approval-assistant" to ApprovalTextsTest.assistantStatement(),
+    ).forEach { (name, statement) -> renderAll(name) { approval(it, statement) } }
+
+    private fun approval(context: Context, statement: GrantStatement): View {
+        val prompt = ApprovalTexts(NodeTexts(context)).of("studio", statement) { "home" }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(prompt.title)
+            .setMessage("${prompt.subtitle}\n${prompt.description}")
+            .setNegativeButton(prompt.cancel, null)
+            .create()
+        dialog.create()
+        val content = checkNotNull(dialog.window).decorView
+        (content.parent as? ViewGroup)?.removeView(content)
+        return content
+    }
 
     private fun machines(context: Context, state: MachinesUiState): View {
         val binding = FragmentMachinesBinding.inflate(LayoutInflater.from(context))

@@ -45,6 +45,7 @@ fn code(response: &Response) -> Option<DenyCode> {
 async fn a_task_goes_from_start_to_stop_and_leaves_no_text_behind() {
     let bench = Bench::new().await;
     let mut guard = started(&bench).await;
+    guard.access(&[CLIENT]).await;
     let targets = guard.ask(CLIENT, ListTargets::default()).await;
     assert!(matches!(targets, Response::Targets(list) if list.aliases == ["home"]));
     let start = StartTask {
@@ -137,7 +138,7 @@ async fn a_guard_without_a_common_version_is_told_so_and_left() {
     let Response::Denied(denied) = answer else {
         unreachable!()
     };
-    assert_eq!(denied.supported.as_option().map(|range| range.max), Some(1));
+    assert_eq!(denied.supported.as_option().map(|range| range.max), Some(2));
     let mut next = bench.guard.accept().await;
     let targets = next.ask(CLIENT, ListTargets::default()).await;
     assert!(matches!(targets, Response::Targets(_)));
@@ -153,5 +154,43 @@ async fn an_unknown_request_is_refused_and_the_link_stays() {
     assert_eq!(code(&answer), Some(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED));
     let targets = guard.ask(CLIENT, ListTargets::default()).await;
     assert!(matches!(targets, Response::Targets(_)));
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_stops_when_the_adapter_learns_that_the_access_ended() {
+    let bench = Bench::new().await;
+    let mut guard = started(&bench).await;
+    let start = StartTask {
+        alias: "home".to_owned(),
+        text: "prompt".to_owned(),
+        idempotency_key: "k-1".to_owned(),
+        ..StartTask::default()
+    };
+    guard.access(&[CLIENT]).await;
+    let begun = guard.ask(CLIENT, start).await;
+    let Response::Status(task) = &begun else {
+        panic!("not started: {begun:?}");
+    };
+    drop(guard);
+    let mut next = bench.guard.accept().await;
+    next.access(&[]).await;
+    let status = GetTaskStatus {
+        task_id: task.task_id.clone(),
+        ..GetTaskStatus::default()
+    };
+    let stopped = tokio::time::timeout(support::PATIENCE, async {
+        while state(&next.ask(CLIENT, status.clone()).await) != TaskState::TASK_STATE_STOPPED {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    });
+    stopped.await.expect("stopped in time");
+    assert!(
+        bench
+            .t3
+            .tools()
+            .iter()
+            .any(|tool| tool == "t3_thread_interrupt")
+    );
     bench.stop().await;
 }

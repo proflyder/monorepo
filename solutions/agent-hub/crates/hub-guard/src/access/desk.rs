@@ -12,7 +12,6 @@ use tokio::sync::oneshot;
 use crate::lock;
 
 pub const INVITE_TTL: Duration = Duration::from_secs(300);
-const MAX_WRONG_SECRETS: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewClient {
@@ -39,12 +38,17 @@ pub enum DeskError {
     Busy,
     #[error("the enrolment ended")]
     Ended,
-    #[error("too many attempts with a wrong secret")]
-    WrongSecrets,
     #[error("a key of the device is missing, unsuitable or already in use")]
     Keys,
     #[error("the key attestation is missing or does not hold")]
     Attestation,
+    #[error("the configuration names no android_app whose keys may be attested")]
+    NoAttestedApp,
+    #[error(
+        "the list of withdrawn attestation keys is missing or more than a day old; \
+         fetch it on the node and start the enrolment again"
+    )]
+    RevocationList,
     #[error("the enrolment could not be stored")]
     NotStored,
 }
@@ -66,7 +70,6 @@ struct Open {
     invitation: Invitation,
     secret: [u8; ENROLMENT_SECRET_BYTES],
     expires: BootTime,
-    wrong_secrets: u32,
     presenter: Option<Presenter>,
 }
 
@@ -138,7 +141,6 @@ impl Desk {
             invitation,
             secret,
             expires: now.saturating_add(INVITE_TTL),
-            wrong_secrets: 0,
             presenter: Some(presenter),
         });
         drop(state);
@@ -157,12 +159,6 @@ impl Desk {
             .filter(|open| open.expires > now && open.presenter.is_some())
             .ok_or(ClaimError::Closed)?;
         if !bool::from(open.secret.ct_eq(secret)) {
-            open.wrong_secrets += 1;
-            if open.wrong_secrets >= MAX_WRONG_SECRETS
-                && let Some(presenter) = open.presenter.take()
-            {
-                let _ = presenter.send(Err(DeskError::WrongSecrets));
-            }
             return Err(ClaimError::WrongSecret);
         }
         let presenter = open.presenter.take().ok_or(ClaimError::Closed)?;
@@ -249,20 +245,17 @@ mod tests {
     }
 
     #[test]
-    fn five_wrong_secrets_end_the_enrolment() {
+    fn a_wrong_secret_leaves_the_invite_open() {
         let desk = Arc::new(Desk::default());
         let mut ticket = open(&desk);
-        for length in [0, 15, 16, 17, 16] {
+        for length in [0, 15, 16, 17].into_iter().cycle().take(1000) {
             assert_eq!(
                 desk.claim(&vec![0; length], at(1)).err(),
                 Some(ClaimError::WrongSecret)
             );
         }
-        assert_eq!(desk.claim(&SECRET, at(1)).err(), Some(ClaimError::Closed));
-        assert_eq!(
-            ticket.candidate.try_recv().ok().and_then(Result::err),
-            Some(DeskError::WrongSecrets)
-        );
+        assert!(ticket.candidate.try_recv().is_err());
+        assert!(desk.claim(&SECRET, at(1)).is_ok());
     }
 
     #[test]

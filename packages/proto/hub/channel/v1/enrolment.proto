@@ -34,6 +34,14 @@ message Attestation {
   repeated bytes certificates = 2;
 }
 
+message PrepareEnrolment {
+  bytes key_commitment = 1;
+}
+
+message EnrolmentPrepared {
+  bytes nonce = 1;
+}
+
 message Enrol {
   bytes secret = 1;
   ApprovalKey approval_key = 2;

@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use hub_identity::attestation::AndroidApp;
 use hub_identity::file::FileError;
 use hub_policy::rules::{AppLimits, LimitOutOfRange, Rules};
 use hub_protocol::contract::{MAX_NAME_BYTES, MAX_RELAY_ADDRESS_CHARS};
@@ -17,6 +18,7 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
 const MAX_APPS: usize = 32;
+const MAX_PACKAGE_BYTES: usize = 255;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -34,6 +36,8 @@ pub enum ConfigError {
     RelayAddress,
     #[error("relay_key is not the SHA-256 of a key in hexadecimal form")]
     RelayKey,
+    #[error("android_app is not a package name and a SHA-256 in hexadecimal form")]
+    AndroidApp,
     #[error("client_relay_address is not 1 to 255 printable ASCII characters")]
     ClientRelayAddress,
     #[error("more than {MAX_APPS} applications")]
@@ -122,6 +126,7 @@ pub struct NodeConfig {
     pub node_name: String,
     pub relay: RelayConfig,
     pub client_relay_address: String,
+    pub android_app: Option<AndroidApp>,
     pub apps: BTreeMap<AppId, AppConfig>,
     pub rules: Rules,
 }
@@ -133,8 +138,16 @@ struct RawConfig {
     relay_address: String,
     relay_key: String,
     client_relay_address: String,
+    android_app: Option<RawAndroidApp>,
     #[serde(default)]
     apps: BTreeMap<String, RawApp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAndroidApp {
+    package: String,
+    signing_certificate_sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +190,7 @@ impl NodeConfig {
         if !printable || !(1..=MAX_RELAY_ADDRESS_CHARS).contains(&raw.client_relay_address.len()) {
             return Err(ConfigError::ClientRelayAddress);
         }
+        let android_app = raw.android_app.map(parse_android_app).transpose()?;
         if raw.apps.len() > MAX_APPS {
             return Err(ConfigError::TooManyApps);
         }
@@ -197,10 +211,32 @@ impl NodeConfig {
             node_name: raw.node_name,
             relay,
             client_relay_address: raw.client_relay_address,
+            android_app,
             rules: Rules::new(content_revision(content), limits)?,
             apps,
         })
     }
+}
+
+fn parse_android_app(raw: RawAndroidApp) -> Result<AndroidApp, ConfigError> {
+    let package = raw.package;
+    let named = (1..=MAX_PACKAGE_BYTES).contains(&package.len())
+        && package
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(is_package_byte));
+    let signing_certificate = hex::decode(raw.signing_certificate_sha256)
+        .ok()
+        .and_then(|digest| digest.try_into().ok())
+        .filter(|_| named && package.contains('.'))
+        .ok_or(ConfigError::AndroidApp)?;
+    Ok(AndroidApp {
+        package,
+        signing_certificate,
+    })
+}
+
+const fn is_package_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn parse_app(id: &AppId, raw: RawApp) -> Result<AppConfig, ConfigError> {

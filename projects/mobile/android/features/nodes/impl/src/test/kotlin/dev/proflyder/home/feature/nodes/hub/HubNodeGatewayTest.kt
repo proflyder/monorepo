@@ -52,7 +52,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HubNodeGatewayTest {
     private val record = NodeFixtures.record()
-    private val order = GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, "t3-owner", HOUR)
+    private val order = GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, Role.ROLE_OWNER, "t3-owner", HOUR)
     private val keys = FakeNodeKeys()
     private val clock = FakeClock(elapsedNanos = 5)
     private val asked = mutableListOf<ApprovalAsk>()
@@ -175,6 +175,16 @@ class HubNodeGatewayTest {
     }
 
     @Test
+    fun aStatementWithAnotherRoleThanTheStoredOneIsNeverSigned() = runTest {
+        listOf(Role.ROLE_VIEWER, Role.ROLE_ASSISTANT).forEach { other ->
+            statement = { role = other }
+            assertEquals(HubResult.Success(Approval.OtherRole), gateway.approve(record, order, signs))
+        }
+        assertTrue(asked.isEmpty())
+        assertFalse(hub.requests.any { it.hasApproval() })
+    }
+
+    @Test
     fun theContractStatementIsSignedAsTheContractSays() = runTest {
         val payload = ContractFixtures.bytes(ContractFixtures.statement("payload"))
         assertEquals(1, approveContract(payload).size)
@@ -218,8 +228,8 @@ class HubNodeGatewayTest {
 
     @Test
     fun closingAndRemovingAClientNeedNoGrantInTheAnswer() = runTest {
-        val close = GrantOrder(GrantAction.GRANT_ACTION_CLOSE, record.clientId, "t3-owner")
-        val revoke = GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, record.clientId)
+        val close = GrantOrder(GrantAction.GRANT_ACTION_CLOSE, record.clientId, Role.ROLE_OWNER, "t3-owner")
+        val revoke = GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, record.clientId, Role.ROLE_OWNER)
 
         assertEquals(HubResult.Success(Approval.Accepted(null)), gateway.approve(record, close, signs))
         assertEquals(HubResult.Success(Approval.Accepted(null)), gateway.approve(record, revoke, signs))
@@ -236,7 +246,7 @@ class HubNodeGatewayTest {
             keySha256 = ContractFixtures.key("node", "sha256"),
             clientId = decoded.clientId,
         )
-        val contractOrder = GrantOrder(decoded.action, decoded.targetClientId, decoded.appId, decoded.durationS)
+        val contractOrder = GrantOrder(decoded.action, decoded.targetClientId, decoded.role, decoded.appId, decoded.durationS)
         HubNodeGateway(contractHub, keys, clock).approve(contractRecord, contractOrder, signs)
         return contractHub.requests.filter { it.hasApproval() }
     }

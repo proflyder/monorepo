@@ -28,7 +28,7 @@ import org.junit.Test
 
 class ContractTest {
     private val contract = Json.parseToJsonElement(
-        File("solutions/agent-hub/testdata/contract/hub-v1.json").readText(),
+        File("solutions/agent-hub/testdata/contract/hub-v2.json").readText(),
     ).jsonObject
 
     private val parsers = mapOf(
@@ -69,14 +69,14 @@ class ContractTest {
             Enrolment.attestationChallenge(invite.secret.toByteArray()),
         )
         val (node, channel, approval) = listOf("node", "channel", "approval").map(::spki)
-        assertEquals(
-            enrolment.text("code"),
-            Enrolment.confirmationCode(node, channel, approval),
-        )
-        assertEquals(
-            enrolment.text("code_without_approval_key"),
-            Enrolment.confirmationCode(node, channel, null),
-        )
+        val nonce = enrolment.bytes("nonce")
+        val keys = EnrolmentKeys(node, channel, approval)
+        assertArrayEquals(enrolment.bytes("commitment"), keys.commitment())
+        assertEquals(enrolment.text("code"), keys.confirmationCode(nonce))
+        assertRefused("short nonce") { keys.confirmationCode(nonce.copyOf(1)) }
+        val bare = EnrolmentKeys(node, channel, null)
+        assertArrayEquals(enrolment.bytes("commitment_without_approval"), bare.commitment())
+        assertEquals(enrolment.text("code_without_approval_key"), bare.confirmationCode(nonce))
         enrolment.getValue("rejected_invites").jsonArray.forEach {
             assertRefused(it.jsonPrimitive.content) { Enrolment.parseInvite(it.jsonPrimitive.content) }
         }

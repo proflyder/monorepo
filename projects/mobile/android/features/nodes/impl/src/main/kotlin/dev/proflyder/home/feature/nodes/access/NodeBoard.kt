@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -70,6 +71,7 @@ internal class NodeBoard(
 
     override fun start() {
         scope.launch { enroller.deleteUnusedKeys() }
+        scope.launch { store.records.filterNotNull().collect(sessions::keepAddresses) }
         scope.launch { sessions.refusals.collect(::refresh) }
     }
 
@@ -173,7 +175,6 @@ internal class NodeBoard(
         val isSeenRecently = now - record.seenAtMillis in 0..SEEN_STEP_MILLIS
         return record.copy(
             name = reading.name.ifEmpty { record.name },
-            role = reading.role.name,
             ports = LoopbackPlan.ports(record.ports, reading.apps.map { it.id }),
             seenAtMillis = if (isSeenRecently) record.seenAtMillis else now,
         )

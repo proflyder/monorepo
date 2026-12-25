@@ -1,11 +1,13 @@
 package dev.proflyder.home.feature.nodes.presentation
 
+import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.stopAndWait
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -30,6 +32,7 @@ class MachinesViewModelTest {
     @After
     fun tearDown() {
         viewModel.visibility.stopped()
+        stopAndWait(viewModel.viewModelScope)
         harness.close()
         Dispatchers.resetMain()
     }

@@ -1509,7 +1509,11 @@ export const config = {
       id: "home-node",
       platform: "bazel",
       title: "projects/home/node (agent node: installer, egress proxy, Git tokens)",
-      paths: ["projects/home/node/**", "packages/rust/release-provenance/**"],
+      paths: [
+        "projects/home/node/**",
+        "packages/rust/android-attestation/**",
+        "packages/rust/release-provenance/**",
+      ],
       bazel: {
         roots: ["//projects/home/node", "//packages/rust/release-provenance"],
         test_targets: [
@@ -1533,6 +1537,7 @@ export const config = {
       paths: [
         "projects/home/node/**",
         "packages/proto/hub/**",
+        "packages/rust/android-attestation/**",
         "packages/rust/release-provenance/**",
         "solutions/agent-hub/adapters/t3-adapter/**",
         "solutions/agent-hub/crates/hub-guard/**",

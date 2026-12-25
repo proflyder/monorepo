@@ -70,6 +70,24 @@ parse. `effort` is optional; its option is named `effort` for Claude and
   Error texts of T3 Code are dropped too, because they can quote content.
 - The guard is accepted only if its process runs as `GUARD_UID`.
 
+## End of access
+
+The guard names the clients with access right after the adapter connects and after
+each change. When a client is no longer among them, the adapter refuses its new calls
+and stops each of its unfinished tasks with `t3_thread_interrupt` and `stop: true`.
+A stop that fails is repeated every 5 seconds.
+
+T3 Code then interrupts the current run, does not start queued ones and stops tasks
+the agent delegated. What this does not do:
+
+- Commits, pushes and changed files stay as they are.
+- A process the agent left in the background can go on. Stopping the T3 service of the
+  instance ends it.
+- While the adapter has no connection to the guard, running tasks go on. If access was
+  opened again before it is back, it never learns of the gap and the tasks continue.
+- After a restart of the guard there are no grants, so the first message stops all
+  tasks.
+
 ## Code notes
 
 ### Signals

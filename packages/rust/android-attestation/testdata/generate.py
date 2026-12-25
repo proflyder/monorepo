@@ -15,7 +15,8 @@ PAST = ("20100101000000Z", "20200101000000Z")
 BOOT_VERIFIED, BOOT_UNVERIFIED = 0, 2
 TEE = 1
 NO_AUTH_REQUIRED, USER_AUTH_TYPE, AUTH_TIMEOUT = 503, 504, 505
-ORIGIN, ROOT_OF_TRUST = 702, 704
+ORIGIN, ROOT_OF_TRUST, APPLICATION_ID = 702, 704, 709
+PACKAGE, SIGNING_CERTIFICATE = b"org.example.app", b"\x07" * 32
 GENERATED, IMPORTED = 0, 2
 BIOMETRIC, BIOMETRIC_OR_PASSWORD = 2, 3
 
@@ -54,9 +55,15 @@ def root_of_trust(state: int = BOOT_VERIFIED, locked: bool = True) -> bytes:
         enumerated(state), octets(bytes(range(32)))))
 
 
+def application(package: bytes = PACKAGE, certificate: bytes = SIGNING_CERTIFICATE) -> bytes:
+    packages = der(b"\x31", sequence(octets(package), integer(1)))
+    return tagged(APPLICATION_ID, octets(sequence(packages, der(b"\x31", octets(certificate)))))
+
+
 def key_description(*, level: int = TEE, keymint: int = TEE, user_auth: int | None = BIOMETRIC_OR_PASSWORD,
                     timeout: int | None = None, no_auth: bool = False, origin: int = GENERATED,
-                    trust: bytes | None = None, challenge: bytes = CHALLENGE) -> bytes:
+                    trust: bytes | None = None, challenge: bytes = CHALLENGE,
+                    software: bytes = b"") -> bytes:
     enforced = []
     if no_auth:
         enforced.append(tagged(NO_AUTH_REQUIRED, b"\x05\x00"))
@@ -67,7 +74,7 @@ def key_description(*, level: int = TEE, keymint: int = TEE, user_auth: int | No
     enforced.append(tagged(ORIGIN, integer(origin)))
     enforced.append(root_of_trust() if trust is None else trust)
     return sequence(integer(3), enumerated(level), integer(4), enumerated(keymint),
-                    octets(challenge), octets(b""), sequence(), sequence(*enforced))
+                    octets(challenge), octets(b""), sequence(software), sequence(*enforced))
 
 
 class Authority:
@@ -125,10 +132,19 @@ def generate(ca: Authority) -> None:
         "leaf-biometric": key_description(user_auth=BIOMETRIC),
         "leaf-biometric-timeout": key_description(user_auth=BIOMETRIC, timeout=30),
         "leaf-binary-channel": key_description(user_auth=None, no_auth=True,
-                                            challenge=BINARY_CHALLENGE),
-        "leaf-binary-approval": key_description(user_auth=BIOMETRIC, challenge=BINARY_CHALLENGE),
+                                            challenge=BINARY_CHALLENGE, software=application()),
+        "leaf-binary-approval": key_description(user_auth=BIOMETRIC, challenge=BINARY_CHALLENGE,
+                                             software=application()),
+        "leaf-binary-other-app": key_description(user_auth=None, no_auth=True,
+                                              challenge=BINARY_CHALLENGE,
+                                              software=application(package=b"org.example.other")),
+        "leaf-binary-other-signer": key_description(user_auth=None, no_auth=True,
+                                                 challenge=BINARY_CHALLENGE,
+                                                 software=application(certificate=b"\x08" * 32)),
+        "leaf-binary-no-app": key_description(user_auth=None, no_auth=True,
+                                           challenge=BINARY_CHALLENGE),
         "leaf-binary-software": key_description(level=0, keymint=0, user_auth=None,
-                                             challenge=BINARY_CHALLENGE),
+                                             challenge=BINARY_CHALLENGE, software=application()),
         "leaf-auth-not-required": key_description(no_auth=True),
         "leaf-imported": key_description(origin=IMPORTED),
         "leaf-malformed": b"\x00",

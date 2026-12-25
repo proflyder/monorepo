@@ -5,7 +5,7 @@ mod stream;
 
 pub use node::NodeLink;
 pub use relay::RelayLink;
-pub use stream::LinkStream;
+pub use stream::{LinkReader, LinkStream, LinkWriter};
 
 use std::time::Duration;
 

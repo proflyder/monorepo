@@ -203,6 +203,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "subtle",
  "thiserror 2.0.21",
@@ -3715,6 +3717,7 @@ dependencies = [
 name = "node-admin"
 version = "0.1.0"
 dependencies = [
+ "android-attestation",
  "anyhow",
  "clap",
  "flate2",

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use hub_transport::link::LinkStream;
 use hub_transport::socket;
-use tokio::io::{AsyncWriteExt as _, copy_bidirectional_with_sizes};
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -11,10 +11,10 @@ use crate::gate::Pass;
 use crate::hello::{self, HelloError, UNRECOGNIZED_NAME_ALERT};
 use crate::metrics::Metrics;
 use crate::router::{Route, RouteError, Router};
+use crate::splice::splice;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const ALERT_TIMEOUT: Duration = Duration::from_secs(1);
-const COPY_BUFFER: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 enum ClientError {
@@ -59,7 +59,14 @@ impl ClientPort {
             Ok(route) => {
                 drop(pass);
                 self.metrics.client_stream("opened");
-                splice(stream, route).await;
+                let Route {
+                    stream: node,
+                    permits,
+                } = route;
+                if let Err(error) = splice(stream, node).await {
+                    tracing::debug!(kind = ?error.kind(), "client stream broke");
+                }
+                drop(permits);
             }
             Err(error) => {
                 self.metrics.client_stream(error.result());
@@ -89,17 +96,4 @@ async fn write_hello(stream: &mut LinkStream, bytes: &[u8]) -> Option<()> {
         .await
         .ok()?
         .ok()
-}
-
-async fn splice(mut client: TcpStream, route: Route) {
-    let Route {
-        mut stream,
-        permits,
-    } = route;
-    let copied =
-        copy_bidirectional_with_sizes(&mut client, &mut stream, COPY_BUFFER, COPY_BUFFER).await;
-    if let Err(error) = copied {
-        tracing::debug!(kind = ?error.kind(), "client stream broke");
-    }
-    drop(permits);
 }

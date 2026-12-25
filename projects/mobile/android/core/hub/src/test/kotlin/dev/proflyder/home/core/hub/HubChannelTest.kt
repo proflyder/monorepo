@@ -30,7 +30,7 @@ class HubChannelTest {
                 ask(channel)
             }
 
-            assertEquals(1, (result as HubResult.Success).value.lock.closedGrants)
+            assertEquals(2, (result as HubResult.Success).value.lock.closedGrants)
             assertEquals(listOf(1L, 2L), ids)
         }
     }
@@ -39,7 +39,7 @@ class HubChannelTest {
     fun anAnswerToAnotherRequestOrInAnUnknownVersionBreaksTheChannel() = runBlocking {
         val lock = LockResult.getDefaultInstance()
         assertBroken { setRequestId(99).setLock(lock) }
-        assertBroken { setVersion(2).setLock(lock) }
+        assertBroken { setVersion(3).setLock(lock) }
         assertBroken { setVersion(0).setLock(lock) }
         assertBroken { }
         assertBroken { setDenied(Denied.getDefaultInstance()) }

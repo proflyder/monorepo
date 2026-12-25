@@ -7,8 +7,11 @@ import dev.proflyder.home.core.hub.closingOnCancel
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -27,13 +30,17 @@ class AppConnector(
     private val events: ConnectorEvents,
     private val dispatcher: CoroutineDispatcher,
     private val policy: ConnectorPolicy = ConnectorPolicy(),
+    private val hasAccess: () -> Boolean = { true },
     private val openApp: suspend () -> HubResult<AppStream>,
 ) {
     private val permits = Semaphore(policy.maxConnections)
+    private val live = ConcurrentHashMap.newKeySet<Job>()
 
     init {
         require(address.address?.isLoopbackAddress == true) { "The connector listens on loopback only" }
     }
+
+    fun endConnections() = live.forEach { it.cancel() }
 
     suspend fun run(): ConnectorEnd = withContext(dispatcher) {
         ServerSocket().use { server -> bindAndServe(server) }
@@ -60,14 +67,24 @@ class AppConnector(
     private fun CoroutineScope.admit(client: Socket) {
         val refusal = refusalOf(client)
         if (refusal == null) {
-            launch { relay(client) }.invokeOnCompletion { release(client) }
-            return
+            return serve(client)
         }
         events.onRefused(refusal)
         reset(client)
     }
 
+    private fun CoroutineScope.serve(client: Socket) {
+        val connection = launch(start = CoroutineStart.LAZY) { relay(client) }
+        live += connection
+        connection.invokeOnCompletion {
+            live -= connection
+            release(client)
+        }
+        connection.start()
+    }
+
     private fun refusalOf(client: Socket): RefusedConnection? = when {
+        !hasAccess() -> RefusedConnection.NO_ACCESS
         !isExpectedApp(client) -> RefusedConnection.NOT_THE_APP
         !permits.tryAcquire() -> RefusedConnection.TOO_MANY
         else -> null
@@ -90,6 +107,7 @@ class AppConnector(
     }
 
     private suspend fun relay(client: Socket) {
+        if (!hasAccess()) return reset(client)
         val stream = openWithRedial() ?: return reset(client)
         events.onOpened(stream.remainingSeconds)
         stream.use { BytePump(client, it).run() }

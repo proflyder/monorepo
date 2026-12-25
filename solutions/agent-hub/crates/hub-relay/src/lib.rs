@@ -11,6 +11,7 @@ pub mod nodes;
 pub mod relay;
 pub mod router;
 pub mod signals;
+mod splice;
 pub mod store;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};

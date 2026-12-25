@@ -6,8 +6,11 @@ import agenthub.proto.channel.v1.ClientFrame
 import agenthub.proto.channel.v1.DenyCode
 import agenthub.proto.channel.v1.Enrolled
 import agenthub.proto.channel.v1.GuardFrame
+import agenthub.proto.channel.v1.EnrolmentPrepared
 import agenthub.proto.channel.v1.Role
-import agenthub.protocol.Enrolment
+import agenthub.protocol.EnrolmentKeys
+import com.google.protobuf.ByteString
+import dev.proflyder.home.core.hub.HubChannel
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.testing.FakeAppLogger
@@ -33,6 +36,7 @@ class EnrollerTest {
     private val codes = mutableListOf<String>()
     private var enrolled: Enrolled.Builder.() -> Unit = {}
     private var denial: DenyCode? = null
+    private var nonce = ByteArray(32) { 9 }
     private val hub = FakeHub(::answer)
 
     @Test
@@ -53,22 +57,35 @@ class EnrollerTest {
     fun theRequestCarriesTheSecretBothAttestationsAndTheContractChallenge() = runBlocking {
         enrol(FakeNodeStore())
 
-        val request = hub.requests.single().enrol
+        val request = hub.requests.last().enrol
         assertArrayEquals(invite.secret, request.secret.toByteArray())
         assertEquals(AttestationFormat.ATTESTATION_FORMAT_ANDROID_KEY, request.channelAttestation.format)
         assertEquals(1, request.approvalAttestation.certificatesCount)
         val challenge = ContractFixtures.bytes(ContractFixtures.enrolment("attestation_challenge"))
         keys.challenges.forEach { assertArrayEquals(challenge, it) }
-        assertEquals(10.minutes, hub.timeouts.single())
+        assertEquals(listOf(HubChannel.REPLY_TIMEOUT, 10.minutes), hub.timeouts)
     }
 
     @Test
-    fun theCodeIsShownBeforeTheAnswerAndCoversAllThreeKeys() = runBlocking {
+    fun theCommitmentGoesFirstAndTheCodeCoversTheAnswerAndAllThreeKeys() = runBlocking {
         denial = DenyCode.DENY_CODE_ENROLMENT_REFUSED
         enrol(FakeNodeStore())
 
-        val expected = Enrolment.confirmationCode(NodeFixtures.nodeKey(), NodeFixtures.identity.publicKeySpki, byteArrayOf(4, 5, 6))
-        assertEquals(listOf(expected), codes)
+        val enrolling = EnrolmentKeys(NodeFixtures.nodeKey(), NodeFixtures.identity.publicKeySpki, byteArrayOf(4, 5, 6))
+        assertArrayEquals(enrolling.commitment(), hub.requests.first().prepareEnrolment.keyCommitment.toByteArray())
+        assertEquals(listOf(enrolling.confirmationCode(nonce)), codes)
+        assertEquals(2, hub.requests.size)
+    }
+
+    @Test
+    fun withoutAValidNonceNoCodeIsShownAndTheSecretStaysHere() = runBlocking {
+        nonce = ByteArray(31)
+
+        listOf(FakeNodeStore(), FakeNodeStore(known())).forEach { store ->
+            assertEquals(EnrolOutcome.Refused(NodeProblem.Broken(HubFailure.PROTOCOL)), enrol(store))
+        }
+        assertTrue(codes.isEmpty())
+        assertTrue(hub.requests.all { it.hasPrepareEnrolment() })
     }
 
     @Test
@@ -119,7 +136,7 @@ class EnrollerTest {
         assertEquals(known.channelAlias, record.channelAlias)
         assertEquals("nodes.approval.new1", record.approvalAlias)
         assertEquals(listOf(known.approvalAlias), keys.deleted)
-        assertTrue(hub.requests.single().hasReplaceApprovalKey())
+        assertTrue(hub.requests.last().hasReplaceApprovalKey())
     }
 
     @Test
@@ -166,7 +183,7 @@ class EnrollerTest {
         assertEquals(7, record.hostNumber)
         assertEquals(known.ports + ("t3-owner" to 42_101), record.ports)
         assertEquals("nodes.channel.new", record.channelAlias)
-        assertTrue(hub.requests.single().hasEnrol())
+        assertTrue(hub.requests.last().hasEnrol())
     }
 
     @Test
@@ -197,10 +214,13 @@ class EnrollerTest {
     private suspend fun enrol(store: FakeNodeStore): EnrolOutcome = enroller(store).enrol(invite) { codes += it }
 
     private fun answer(frame: ClientFrame): HubResult<GuardFrame> {
+        if (frame.hasPrepareEnrolment()) return guard { setEnrolmentPrepared(prepared()) }
         denial?.let { return HubResult.Denied(it, 0) }
         if (frame.hasReplaceApprovalKey()) return guard { setApprovalKeyReplaced(ApprovalKeyReplaced.getDefaultInstance()) }
         return guard { setEnrolled(enrolledAnswer()) }
     }
+
+    private fun prepared() = EnrolmentPrepared.newBuilder().setNonce(ByteString.copyFrom(nonce))
 
     private fun enrolledAnswer(): Enrolled.Builder = Enrolled.newBuilder()
         .setClientId(NodeFixtures.clientId)

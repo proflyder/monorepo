@@ -8,8 +8,9 @@ use hub_guard::control::{Command, ControlClient, EnrolmentStep, Reply};
 use hub_guard::platform::SystemClock;
 use hub_guard::relay::store_join_token;
 use hub_guard::service::{Guard, Settings, StartError, System, initialise};
-use hub_identity::attestation::HardwareAttestation;
+use hub_identity::attestation::{HardwareAttestation, RevocationFile};
 use hub_identity::entropy::SystemEntropy;
+use hub_identity::file::Trusted;
 use hub_identity::node_key::FileNodeKey;
 use hub_identity::signer::Signer as _;
 use hub_protocol::channel::guard_frame::Response;
@@ -211,7 +212,10 @@ apps:
             System {
                 clock: self.clock.clone(),
                 entropy: Arc::new(SystemEntropy),
-                attestation: Arc::new(HardwareAttestation::pinned()),
+                attestation: Arc::new(HardwareAttestation::pinned(Arc::new(RevocationFile {
+                    path: self.folder().join("revocations.json"),
+                    owner: Trusted::User(user),
+                }))),
                 config: Arc::new(self.config.clone()),
             },
         )
@@ -335,11 +339,12 @@ apps:
         mut channel: Channel<S>,
     ) -> Channel<S> {
         let (mut control, invite) = self.invite(device).await;
+        let shown = channel.prepare(device).await;
         channel.send(device.enrol_request(&invite.secret)).await;
         let candidate = control.receive().await.expect("candidate");
         assert!(matches!(
             candidate,
-            Reply::Enrolment(EnrolmentStep::Candidate { .. })
+            Reply::Enrolment(EnrolmentStep::Candidate { code, .. }) if code == shown
         ));
         control.call(&Command::Confirm).await.expect("confirmed");
         let answer = channel.receive().await;

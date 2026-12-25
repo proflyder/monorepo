@@ -3,6 +3,10 @@
   "relay_address": "192.0.2.10:7443",
   "relay_key": "abababababababababababababababababababababababababababababababab",
   "client_relay_address": "relay.example.com:7444",
+  "android_app": {
+    "package": "com.example.app",
+    "signing_certificate_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
   "apps": {
     "t3-owner": {
       "connect": "unix:/run/node/apps/t3-owner.sock",

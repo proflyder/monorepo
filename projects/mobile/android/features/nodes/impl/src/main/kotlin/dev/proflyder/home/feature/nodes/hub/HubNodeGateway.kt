@@ -110,6 +110,7 @@ internal class HubNodeGateway(
         private suspend fun sign(challenge: Challenge, signer: ApprovalSigner): HubResult<Approval> {
             val payload = challenge.statement.toByteArray()
             val statement = checkedStatement(payload) ?: return outOfProtocol()
+            if (statement.role != order.targetRole) return HubResult.Success(Approval.OtherRole)
             val lifetime = challenge.expiresInS.seconds
             val ask = ApprovalAsk(record, statement, GrantStatements.signedBytes(payload), lifetime)
             return when (val signature = withTimeoutOrNull(lifetime) { signer.sign(ask) }) {

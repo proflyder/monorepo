@@ -3,6 +3,7 @@ use std::io::IsTerminal;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use anyhow::{Context, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -22,6 +23,7 @@ use node_admin::lifecycle::{Lifecycle, UpdateOptions};
 use node_admin::probe::{self, Position, Targets};
 use node_admin::provenance::{RELEASE, SignedRelease};
 use node_admin::removal::{leftovers, uninstall};
+use node_admin::revocations;
 use node_admin::state::State;
 use node_admin::system::Linux;
 use node_admin::version::Version;
@@ -120,6 +122,8 @@ enum Command {
     },
     #[command(about = "Apply a changed node.json and restart the services")]
     Apply,
+    #[command(about = "Fetch the revocation list that an enrolment with a hardware key needs")]
+    Revocations,
     #[command(about = "Switch the assistant instance on or off")]
     Assistant { switch: Switch },
     #[command(about = "Run a command with the rights of an instance")]
@@ -352,6 +356,13 @@ fn run(command: Command) -> anyhow::Result<bool> {
             |node, _| node.apply().map(|created| format!("{created}applied")),
             false,
         ),
+        Command::Revocations => {
+            let root = Root::system();
+            let _lock = lock(&root)?;
+            let count = revocations::fetch(&root, &Linux, SystemTime::now())?;
+            println!("{count} revoked keys are listed; the list serves for a day");
+            Ok(true)
+        }
         Command::Assistant { switch } => change(
             |node, _| {
                 node.set_assistant(matches!(switch, Switch::Enable))?;
