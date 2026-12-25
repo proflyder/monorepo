@@ -999,6 +999,9 @@ export const config = {
         "projects/home/windows-pc/**",
         "solutions/windows-logon-provider/**",
         "solutions/windows-logon-provider/README.md",
+        "packages/rust/release-provenance/src/lib.rs",
+        "solutions/bulb/engine/core/src/update.rs",
+        "solutions/bulb/engine/src/main.rs",
       ],
       python: {
         suites: ["projects/home/windows-pc", "solutions/windows-logon-provider"],
