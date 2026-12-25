@@ -137,6 +137,14 @@
    "purpose": "WireGuard server key on CT 102 (private_key, public_key, address, listen_port)",
    "consumer": "owner (install-wireguard.sh)"
   },
+  "k8s/agent-hub/relay-key": {
+   "purpose": "TLS key of the agent hub relay: private_key_pem (P-256, PKCS#8 PEM); guards pin its digest",
+   "consumer": "ESO → agent-hub (hub-relay)"
+  },
+  "k8s/agent-hub/relay-push": {
+   "purpose": "bearer the agent hub relay presents to phone-push for signals of nodes: token; valid for that route only",
+   "consumer": "ESO → agent-hub (hub-relay), home-assistant (phone-push)"
+  },
   "k8s/cert-manager/cloudflare-api-token": {
    "purpose": "Cloudflare DNS-01 token for the wildcard certificate",
    "consumer": "ESO → cert-manager"

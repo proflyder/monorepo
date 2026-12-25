@@ -491,6 +491,10 @@ ENV_CONTRACT = {
         "solutions/phone-push/crates/phone-push/src",
         {"PUSH_SCHEDULER_SERVICE_TOKEN_FILE"},
     ),
+    "projects/home/kubernetes/agent-hub/manifests/hub-relay.yaml": (
+        "solutions/agent-hub/crates/hub-relay/src",
+        {"HUB_RELAY_KEY_FILE", "HUB_RELAY_PUSH_TOKEN_FILE"},
+    ),
 }
 SHARED_ENV_SOURCES = ("packages/rust",)
 LEGACY_TOKEN_ENV = {

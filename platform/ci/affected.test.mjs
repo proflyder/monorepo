@@ -862,6 +862,20 @@ test("deploy: a hub proto change tests both hub units and deploys nothing", () =
   assert.ok(ids("android").includes("agent-hub-kotlin"));
 });
 
+test("deploy: the relay ships with its own crates and not with the guard", () => {
+  const config = affected.loadConfig();
+  const deployed = (label) => {
+    const result = routeReal(
+      ["solutions/agent-hub/crates/hub-guard/src/lib.rs"],
+      undefined,
+      { affectedRules: () => new Set([label]) },
+    );
+    return affected.deployEntries(result, config).map((entry) => entry.id);
+  };
+  assert.deepEqual(deployed("//solutions/agent-hub/crates/hub-relay:hub_relay"), ["hub-relay"]);
+  assert.deepEqual(deployed("//solutions/agent-hub/crates/hub-guard:hub_guard"), []);
+});
+
 test("deploy: a runtime chart change deploys the voice runtime with per-image packages", () => {
   const config = affected.loadConfig();
   const result = routeReal(["projects/home-assistant/deploy/chart/templates/voice-proxy.yaml"]);
@@ -2062,7 +2076,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   ]);
   assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), [
     "platform-deploy",
-    "voice-proxy", "agent-hub", "code-index",
+    "voice-proxy", "agent-hub", "hub-relay", "code-index",
     "health-exporter",
     "scheduler",
     "wakegrant",
@@ -2083,7 +2097,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
   assert.deepEqual(result.routes.quality.units.map((unit) => unit.id), ["repository"]);
   assert.deepEqual(
     affected.deployEntries(result, config).map((entry) => entry.id).sort(),
-    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "intercom",
+    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "hub-relay", "intercom",
      "mcp-gateway", "phone-push", "scheduler", "secrets-gateway", "wakegrant"],
   );
   assert.equal(result.androidDistribute, false);

@@ -10,6 +10,7 @@ export const GROUPS = {
   scheduler: ["scheduler"],
   "ha-bridge": ["ha-bridge"],
   "home-services": [
+    "hub-relay",
     "wakegrant",
     "intercom",
     "phone-push",

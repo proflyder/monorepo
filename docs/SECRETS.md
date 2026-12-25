@@ -62,6 +62,8 @@ row here.
 | `infra/vpn/clients/owner-phone` | VPN client certificate of the owner's phone | owner |
 | `infra/vpn/owner` | owner VPN login: password, TOTP seed and QR | owner |
 | `infra/vpn/wireguard` | WireGuard server key on CT 102 (`private_key`, `public_key`, `address`, `listen_port`) | owner (`install-wireguard.sh`) |
+| `k8s/agent-hub/relay-key` | TLS key of the agent hub relay: `private_key_pem` (P-256, PKCS#8 PEM); guards pin its digest | ESO → agent-hub (`hub-relay`) |
+| `k8s/agent-hub/relay-push` | bearer the agent hub relay presents to phone-push for signals of nodes: `token`; valid for that route only | ESO → agent-hub (`hub-relay`), home-assistant (`phone-push`) |
 | `k8s/cert-manager/cloudflare-api-token` | Cloudflare DNS-01 token for the wildcard certificate | ESO → cert-manager |
 | `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token (public Nexus route) | ESO → currency-bot |
 | `k8s/currency-bot/currency-bot` | currency bot `API_TOKEN` (also mcp-gateway currency tools) and `CHAT_ID` of the rates channel; `BOT_TOKEN` and `WEBHOOK_SECRET` are unused | ESO → currency-bot, home-assistant (`mcp-gateway-currency`) |

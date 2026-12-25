@@ -269,7 +269,14 @@ Each stage is its own PR with its own checks; software facts are in
       messages, interfaces, fakes and fixtures. Open: guard
       with enrolment, grants and audit; connector for Windows; Android connector
       and screens; node package; app adapter; push and assistant routes in the
-      home services; relay deployment; attack and compatibility tests.
+      home services; attack and compatibility tests.
+- [ ] **Switch the relay on.** The deployment is merged with `suspend: true`.
+      Next: the steps in `projects/home/kubernetes/agent-hub/README.md`,
+      "Switch on"; phone-push needs `POST /v1/push/agent-signal` first, or no
+      signal is acknowledged. Then check from inside the pod that LAN hosts and
+      other services are unreachable.
+- [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
+      README; it changes the firewall of CT 102.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
