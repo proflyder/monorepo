@@ -266,10 +266,14 @@ Each stage is its own PR with its own checks; software facts are in
 ### Agent hub
 
 - [ ] **Build the parts on top of the contracts.** `solutions/agent-hub` has
-      messages, interfaces, fakes and fixtures. Open: transport and relay; guard
+      messages, interfaces, fakes and fixtures. Open: guard
       with enrolment, grants and audit; connector for Windows; Android connector
       and screens; node package; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
+- [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
+      loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
+      packet loss, and that the relay sees source addresses behind its service;
+      otherwise all guards share one failure limit.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

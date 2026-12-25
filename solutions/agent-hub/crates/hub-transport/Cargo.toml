@@ -1,15 +1,33 @@
 [package]
 name = "hub-transport"
-description = "Transport interfaces between client, relay and node"
+description = "Pinned TLS, the guard's tunnel and the connector's dialer"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+buffa = { workspace = true }
+bytes = { workspace = true }
+data-encoding = { workspace = true }
+h2 = { workspace = true }
+http = { workspace = true }
+hub-identity = { path = "../hub-identity" }
 hub-protocol = { path = "../hub-protocol" }
+rand = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs"] }
+socket2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+hub-testing = { path = "../hub-testing" }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
