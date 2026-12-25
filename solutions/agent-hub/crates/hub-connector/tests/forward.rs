@@ -30,19 +30,19 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const HOUR: Duration = Duration::from_secs(3600);
-const LOCAL: [u8; 4] = [127, 0, 0, 1];
+const NODE_HOST: [u8; 4] = [127, 0, 0, 2];
 const NODE: u8 = 1;
 const RELAY: u8 = 250;
 
 async fn connect(port: u16) -> TcpStream {
-    TcpStream::connect((std::net::Ipv4Addr::from(LOCAL), port))
+    TcpStream::connect(("127.0.0.1", port))
         .await
         .expect("local connection")
 }
 
 async fn listening(agent: &Agent<TcpDialers>, node: &FakeNode, relay: std::net::SocketAddr) -> u16 {
     let port = free_port();
-    let entry = node_entry("shop", node.endpoint(relay), LOCAL, port);
+    let entry = node_entry("shop", node.endpoint(relay), NODE_HOST, port);
     agent.apply(&registry(vec![entry])).await;
     assert_eq!(agent.states()[0].problem, None);
     port
@@ -102,7 +102,7 @@ async fn an_owner_check_that_panics_refuses() {
 
     let node = FakeNode::enrolled(NODE);
     let relay = node.listen().await;
-    let (agent, refusals) = support::agent_with(Arc::new(Broken), HOLD);
+    let (agent, refusals) = support::agent_with(Arc::new(Broken), Arc::new(support::OneHost), HOLD);
     let port = listening(&agent, &node, relay).await;
     assert!(is_cut(&mut connect(port).await).await);
     assert_eq!(refusals.first().await, Refusal::UnknownProgram);
@@ -184,7 +184,12 @@ async fn a_taken_port_is_reported_and_used_once_it_is_free() {
     let taken = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = taken.local_addr().expect("address").port();
     let (agent, _) = agent(Owner::AllowedApp, HOLD);
-    let nodes = registry(vec![node_entry("shop", node.endpoint(relay), LOCAL, port)]);
+    let nodes = registry(vec![node_entry(
+        "shop",
+        node.endpoint(relay),
+        NODE_HOST,
+        port,
+    )]);
     agent.apply(&nodes).await;
     assert_eq!(agent.states()[0].problem, Some(BindError::Taken));
     drop(taken);
@@ -219,7 +224,12 @@ async fn a_damaged_list_closes_all_access() {
     let port = free_port();
     store
         .update(|nodes| {
-            *nodes = registry(vec![node_entry("shop", node.endpoint(relay), LOCAL, port)]);
+            *nodes = registry(vec![node_entry(
+                "shop",
+                node.endpoint(relay),
+                NODE_HOST,
+                port,
+            )]);
             Ok(())
         })
         .expect("update");
@@ -356,6 +366,8 @@ async fn cookies_of_one_node_never_reach_another_with_the_same_port_and_path() {
     use std::collections::HashMap;
     use std::net::Ipv4Addr;
 
+    use hub_connector::forward::StdBinder;
+
     let (first, second) = (FakeNode::enrolled(1), FakeNode::enrolled(2));
     let (first_relay, second_relay) = (first.listen().await, second.listen().await);
     first.grant(HOUR);
@@ -366,7 +378,8 @@ async fn cookies_of_one_node_never_reach_another_with_the_same_port_and_path() {
             .add(endpoint, None, "node", vec![support::app()])
             .expect("node");
     }
-    let (agent, _) = agent(Owner::AllowedApp, HOLD);
+    let owner = Arc::new(hub_testing::FixedOwner(Owner::AllowedApp));
+    let (agent, _) = support::agent_with(owner, Arc::new(StdBinder), HOLD);
     agent.apply(&nodes).await;
     let states = agent.states();
     assert!(states.iter().all(|state| state.problem.is_none()));

@@ -133,6 +133,9 @@ fn a_file_that_opens_the_network_or_mixes_hosts_is_refused() {
     for (from, to) in [
         ("127.0.0.2", "0.0.0.0"),
         ("127.0.0.2", "192.0.2.5"),
+        ("127.0.0.2", "127.0.0.1"),
+        ("127.0.0.2", "127.5.0.2"),
+        ("127.0.0.2", "127.0.255.255"),
         ("127.0.0.2", "127.0.0.3"),
         ("127.0.0.2", "127.0.0.9"),
         ("my-node-2", "my-node"),
@@ -148,6 +151,17 @@ fn a_file_that_opens_the_network_or_mixes_hosts_is_refused() {
 }
 
 #[test]
+fn a_file_cannot_make_the_next_node_use_a_reserved_host() {
+    let empty = String::from_utf8(file::encode(&Registry::default())).expect("text");
+    assert!(file::decode(empty.as_bytes()).is_ok());
+    for number in [0, 1] {
+        let changed = empty.replacen("\"next_host\": 2", &format!("\"next_host\": {number}"), 1);
+        assert_ne!(changed, empty);
+        assert_eq!(file::decode(changed.as_bytes()), Err(FormatError));
+    }
+}
+
+#[test]
 fn damaged_files_never_give_a_registry_with_a_foreign_address() {
     let valid = file::encode(&with_nodes(&[1, 2, 3]));
     let mut random = StdRng::seed_from_u64(7);
@@ -159,6 +173,14 @@ fn damaged_files_never_give_a_registry_with_a_foreign_address() {
         }
         if let Ok(registry) = file::decode(&bytes) {
             assert!(registry.nodes().iter().all(Node::is_valid));
+            let given = (FIRST_HOST..=LAST_HOST).take_while(|number| *number < registry.next_host);
+            let given: HashSet<_> = given.map(host_address).collect();
+            assert!(
+                registry
+                    .nodes()
+                    .iter()
+                    .all(|node| given.contains(&node.host))
+            );
         }
     }
 }
