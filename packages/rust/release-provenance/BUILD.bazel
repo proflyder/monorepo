@@ -1,0 +1,36 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "@crates//:anyhow",
+    "@crates//:ring",
+    "@crates//:serde_json",
+    "@crates//:sigstore-verify",
+    "@crates//:thiserror",
+]
+
+rust_library(
+    name = "release_provenance",
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = glob(["testdata/*"]),
+    crate = ":release_provenance",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + ["@crates//:base64"],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)

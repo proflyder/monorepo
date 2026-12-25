@@ -1,5 +1,5 @@
 {
-  "checksum": "ebb140ca75eeb5b3bfea56f059c8a16b7856941a3dbcbfbe72af33a2fe891e92",
+  "checksum": "500f984dcf5e95267d5487d2e7f981b4ba68b5e05f92c30e4a1ef807b1777b76",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -22021,6 +22021,55 @@
       ],
       "version": "0.8.11"
     },
+    "release-provenance 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "ring 0.17.14",
+            "target": "ring"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sigstore-verify 0.18.0",
+            "target": "sigstore_verify"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "release_provenance",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "release-provenance",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "release_provenance",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "renderdoc-sys 1.1.0": {
       "common_attrs": {
         "edition": "2015"
@@ -31641,10 +31690,6 @@
               "target": "pollster"
             },
             {
-              "id": "ring 0.17.14",
-              "target": "ring"
-            },
-            {
               "id": "serde 1.0.229",
               "target": "serde"
             },
@@ -31655,10 +31700,6 @@
             {
               "id": "sha2 0.11.1",
               "target": "sha2"
-            },
-            {
-              "id": "sigstore-verify 0.18.0",
-              "target": "sigstore_verify"
             },
             {
               "id": "tiny-skia 0.12.0",
@@ -31720,12 +31761,6 @@
             ]
           }
         },
-        "deps_dev": [
-          {
-            "id": "base64 0.23.1",
-            "target": "base64"
-          }
-        ],
         "edition": "2024"
       },
       "library_target_name": "wallpaper_engine",
@@ -37319,6 +37354,7 @@
     "pulsar-wake-events 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-wake-events",
     "pulsar-zbhci 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-zbhci",
     "pulsar-zigbee 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-zigbee",
+    "release-provenance 0.1.0": "packages/rust/release-provenance",
     "scheduler 0.1.0": "solutions/scheduler/crates/scheduler",
     "secrets-gateway 0.1.0": "solutions/secrets-gateway/crates/secrets-gateway",
     "t3-adapter 0.1.0": "solutions/agent-hub/adapters/t3-adapter",

@@ -270,6 +270,10 @@ Each stage is its own PR with its own checks; software facts are in
       with enrolment, grants and audit; connector for Windows; Android connector
       and screens; node package; app adapter; push and assistant routes in the
       home services; relay deployment; attack and compatibility tests.
+- [ ] **One provenance check for all installers.** `release-provenance` serves
+      the wallpaper engine and the node package. The code-index README and
+      `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
+      verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of
       the audit log. Decide whether the guard sends record hashes to the relay;
       that would be an added message in `hub.tunnel.v1`.

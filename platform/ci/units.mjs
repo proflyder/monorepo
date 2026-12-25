@@ -738,6 +738,7 @@ export const config = {
       platform: "bazel",
       title: "solutions/bulb/engine (wallpaper engine core, Bulb wallpaper, packages, HUD, snapshot, desktop hosts)",
       paths: [
+        "packages/rust/release-provenance/**",
         "solutions/bulb/engine/**",
         "solutions/bulb/Cargo.toml",
         "solutions/bulb/BUILD.bazel",
@@ -748,8 +749,9 @@ export const config = {
         "solutions/bulb/android/src/main/assets/**",
       ],
       bazel: {
-        roots: ["//solutions/bulb/engine"],
+        roots: ["//packages/rust/release-provenance", "//solutions/bulb/engine"],
         test_targets: [
+          "//packages/rust/release-provenance:unit_tests",
           "//solutions/bulb/engine:unit_tests",
           "//solutions/bulb/engine:snapshot_test",
           "//solutions/bulb/engine:clippy",
@@ -771,6 +773,7 @@ export const config = {
       platform: "native",
       title: "solutions/bulb/engine (Windows bulb-engine.exe, Windows and macOS compile checks)",
       paths: [
+        "packages/rust/release-provenance/**",
         "solutions/bulb/engine/**",
         "solutions/bulb/Cargo.toml",
         "solutions/bulb/BUILD.bazel",

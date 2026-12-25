@@ -29,6 +29,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-chat` | app chat as a library ([README](home-chat/README.md)) |
 | `home-telegram` | Telegram `sendMessage` with escaping and 4096-char splitting |
 | `home-tls` | system CA bundle for `reqwest` (decision 45) |
+| `release-provenance` | offline check of a GitHub build attestation against a repository, reference and workflows given by the caller |
 | `forced-ssh` | one-exec SSH client for a forced command with pinned `known_hosts` |
 | `voice-contract` | serde types of the mcp-gateway voice API `/v1/voice/*` |
 | `wakegrant-protocol` | portable wakegrant wire layer, no I/O, builds for Windows ([PROTOCOL](../contracts/wakegrant/PROTOCOL.md)) |
@@ -61,6 +62,12 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
   so a probe can tell a dead worker from an unreachable queue.
 - `home-runtime`: servers spawn one task per connection, so finished handles
   do not accumulate.
+- `release-provenance`: the caller names repository, reference, signer and
+  release workflows; an empty or partial identity is an error, not a wider
+  match. The crypto provider is a `ring` adapter instead of aws-lc, so zig
+  cross-builds need no C dependencies. It refuses prehashed signatures; DSSE,
+  Rekor and the X.509 chain sign raw data. The Sigstore root is embedded, so a
+  key rotation there means updating `sigstore-verify`.
 - `forced-ssh`: stderr is discarded; errors carry no keys, command name or
   payload; SSH certificates are not accepted.
 - `voice-contract`: an unknown `Route` is kept as `Route::Unknown` and the
