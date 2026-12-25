@@ -282,10 +282,9 @@ Each stage is its own PR with its own checks; software facts are in
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
       verify`, and the Windows applier has an own PowerShell check. Decide whether they should use the crate.
-- [ ] **Switch the relay on.** The deployment is merged with `suspend: true`.
-      Next: the steps in `projects/home/kubernetes/agent-hub/README.md`,
-      "Switch on". Then check from inside the pod that LAN hosts and
-      other services are unreachable.
+- [ ] **Relay isolation check.** Check from inside the relay pod that LAN hosts
+      and other services are unreachable, and from outside the LAN that both
+      ports are closed.
 - [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
       README; it changes the firewall of CT 102.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on

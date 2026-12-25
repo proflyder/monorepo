@@ -349,3 +349,33 @@ subjects:
   - kind: ServiceAccount
     name: mcp-gateway
     namespace: home-assistant
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-gateway-restart
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: mcp-gateway
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames:
+      - hub-relay
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-gateway-restart
+  namespace: agent-hub
+  labels:
+    app.kubernetes.io/name: mcp-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mcp-gateway-restart
+subjects:
+  - kind: ServiceAccount
+    name: mcp-gateway
+    namespace: home-assistant
