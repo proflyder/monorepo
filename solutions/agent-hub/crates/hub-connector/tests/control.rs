@@ -13,6 +13,7 @@ use hub_connector::toolkit::{ActionError, Toolkit};
 use hub_identity::signer::{Signer as _, SignerError};
 use hub_protocol::channel::{DenyCode, Role};
 use hub_protocol::enrolment::{Invite, InviteError};
+use hub_protocol::key::ClientId;
 use hub_protocol::statement::StatementError;
 use hub_transport::channel::ChannelError;
 use support::{FakeNode, Keys, Person, alias, app, client, free_port, other_client, toolkit};
@@ -225,6 +226,9 @@ async fn the_status_lists_own_access_new_apps_and_offline_nodes() {
     assert_eq!(shop["apps"][1]["app"], "editor");
     assert_eq!(shop["apps"][1]["address"], "127.0.0.2:41001");
     assert_eq!(shop["apps"][1]["remaining_s"], serde_json::Value::Null);
+    assert_eq!(shop["clock_problem"], "the date on the node is wrong");
+    assert_eq!(shop["assistant_apps"][0]["app"], "tasks");
+    assert_eq!(shop["assistant_apps"][0]["max_duration_s"], 7200);
     assert_eq!(report["nodes"][1]["alias"], "away");
     assert_eq!(report["nodes"][1]["state"], "offline");
 }
@@ -242,7 +246,14 @@ async fn lock_needs_no_confirmation_and_shows_in_the_status() {
     let output = run(&kit, command, "").await.expect("lock");
     assert_eq!(output, "locked, 1 open access closed\n");
     let status = run(&kit, Command::Status { json: false }, "").await;
-    assert!(status.expect("status").contains("work-shop locked, owner"));
+    let status = status.expect("status");
+    for line in [
+        "work-shop locked, owner",
+        "clock: the date on the node is wrong",
+        "tasks for the assistant, up to 2 h",
+    ] {
+        assert!(status.contains(line), "{status}");
+    }
 }
 
 #[tokio::test]
@@ -261,6 +272,21 @@ async fn another_client_is_removed_with_a_confirmation() {
     };
     let clients = run(&kit, command, "").await.expect("clients");
     assert_eq!(clients, format!("{} owner pc\n", client()));
+}
+
+#[tokio::test]
+async fn the_history_names_the_client_that_was_acted_on() {
+    let directory = tempfile::tempdir().expect("directory");
+    let (kit, node) = (toolkit(directory.path()), FakeNode::new(1));
+    enrolled(&kit, &node).await;
+    let command = Command::History {
+        node: alias("work-shop"),
+        before: 5,
+    };
+    let shown = run(&kit, command, "").await.expect("history");
+    let other = ClientId::from(other_client().public_key().digest());
+    let line = format!("4 1970-01-01T00:00:00Z pc: removed a client, for {other}\n");
+    assert_eq!(shown, line);
 }
 
 #[tokio::test]

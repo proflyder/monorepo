@@ -1,8 +1,11 @@
-use agent_work::{Sent, Started, Target, WorkResult, WorkState, WorkStatus};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agent_work::{ListWork, Sent, Started, Target, WorkResult, WorkState, WorkStatus};
 use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::task_response::Response;
 use hub_protocol::channel::{
-    DenyCode, SendToTask, StartTask, TaskRequest, TaskResponse, TaskResult, TaskState, TaskStatus,
+    DenyCode, ListTasks, SendToTask, StartTask, TaskRequest, TaskResponse, TaskResult, TaskState,
+    TaskStatus,
 };
 use hub_protocol::contract::{
     MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS, MAX_TASK_TEXT_BYTES,
@@ -59,6 +62,18 @@ pub fn task_id(id: &str) -> Result<String, Failure> {
     }
 }
 
+pub fn list(query: ListWork) -> TaskRequest {
+    let longest = u32::try_from(MAX_LIST_ENTRIES).unwrap_or(u32::MAX);
+    let page_size = match query.recent_hours {
+        Some(_) => longest,
+        None => query.limit.clamp(1, longest),
+    };
+    request(ListTasks {
+        page_size,
+        ..ListTasks::default()
+    })
+}
+
 pub fn answer(response: TaskResponse) -> Result<Response, Failure> {
     match response.response.ok_or(Failure::Protocol)? {
         Response::Denied(denied) => Err(denied
@@ -106,6 +121,8 @@ fn view(task: &TaskStatus) -> Result<(WorkState, Value), Failure> {
         "threadId": task.task_id,
         "project": task.alias,
         "status": state.as_bb(),
+        "turn": task.turn,
+        "updatedAt": task.updated_at_unix_ms,
     });
     if let Some(waits_for) = waits_for {
         detail["waitsFor"] = json!(waits_for);
@@ -124,6 +141,36 @@ pub fn status(response: Response, id: &str) -> Result<WorkStatus, Failure> {
     Ok(WorkStatus { state, detail })
 }
 
+pub fn listed(response: Response, query: ListWork, now: SystemTime) -> Result<Value, Failure> {
+    let Response::List(list) = response else {
+        return Err(Failure::Protocol);
+    };
+    if list.tasks.len() > MAX_LIST_ENTRIES {
+        return Err(Failure::Protocol);
+    }
+    let since = query.recent_hours.map_or(i64::MIN, |hours| {
+        let now = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let since = now.saturating_sub(Duration::from_hours(hours.into()));
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    });
+    let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+    let threads = list
+        .tasks
+        .iter()
+        .filter(|task| task.updated_at_unix_ms >= since)
+        .take(limit)
+        .map(|task| {
+            task_id(&task.task_id).map_err(|_| Failure::Protocol)?;
+            view(task).map(|(_, detail)| detail)
+        })
+        .collect::<Result<Vec<Value>, Failure>>()?;
+    Ok(json!({ "threads": threads }))
+}
+
+fn cursor(turn: u64) -> Result<i64, Failure> {
+    i64::try_from(turn).map_err(|_| Failure::Protocol)
+}
+
 pub fn started(response: Response) -> Result<Started, Failure> {
     let Response::Status(task) = response else {
         return Err(Failure::Protocol);
@@ -138,8 +185,14 @@ pub fn started(response: Response) -> Result<Started, Failure> {
 }
 
 pub fn sent(response: Response, id: &str) -> Result<Sent, Failure> {
-    let WorkStatus { detail, .. } = status(response, id)?;
-    Ok(Sent { cursor: 0, detail })
+    let turn = match &response {
+        Response::Status(task) => task.turn,
+        _ => return Err(Failure::Protocol),
+    };
+    let WorkStatus { mut detail, .. } = status(response, id)?;
+    let cursor = cursor(turn.saturating_sub(1))?;
+    detail["afterSeq"] = json!(cursor);
+    Ok(Sent { cursor, detail })
 }
 
 pub fn result(response: Response, id: &str) -> Result<WorkResult, Failure> {
@@ -150,6 +203,7 @@ pub fn result(response: Response, id: &str) -> Result<WorkResult, Failure> {
         status,
         text,
         truncated,
+        completed_turn,
         ..
     } = *result;
     let task = status.as_option().ok_or(Failure::Protocol)?;
@@ -159,9 +213,12 @@ pub fn result(response: Response, id: &str) -> Result<WorkResult, Failure> {
     let (state, mut detail) = view(task)?;
     detail["text"] = json!(text);
     detail["truncated"] = json!(truncated);
+    let completed = (completed_turn > 0).then_some(completed_turn);
+    let cursor = completed.map(cursor).transpose()?;
+    detail["completedSeq"] = json!(cursor);
     Ok(WorkResult {
         state,
-        cursor: None,
+        cursor,
         spoken: None,
         text,
         detail,

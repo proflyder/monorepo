@@ -60,6 +60,17 @@ pub enum Command {
         #[arg(value_parser = Alias::parse)]
         node: Alias,
     },
+    #[command(about = "Show who did what on a node, newest first")]
+    History {
+        #[arg(value_parser = Alias::parse)]
+        node: Alias,
+        #[arg(
+            long,
+            default_value_t = 0,
+            help = "Start below this number; 0 is the newest"
+        )]
+        before: u64,
+    },
     #[command(about = "Remove another client from a node")]
     Revoke {
         #[arg(value_parser = Alias::parse)]
@@ -136,6 +147,11 @@ pub async fn execute<K: ClientKeys, C: Consent, D: RelayDialers>(
             for client in toolkit.clients(&node).await? {
                 let role = role_name(client.role);
                 writeln!(output, "{} {role} {}", client.client, client.name)?;
+            }
+        }
+        Command::History { node, before } => {
+            for line in toolkit.history(&node, before).await? {
+                writeln!(output, "{line}")?;
             }
         }
         Command::Forget { node } => {

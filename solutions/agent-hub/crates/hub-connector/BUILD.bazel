@@ -10,6 +10,7 @@ DEPS = [
     "@crates//:bytes",
     "@crates//:clap",
     "@crates//:hex",
+    "@crates//:jiff",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:thiserror",

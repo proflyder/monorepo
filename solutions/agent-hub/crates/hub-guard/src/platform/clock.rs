@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use hub_protocol::port::{BootTime, Clock};
 
@@ -7,7 +7,7 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn boot_time(&self) -> BootTime {
-        BootTime::since_boot(system::since_boot_with_suspend().unwrap_or(Duration::MAX))
+        system::since_boot_with_suspend().map_or(BootTime::UNKNOWN, BootTime::since_boot)
     }
 
     fn wall_time(&self) -> SystemTime {
@@ -55,6 +55,8 @@ mod system {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -63,6 +65,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         let elapsed = SystemClock.boot_time().saturating_since(first);
         assert!(elapsed >= Duration::from_millis(15), "{elapsed:?}");
-        assert!(first < BootTime::since_boot(Duration::MAX));
+        assert_ne!(first, BootTime::UNKNOWN);
     }
 }

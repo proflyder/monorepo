@@ -6,6 +6,7 @@ import agenthub.proto.channel.v1.ApprovalAccepted
 import agenthub.proto.channel.v1.Challenge
 import agenthub.proto.channel.v1.ClientFrame
 import agenthub.proto.channel.v1.ClientList
+import agenthub.proto.channel.v1.ClockFault
 import agenthub.proto.channel.v1.CloseGrantResult
 import agenthub.proto.channel.v1.DenyCode
 import agenthub.proto.channel.v1.EnrolledClient
@@ -34,6 +35,7 @@ import dev.proflyder.home.feature.nodes.FakeNodeKeys
 import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.guard
+import dev.proflyder.home.feature.nodes.model.ClockTrouble
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +45,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,6 +74,18 @@ class HubNodeGatewayTest {
         assertTrue(reading.apps.single().isRunning)
         assertEquals(60 * NodeFixtures.SECOND_NANOS + 5, reading.grants.single().deadlineNanos)
         assertEquals(record.id, hub.nodes.single().id)
+        assertEquals(listOf("tasks" to 2 * HOUR), reading.assistantApps.map { it.id to it.maxSeconds })
+        assertEquals(ClockTrouble.NodeDate, reading.clock)
+    }
+
+    @Test
+    fun aLargeDifferenceOfTheClocksIsReportedAndAnOlderGuardIsNot() {
+        val none = ClockFault.CLOCK_FAULT_UNSPECIFIED
+        val own = 20.minutes.inWholeMilliseconds
+        assertNull(ClockTrouble.of(none, 0, own))
+        assertNull(ClockTrouble.of(none, own + 5.minutes.inWholeMilliseconds, own))
+        assertEquals(ClockTrouble.Difference(6.minutes), ClockTrouble.of(none, own - 6.minutes.inWholeMilliseconds, own))
+        assertEquals(ClockTrouble.NodeBootClock, ClockTrouble.of(ClockFault.CLOCK_FAULT_BOOT_TIME, 1, own))
     }
 
     @Test
@@ -92,6 +107,8 @@ class HubNodeGatewayTest {
         val page = (gateway.history(record, 40) as HubResult.Success).value
         assertEquals(30L, page.nextBefore)
         assertEquals(DenyCode.DENY_CODE_LOCKED, page.lines.single().denial)
+        assertEquals(NodeFixtures.ASSISTANT_ID, page.lines.single().targetClientId)
+        assertEquals("", page.lines.single().clientId)
         assertEquals(HubResult.Success(Unit), gateway.closeOwnGrant(record, "t3-owner"))
         assertEquals(HubResult.Success(Unit), gateway.lock(record))
         assertEquals(40L, hub.requests[1].listHistory.beforeSequence)
@@ -243,6 +260,8 @@ class HubNodeGatewayTest {
         .setRole(Role.ROLE_OWNER)
         .addApps(AppStatus.newBuilder().setAppId("t3-owner").setState(AppState.APP_STATE_RUNNING).setMaxDurationS(HOUR))
         .addApps(AppStatus.newBuilder().setAppId("../etc"))
+        .addAssistantApps(AppStatus.newBuilder().setAppId("tasks").setMaxDurationS(2 * HOUR))
+        .setClockFault(ClockFault.CLOCK_FAULT_WALL_TIME)
 
     private fun grant(seconds: Int): Grant.Builder =
         Grant.newBuilder().setClientId(record.clientId).setAppId("t3-owner").setRole(Role.ROLE_OWNER).setRemainingS(seconds)
@@ -251,7 +270,8 @@ class HubNodeGatewayTest {
         EnrolledClient.newBuilder().setClientId(NodeFixtures.ASSISTANT_ID).setName("assistant").setRole(Role.ROLE_ASSISTANT)
 
     private fun page(): HistoryPage.Builder = HistoryPage.newBuilder().setNextBeforeSequence(30).addEntries(
-        HistoryEntry.newBuilder().setSequence(31).setDenyCode(DenyCode.DENY_CODE_LOCKED),
+        HistoryEntry.newBuilder().setSequence(31).setDenyCode(DenyCode.DENY_CODE_LOCKED)
+            .setClientId("../etc").setTargetClientId(NodeFixtures.ASSISTANT_ID),
     )
 
     private fun challenge(payload: ByteArray): Challenge.Builder =

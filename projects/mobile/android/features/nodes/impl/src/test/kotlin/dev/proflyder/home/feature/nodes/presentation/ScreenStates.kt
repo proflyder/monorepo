@@ -5,22 +5,24 @@ import agenthub.proto.channel.v1.DenyCode
 import agenthub.proto.channel.v1.Role
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.feature.nodes.NodeFixtures
+import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.access.NodeLive
 import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
-import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
 import dev.proflyder.home.feature.nodes.identity.ApprovalKeyState
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
+import dev.proflyder.home.feature.nodes.model.ClockTrouble
 import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.vpn.VpnHoldState
+import kotlin.time.Duration.Companion.hours
 
 internal object ScreenStates {
     const val NOW = 1_766_600_000_000L
@@ -53,6 +55,11 @@ internal object ScreenStates {
     val offlinePage = closed.copy(node = NodeFixtures.snapshot(NodeLive(problem = offline), seen))
     val locked = page(NodeLive(reading = NodeFixtures.reading(isLocked = true)))
     val lostKey = page(NodeLive(reading = NodeFixtures.reading(), approvalKey = ApprovalKeyState.INVALIDATED))
+    val clocks = mapOf(
+        "node-clock-boot" to ClockTrouble.NodeBootClock,
+        "node-clock-date" to ClockTrouble.NodeDate,
+        "node-clock-difference" to ClockTrouble.Difference(2.hours),
+    ).mapValues { (_, trouble) -> page(NodeLive(reading = NodeFixtures.reading().copy(clock = trouble))) }
     val removed = page(NodeLive(problem = NodeProblem.Refused(DenyCode.DENY_CODE_NOT_ENROLLED)))
 
     val clients = open.copy(
@@ -68,12 +75,19 @@ internal object ScreenStates {
         ),
     )
 
+    val noAssistantApp = clients.copy(
+        node = NodeFixtures.snapshot(NodeLive(reading = NodeFixtures.reading().copy(assistantApps = emptyList()))),
+    )
+
     val history = open.copy(
         tab = NodeTab.HISTORY,
         history = Listing(
             items = listOf(
+                line(7, AuditAction.AUDIT_ACTION_REVOKE_CLIENT, 0).copy(appId = "", targetClientId = NodeFixtures.nodeId(3)),
+                line(6, AuditAction.AUDIT_ACTION_OPEN_GRANT, 7 * 24 * HOUR)
+                    .copy(appId = ASSISTANT_APP_ID, targetClientId = NodeFixtures.ASSISTANT_ID),
                 line(5, AuditAction.AUDIT_ACTION_OPEN_APP, 0),
-                line(4, AuditAction.AUDIT_ACTION_OPEN_GRANT, HOUR),
+                line(4, AuditAction.AUDIT_ACTION_OPEN_GRANT, HOUR).copy(targetClientId = NodeFixtures.clientId),
                 line(3, AuditAction.AUDIT_ACTION_OPEN_GRANT, HOUR).copy(isAllowed = false, denial = DenyCode.DENY_CODE_LOCKED),
                 line(2, AuditAction.AUDIT_ACTION_UNLOCK, 0).copy(clientName = "", appId = ""),
                 line(1, AuditAction.AUDIT_ACTION_ENROL, 0).copy(appId = ""),
@@ -81,6 +95,7 @@ internal object ScreenStates {
             isLoaded = true,
             next = 1,
         ),
+        clients = Listing(items = clients.clients.items.dropLast(1), isLoaded = true),
     )
 
     val pages: Map<String, NodeUiState> = mapOf(
@@ -97,7 +112,8 @@ internal object ScreenStates {
         "node-removed" to removed,
         "node-clients" to clients,
         "node-history" to history,
-    )
+        "node-clients-no-app" to noAssistantApp,
+    ) + clocks
 
     val machines = MachinesUiState(
         nodes = listOf(
@@ -131,5 +147,5 @@ internal object ScreenStates {
     private fun app(id: String) = NodeApp(id, isRunning = true, maxSeconds = 8 * HOUR)
 
     private fun line(sequence: Long, action: AuditAction, seconds: Int) =
-        HistoryLine(sequence, NOW - (6 - sequence) * 600_000, "phone", T3_APP_ID, action, true, DenyCode.DENY_CODE_UNSPECIFIED, seconds)
+        HistoryLine(sequence, NOW - (8 - sequence) * 600_000, "phone", T3_APP_ID, action, true, DenyCode.DENY_CODE_UNSPECIFIED, seconds, NodeFixtures.clientId)
 }

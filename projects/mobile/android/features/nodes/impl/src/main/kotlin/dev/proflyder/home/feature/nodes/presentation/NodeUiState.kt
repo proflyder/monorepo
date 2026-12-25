@@ -67,6 +67,13 @@ internal data class NodeUiState(
 
     val chosenTime: Int? get() = times.lastOrNull { it <= seconds } ?: times.firstOrNull()
 
+    val assistantApp: NodeApp? get() = node?.live?.reading?.assistantApps?.firstOrNull()
+
+    val assistantTimes: List<Int> get() = GrantTimes.assistantUpTo(assistantApp?.maxSeconds ?: 0)
+
+    val chosenAssistantTime: Int?
+        get() = assistantTimes.lastOrNull { it <= assistantSeconds } ?: assistantTimes.firstOrNull()
+
     val isFree: Boolean get() = work == NodeWork.NONE
 
     val canOpenApp: Boolean
@@ -75,13 +82,17 @@ internal data class NodeUiState(
 
 internal object GrantTimes {
     private val OWN = listOf(15.minutes, 1.hours, 4.hours, 8.hours).map { it.inWholeSeconds.toInt() }
-    val ASSISTANT = listOf(1.days, 7.days, 30.days).map { it.inWholeSeconds.toInt() }
+    private val ASSISTANT = listOf(1.days, 7.days, 30.days).map { it.inWholeSeconds.toInt() }
     val DEFAULT = 1.hours.inWholeSeconds.toInt()
     val ASSISTANT_DEFAULT = 7.days.inWholeSeconds.toInt()
 
-    fun upTo(maximum: Int): List<Int> {
-        val fitting = OWN.filter { it <= maximum }
-        val isBetween = maximum in 1 until OWN.last() && maximum !in fitting
+    fun upTo(maximum: Int): List<Int> = fitting(OWN, maximum)
+
+    fun assistantUpTo(maximum: Int): List<Int> = fitting(ASSISTANT, maximum)
+
+    private fun fitting(offered: List<Int>, maximum: Int): List<Int> {
+        val fitting = offered.filter { it <= maximum }
+        val isBetween = maximum in 1 until offered.last() && maximum !in fitting
         return if (isBetween) fitting + maximum else fitting
     }
 }

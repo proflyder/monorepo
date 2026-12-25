@@ -733,9 +733,10 @@ Tracks, thread lists and compaction use bb directly.
 `bb.hub_state_dir` sends these tools to a node of the agent hub instead
 (`crates/agent-work-hub`); without it they use bb. A locked instance refuses the
 option. Differences of the hub: the project is required, the node chooses
-provider, model, effort and machine, `bb_threads` is refused, and `after_seq` has
-no effect, because the task contract has no task list and no turn number. Before
-the option is set:
+provider, model, effort and machine, `bb_threads` lists only the tasks of this
+instance (`WorkList`), at most 64, and `seq` counts turns instead of events: pass
+`afterSeq` of a sent message as `after_seq` to get the result of that message or a
+later one. Before the option is set:
 
 1. Create an invite for the role `assistant` on the node.
 2. Run `agent-host hub-enrol --state-dir <dir>` in the pod, give it the invite on

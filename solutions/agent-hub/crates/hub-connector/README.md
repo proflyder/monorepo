@@ -38,6 +38,11 @@ names, hosts and ports, no secrets. Commands and the running agent share it; the
 agent reads changes every 2 seconds. A damaged file closes all local addresses. A
 second agent for the same directory does not start.
 
+`history <node>` prints the audit log of a node, newest first, with the client an
+action was for; `--before <number>` continues. `status` names the app of the assistant
+with its longest grant, and a clock problem with its source: the node's clock since
+boot, the node's date, or a difference of more than 5 minutes to this device.
+
 `forget` removes a node from this device only. The node knows the client until
 another client runs `revoke`.
 
@@ -60,6 +65,8 @@ another client runs `revoke`.
 - For the same reason, the host of a removed node is never given to a new node.
 - Pages of an application that link to `localhost:<port>` on the node do not work
   through the connector.
+- An attempt cut off by the end of the hold time says only that the relay is
+  unreachable. It does not replace an earlier, clearer answer such as an offline node.
 - A grant belongs to the client key, not to a process, so a command can open access
   that the agent then uses. They do not talk to each other.
 - The tests run the real relay and transport with a scripted guard. macOS has only

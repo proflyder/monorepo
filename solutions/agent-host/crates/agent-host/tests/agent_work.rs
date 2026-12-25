@@ -5,8 +5,8 @@ use agent_host::config::BbDefaults;
 use agent_host::runner::BoxFuture;
 use agent_host::work_tools;
 use agent_work::{
-    AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
-    WorkState, WorkStatus,
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
+    WorkList, WorkResult, WorkState, WorkStatus,
 };
 use serde_json::{Value, json};
 
@@ -254,6 +254,13 @@ impl AgentWork for FakeWork {
     }
 }
 
+impl WorkList for FakeWork {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
+        let call = format!("list {} {:?}", query.limit, query.recent_hours);
+        self.note(call, json!("list"))
+    }
+}
+
 #[tokio::test]
 async fn the_tools_work_with_any_implementation_and_offer_no_approval() {
     let work = FakeWork::default();
@@ -336,7 +343,6 @@ async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
         .await;
     assert_eq!(started, Ok(json!("started")));
     for (name, args) in [
-        ("bb_threads", json!({})),
         ("bb_thread_start", json!({ "prompt": "fix" })),
         (
             "bb_thread_start",
@@ -346,9 +352,19 @@ async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
     ] {
         assert!(tools.call_tool(name, &args).await.is_err(), "{name}");
     }
+    for args in [json!({}), json!({ "limit": 1000, "recent_hours": 24 })] {
+        let listed = tools.call_tool("bb_threads", &args).await;
+        assert_eq!(listed, Ok(json!("list")));
+    }
     assert_eq!(
         *work.calls.lock().expect("calls"),
-        ["targets", "start Some(\"lab\") fix", "targets"]
+        [
+            "targets",
+            "start Some(\"lab\") fix",
+            "targets",
+            "list 20 None",
+            "list 100 Some(24)"
+        ]
     );
     assert!(bridge.requests.lock().expect("requests").is_empty());
 }

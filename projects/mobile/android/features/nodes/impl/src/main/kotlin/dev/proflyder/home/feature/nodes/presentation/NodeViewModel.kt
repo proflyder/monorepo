@@ -16,7 +16,6 @@ import dev.proflyder.home.feature.nodes.NodeDestination
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.access.NodeBoard
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
-import dev.proflyder.home.feature.nodes.connector.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
 import dev.proflyder.home.feature.nodes.connector.SessionKey
@@ -142,7 +141,7 @@ internal class NodeViewModel(
         when (currentState.tab) {
             NodeTab.ACCESS -> Unit
             NodeTab.CLIENTS -> loadClients()
-            NodeTab.HISTORY -> loadHistory(before = 0)
+            NodeTab.HISTORY -> loadNamedHistory()
         }
     }
 
@@ -163,6 +162,11 @@ internal class NodeViewModel(
             val items = (result as? HubResult.Success)?.value ?: currentState.clients.items
             updateState { copy(clients = Listing(items, isLoaded = true, problem = result.problemOrNull())) }
         }
+    }
+
+    private fun loadNamedHistory() {
+        if (!currentState.clients.isLoaded) loadClients()
+        loadHistory(before = 0)
     }
 
     private fun loadHistory(before: Long) {
@@ -189,10 +193,11 @@ internal class NodeViewModel(
         order(NodeWork.OPENING, GrantOrder(action, clientId, app.id, seconds))
     }
 
-    private fun openForClient(clientId: String) = order(
-        NodeWork.FOR_CLIENT,
-        GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, ASSISTANT_APP_ID, currentState.assistantSeconds),
-    )
+    private fun openForClient(clientId: String) {
+        val app = currentState.assistantApp ?: return
+        val seconds = currentState.chosenAssistantTime ?: return
+        order(NodeWork.FOR_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, app.id, seconds))
+    }
 
     private fun closeForClient(intent: NodeIntent.CloseForClient) =
         order(NodeWork.CLOSING_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_CLOSE, intent.clientId, intent.appId))

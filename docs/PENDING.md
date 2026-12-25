@@ -265,19 +265,13 @@ Each stage is its own PR with its own checks; software facts are in
 
 ### Agent hub
 
-- [ ] **Build the parts on top of the contracts.** Open: the push and assistant
-      routes in the home services; the checks on real machines listed in
+- [ ] **Hub on real machines.** The checks that need one are listed in
       `projects/home/e2e/agent-hub/README.md`.
-- [ ] **First agent node.** `projects/home/node` builds its own programs, but CI
-      publishes no bundle. Next: pack the guard and the T3 adapter in
-      `build.sh`, set the publish fields of `node-bundle` in
-      `platform/ci/units.mjs`, add its group to `platform/ci/rebuild.mjs` and
-      `deploy-services.yml`, create CT 104, install, and pass `node-admin
+- [ ] **First agent node.** Next: after the first release of `node-bundle` check
+      that its package can be pulled, create CT 104, install, and pass `node-admin
       self-check`. Not tried on a machine yet: the units and namespaces in an
       unprivileged CT, the Codex sandbox and Chromium inside the T3 unit, T3 with
-      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App. Add
-      `projects/home/node/build.sh` and `projects/home/proxmox/node/*.sh` to
-      `lint:shell`.
+      only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
@@ -299,21 +293,12 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Try the T3 Code adapter against a real server.** `adapters/t3-adapter` is
       tested only with a fake built from the v0.1.17 source. Next: run both modes
       in a lab, check sign-in, a restart with an open approval and a launch in a
-      new worktree. The guard has to listen on one socket per app and mode.
+      new worktree.
 - [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
       off and has run only in tests. Next: egress from the personal agent-host and
       mcp-gateway to the client port of the relay, enrolment in the pods, a check
       that the volume keeps the key at mode 0600 after a restart, then the options
       from `solutions/agent-host/README.md`.
-- [ ] **Task list and turn number in the hub contract.** Without them the hub
-      cannot serve `bb_threads`, and a result cannot be tied to one message.
-      Wanted in `task.proto`: `ListTasks list = 7` in `TaskRequest` with
-      `uint32 page_size = 1`; `TaskList list = 5` in `TaskResponse` with
-      `repeated TaskStatus tasks = 1`, newest first and only of the calling client;
-      `uint64 turn = 6` in `TaskStatus`, 1 after `StartTask` and one more after
-      each accepted `SendToTask`; `uint64 after_turn = 2` in `GetTaskResult`, which
-      answers `RUNNING` until a later turn ends; `uint64 completed_turn = 4` in
-      `TaskResult`.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

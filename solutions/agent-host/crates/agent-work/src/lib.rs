@@ -89,6 +89,12 @@ pub struct Sent {
     pub detail: Value,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListWork {
+    pub limit: u32,
+    pub recent_hours: Option<u32>,
+}
+
 pub trait AgentWork: Send + Sync {
     fn targets(&self) -> WorkFuture<'_, Vec<Target>>;
 
@@ -101,6 +107,10 @@ pub trait AgentWork: Send + Sync {
     fn send(&self, request: SendWork) -> WorkFuture<'_, Sent>;
 
     fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value>;
+}
+
+pub trait WorkList: AgentWork {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value>;
 }
 
 impl WorkState {

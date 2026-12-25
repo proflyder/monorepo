@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use agent_work::{AgentChoice, AgentWork as _, SendWork, StartWork, WorkState};
+use agent_work::{
+    AgentChoice, AgentWork as _, ListWork, SendWork, StartWork, WorkList as _, WorkState,
+};
 use agent_work_hub::{EnrolError, Failure, HubState, HubWork, StateError, enrol};
 use hub_connector::channels::{Channels, TcpDialers};
 use hub_connector::enrolment::Enrolment;
@@ -25,8 +27,8 @@ use hub_protocol::adapter::{AdapterToGuard, GuardToAdapter};
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::{
-    Attestation, ChallengeRequest, Denied, DenyCode, GrantAction, TargetList, TaskResponse,
-    TaskResult, TaskState, TaskStatus,
+    Attestation, ChallengeRequest, Denied, DenyCode, GrantAction, TargetList, TaskList,
+    TaskResponse, TaskResult, TaskState, TaskStatus,
 };
 use hub_protocol::common::VersionRange;
 use hub_protocol::contract::{ADAPTER_VERSIONS, GRANT_PAYLOAD_TYPE};
@@ -277,6 +279,7 @@ fn task(state: TaskState) -> TaskStatus {
         state: state.into(),
         started_at_unix_ms: 1,
         updated_at_unix_ms: 2,
+        turn: 2,
         ..TaskStatus::default()
     }
 }
@@ -295,12 +298,27 @@ fn adapter_answer(request: &Request) -> TaskResponse {
         }
         .into(),
         Request::Status(_) => task(TaskState::TASK_STATE_NEEDS_APPROVAL).into(),
+        Request::Send(send) if send.text == "go on" => task(TaskState::TASK_STATE_RUNNING).into(),
         Request::Send(_) => Denied {
             code: DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER.into(),
             ..Denied::default()
         }
         .into(),
+        Request::List(_) => TaskList {
+            tasks: vec![
+                task(TaskState::TASK_STATE_RUNNING),
+                task(TaskState::TASK_STATE_FINISHED),
+            ],
+            ..TaskList::default()
+        }
+        .into(),
+        Request::Result(result) if result.after_turn >= 2 => TaskResult {
+            status: task(TaskState::TASK_STATE_RUNNING).into(),
+            ..TaskResult::default()
+        }
+        .into(),
         Request::Result(_) => TaskResult {
+            completed_turn: 2,
             status: task(TaskState::TASK_STATE_FINISHED).into(),
             text: "all green".to_owned(),
             ..TaskResult::default()
@@ -378,6 +396,7 @@ async fn an_assistant_enrols_and_works_only_while_the_owner_allows_it() {
         (result.state, result.text.as_str()),
         (WorkState::Finished, "all green")
     );
+    assert_eq!(result.cursor, Some(2));
     let stopped = work.stop("task-1").await.expect("stopped");
     assert_eq!(stopped["status"], "stopped");
     let sent = SendWork {
@@ -404,6 +423,65 @@ async fn an_assistant_enrols_and_works_only_while_the_owner_allows_it() {
         .expect("locked");
     let locked = work.targets().await.expect_err("locked");
     assert_eq!(locked.code, Failure::Locked.code());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cursor_of_a_message_waits_for_its_own_turn() {
+    let node = Node::start().await;
+    node.enrol_hub().await;
+    node.open_tasks().await;
+    let calls = start_adapter(&node).await;
+    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
+    let message = SendWork {
+        id: "task-1".to_owned(),
+        text: "go on".to_owned(),
+        idempotency_key: "key-1".to_owned(),
+    };
+    let sent = work.send(message).await.expect("sent");
+    assert_eq!(sent.cursor, 1);
+    assert_eq!(sent.detail["afterSeq"], 1);
+    let result = work.result("task-1", sent.cursor).await.expect("result");
+    assert_eq!(
+        (result.state, result.cursor),
+        (WorkState::Finished, Some(2))
+    );
+    assert_eq!(result.detail["completedSeq"], 2);
+    let later = work.result("task-1", 2).await.expect("no later turn");
+    assert_eq!((later.state, later.cursor), (WorkState::Running, None));
+    let asked: Vec<u64> = calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .filter_map(|call| match call {
+            Request::Result(result) => Some(result.after_turn),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [1, 2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_keeps_the_order_of_the_node_and_its_limits() {
+    let node = Node::start().await;
+    node.enrol_hub().await;
+    node.open_tasks().await;
+    let _calls = start_adapter(&node).await;
+    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
+    let list = |limit, recent_hours| {
+        work.list(ListWork {
+            limit,
+            recent_hours,
+        })
+    };
+    let all = list(20, None).await.expect("list");
+    assert_eq!(all["threads"][0]["threadId"], "task-1");
+    assert_eq!(all["threads"][0]["status"], "running");
+    assert_eq!(all["threads"][0]["turn"], 2);
+    assert_eq!(all["threads"][1]["status"], "idle");
+    let one = list(1, None).await.expect("list");
+    assert_eq!(one["threads"].as_array().map(Vec::len), Some(1));
+    let recent = list(20, Some(1)).await.expect("list");
+    assert_eq!(recent, serde_json::json!({ "threads": [] }));
 }
 
 #[tokio::test(flavor = "multi_thread")]

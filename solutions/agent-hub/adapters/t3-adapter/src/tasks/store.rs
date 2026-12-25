@@ -12,7 +12,9 @@ const DAY: Duration = Duration::from_hours(24);
 const KEPT: Duration = Duration::from_hours(30 * 24);
 pub const UNCERTAIN: Duration = Duration::from_mins(2);
 
-const MIGRATIONS: &[Migration] = &[Migration {
+const MIGRATIONS: &[Migration] = &[TASKS, TURNS];
+
+const TASKS: Migration = Migration {
     version: 1,
     description: "tasks, idempotent calls and the start log",
     statements: &[
@@ -27,7 +29,21 @@ const MIGRATIONS: &[Migration] = &[Migration {
         "CREATE INDEX calls_by_task ON calls (task)",
         "CREATE TABLE starts (request TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT",
     ],
-}];
+};
+
+const TURNS: Migration = Migration {
+    version: 2,
+    description: "the turn of tasks and calls",
+    statements: &[
+        "ALTER TABLE tasks ADD COLUMN turn INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE calls ADD COLUMN turn INTEGER NOT NULL DEFAULT 1",
+        "UPDATE calls SET turn = (
+            SELECT COUNT(*) FROM calls AS earlier
+            WHERE earlier.task = calls.task AND earlier.rowid <= calls.rowid)",
+        "UPDATE tasks SET turn = COALESCE((SELECT MAX(turn) FROM calls WHERE task = tasks.id), 1)",
+        "CREATE INDEX tasks_by_client ON tasks (client, started_at)",
+    ],
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -106,6 +122,7 @@ pub struct Task {
     pub thread: Option<ThreadId>,
     pub phase: Phase,
     pub revision: i64,
+    pub turn: i64,
     pub window_from_ms: i64,
     pub started_at_ms: i64,
     pub updated_at_ms: i64,
@@ -118,6 +135,7 @@ pub struct Call {
     pub digest: [u8; 32],
     pub task: String,
     pub request: String,
+    pub turn: i64,
     pub session: Option<i64>,
     pub begun_at_ms: i64,
     pub answered_at_ms: Option<i64>,
@@ -175,6 +193,18 @@ impl TaskStore {
         .await
     }
 
+    pub async fn latest(&self, client: &str, limit: u32) -> Result<Vec<Task>, SqliteError> {
+        let client = client.to_owned();
+        self.write(move |tx| {
+            tx.prepare(
+                "SELECT * FROM tasks WHERE client = ?1 ORDER BY started_at DESC, id LIMIT ?2",
+            )?
+            .query_map(params![client, limit], task)?
+            .collect()
+        })
+        .await
+    }
+
     pub async fn active(&self) -> Result<Vec<Task>, SqliteError> {
         self.write(|tx| {
             tx.prepare("SELECT * FROM tasks WHERE phase < 3 ORDER BY started_at")?
@@ -227,8 +257,8 @@ impl TaskStore {
             prune(tx, now)?;
             put_task(tx, &task)?;
             tx.execute(
-                "INSERT INTO calls (client, key, digest, task, request, session, begun_at, answered_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+                "INSERT INTO calls (client, key, digest, task, request, session, begun_at, turn, answered_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
                 params![
                     call.client,
                     call.key,
@@ -236,7 +266,8 @@ impl TaskStore {
                     call.task,
                     call.request,
                     call.session,
-                    call.begun_at_ms
+                    call.begun_at_ms,
+                    call.turn
                 ],
             )?;
             if starts {
@@ -351,8 +382,8 @@ fn forget_call(tx: &Transaction<'_>, request: &str) -> rusqlite::Result<()> {
 fn put_task(tx: &Transaction<'_>, task: &Task) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT OR REPLACE INTO tasks
-         (id, client, alias, thread, phase, revision, window_from, started_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+         (id, client, alias, thread, phase, revision, window_from, started_at, updated_at, turn)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             task.id,
             task.client,
@@ -362,7 +393,8 @@ fn put_task(tx: &Transaction<'_>, task: &Task) -> rusqlite::Result<()> {
             task.revision,
             task.window_from_ms,
             task.started_at_ms,
-            task.updated_at_ms
+            task.updated_at_ms,
+            task.turn
         ],
     )
     .map(drop)
@@ -391,6 +423,7 @@ fn task(row: &Row<'_>) -> rusqlite::Result<Task> {
         thread: thread.as_deref().and_then(ThreadId::parse),
         phase: row.get("phase")?,
         revision: row.get("revision")?,
+        turn: row.get("turn")?,
         window_from_ms: row.get("window_from")?,
         started_at_ms: row.get("started_at")?,
         updated_at_ms: row.get("updated_at")?,
@@ -404,8 +437,44 @@ fn call(row: &Row<'_>) -> rusqlite::Result<Call> {
         digest: row.get("digest")?,
         task: row.get("task")?,
         request: row.get("request")?,
+        turn: row.get("turn")?,
         session: row.get("session")?,
         begun_at_ms: row.get("begun_at")?,
         answered_at_ms: row.get("answered_at")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_older_store_gets_the_turns_of_its_calls() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("tasks.db");
+        let old = Db::open(&path, &[TASKS]).expect("old store");
+        old.call(|connection| {
+            connection.execute_batch(
+                "INSERT INTO tasks VALUES
+                    ('a', 'c', 'home', 't0', 3, 4, 1, 1, 9),
+                    ('b', 'c', 'home', 't1', 3, 1, 1, 2, 9),
+                    ('d', 'other', 'home', 't2', 3, 1, 1, 3, 9);
+                 INSERT INTO calls VALUES
+                    ('c', 'k1', x'00', 'a', 'r1', 1, 1, 1),
+                    ('c', 'k2', x'00', 'b', 'r2', 1, 2, 2),
+                    ('c', 'k3', x'00', 'a', 'r3', 1, 3, 3);",
+            )
+        })
+        .await
+        .expect("rows");
+        drop(old);
+        let store = TaskStore::open(&path).expect("store");
+        let turns = |tasks: Vec<Task>| -> Vec<(String, i64)> {
+            tasks.into_iter().map(|task| (task.id, task.turn)).collect()
+        };
+        let own = store.latest("c", 10).await.expect("tasks");
+        assert_eq!(turns(own), [("b".to_owned(), 1), ("a".to_owned(), 2)]);
+        let rest = store.latest("other", 10).await.expect("tasks");
+        assert_eq!(turns(rest), [("d".to_owned(), 1)]);
+    }
 }

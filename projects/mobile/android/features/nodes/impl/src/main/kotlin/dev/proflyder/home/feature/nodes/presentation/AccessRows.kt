@@ -2,10 +2,12 @@ package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.Role
 import dev.proflyder.home.core.designsystem.Tone
+import dev.proflyder.home.core.designsystem.joinMeta
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.identity.ApprovalKeyState
 import dev.proflyder.home.feature.nodes.impl.R
+import dev.proflyder.home.feature.nodes.model.ClockTrouble
 import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeGrant
 import kotlin.time.Duration.Companion.seconds
@@ -17,13 +19,19 @@ internal class AccessRows(private val texts: NodeTexts) {
     fun of(state: NodeUiState): List<Row> {
         val node = state.node ?: return emptyList()
         if (node.isRemoved) return listOf(status(node, state), forget())
-        return listOf(status(node, state)) + keyRows(node) + appRows(state) + footer(node, state)
+        return listOf(status(node, state)) + clockRows(node) + keyRows(node) + appRows(state) + footer(node, state)
     }
 
     private fun status(node: NodeSnapshot, state: NodeUiState): Row {
         val now = stage.of(node, state.nowNanos, state.nowMillis)
         return NodeRow.Entry("status", texts.text(R.string.nodes_access), subtitle = now.text, subtitleTone = now.tone)
     }
+
+    private fun clockRows(node: NodeSnapshot): List<Row> =
+        listOfNotNull(node.live.reading?.clock?.let { NodeRow.Note("clock", texts.clock(it), clockTone(it)) })
+
+    private fun clockTone(trouble: ClockTrouble): Tone =
+        if (trouble == ClockTrouble.NodeBootClock) Tone.ERROR else Tone.WARNING
 
     private fun keyRows(node: NodeSnapshot): List<Row> {
         if (node.live.approvalKey == ApprovalKeyState.READY) return emptyList()
@@ -136,12 +144,14 @@ internal class AccessRows(private val texts: NodeTexts) {
         return NodeRow.Entry(
             key = "assistant",
             title = texts.text(R.string.nodes_role_assistant),
-            subtitle = texts.text(R.string.nodes_assistant_hint),
+            subtitle = state.assistantApp?.let(::assistantLimit) ?: texts.text(R.string.nodes_assistant_missing),
             value = grant?.let { texts.duration(it.left(state.nowNanos)) } ?: texts.text(R.string.nodes_off),
             intent = NodeIntent.ShowTab(NodeTab.CLIENTS),
             hasChevron = true,
         )
     }
+
+    private fun assistantLimit(app: NodeApp): String = texts.context.joinMeta(listOf(app.id, texts.limit(app)))
 
     private fun forget(): Row = NodeRow.Entry(
         key = "forget",

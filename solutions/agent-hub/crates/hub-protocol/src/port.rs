@@ -6,6 +6,8 @@ use crate::common::Signal;
 pub struct BootTime(Duration);
 
 impl BootTime {
+    pub const UNKNOWN: Self = Self(Duration::MAX);
+
     #[must_use]
     pub const fn since_boot(elapsed: Duration) -> Self {
         Self(elapsed)

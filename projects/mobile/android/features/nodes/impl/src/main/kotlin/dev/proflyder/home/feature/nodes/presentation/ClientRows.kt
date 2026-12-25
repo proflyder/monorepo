@@ -57,10 +57,12 @@ internal class ClientRows(private val texts: NodeTexts) {
     }
 
     private fun assistantRows(client: NodeClient, state: NodeUiState): List<Row> {
-        val timeOptions = GrantTimes.ASSISTANT.map { ChoiceOption(texts.duration(it.seconds), NodeIntent.ChooseAssistantTime(it)) }
+        val app = state.assistantApp ?: return listOf(missingApp())
+        val timeOptions = state.assistantTimes.map { ChoiceOption(texts.duration(it.seconds), NodeIntent.ChooseAssistantTime(it)) }
         return listOf(
             NodeRow.Note("assistant-note", texts.text(R.string.nodes_assistant_note)),
-            NodeRow.Choice("assistant-time", timeOptions, GrantTimes.ASSISTANT.indexOf(state.assistantSeconds)),
+            NodeRow.Entry("assistant-app", app.id, value = texts.limit(app)),
+            NodeRow.Choice("assistant-time", timeOptions, state.assistantTimes.indexOf(state.chosenAssistantTime)),
             NodeRow.Button(
                 key = "assistant-open",
                 text = texts.text(R.string.nodes_open_access),
@@ -70,6 +72,8 @@ internal class ClientRows(private val texts: NodeTexts) {
             ),
         )
     }
+
+    private fun missingApp(): Row = NodeRow.Note("assistant-missing", texts.text(R.string.nodes_assistant_missing))
 
     private fun closeButton(client: NodeClient, grant: NodeGrant, state: NodeUiState): Row = NodeRow.Button(
         key = "close:${client.id}:${grant.appId}",

@@ -97,6 +97,11 @@ parse. `effort` is optional; its option is named `effort` for Claude and
   message to a finished task counts as a start and opens a new two hours.
 - The time limit uses the clock since boot. After a restart the rest is computed
   from wall time.
+- The turn counter is in SQLite with the task and with each idempotent call. A `send`
+  that T3 Code refuses gives its number back.
+- T3 Code creates the run before it answers `send`, so after an accepted message the
+  thread reads as running. A result of the previous turn cannot be taken for the new one.
+- The task list asks T3 Code only about unfinished tasks; the rest comes from SQLite.
 - A refusal is not stored under the idempotency key, so the same key can be used
   again after `LIMIT_REACHED`.
 

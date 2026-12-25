@@ -1,9 +1,9 @@
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_work::{
-    AgentChoice, AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
-    WorkResult, WorkStatus,
+    AgentChoice, AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError,
+    WorkFuture, WorkList, WorkResult, WorkStatus,
 };
 use hub_connector::channels::{Channels, Endpoint, RelayDialers, StreamOf, TcpDialers};
 use hub_connector::session::{CallError, Session};
@@ -109,12 +109,18 @@ impl<D: RelayDialers> HubWork<D> {
         wire::status(self.call(wire::request(request)).await?, id)
     }
 
-    async fn try_result(&self, id: &str) -> Result<WorkResult, Failure> {
+    async fn try_result(&self, id: &str, after: i64) -> Result<WorkResult, Failure> {
         let request = GetTaskResult {
             task_id: wire::task_id(id)?,
+            after_turn: u64::try_from(after).unwrap_or_default(),
             ..GetTaskResult::default()
         };
         wire::result(self.call(wire::request(request)).await?, id)
+    }
+
+    async fn try_list(&self, query: ListWork) -> Result<Value, Failure> {
+        let answer = self.call(wire::list(query)).await?;
+        wire::listed(answer, query, SystemTime::now())
     }
 
     async fn try_send(&self, send: SendWork) -> Result<Sent, Failure> {
@@ -148,8 +154,8 @@ impl<D: RelayDialers> AgentWork for HubWork<D> {
         Box::pin(async move { self.reported("status", self.try_status(id).await) })
     }
 
-    fn result<'a>(&'a self, id: &'a str, _after: i64) -> WorkFuture<'a, WorkResult> {
-        Box::pin(async move { self.reported("result", self.try_result(id).await) })
+    fn result<'a>(&'a self, id: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
+        Box::pin(async move { self.reported("result", self.try_result(id, after).await) })
     }
 
     fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
@@ -158,5 +164,11 @@ impl<D: RelayDialers> AgentWork for HubWork<D> {
 
     fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
         Box::pin(async move { self.reported("stop", self.try_stop(id).await) })
+    }
+}
+
+impl<D: RelayDialers> WorkList for HubWork<D> {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
+        Box::pin(async move { self.reported("list", self.try_list(query).await) })
     }
 }

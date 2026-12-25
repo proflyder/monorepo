@@ -21,9 +21,10 @@ use hub_identity::signer::{ApprovalSigner as _, KeyStore, Signer as _, SignerErr
 use hub_protocol::channel::client_frame::Request;
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
-    AppState, AppStatus, ApprovalAccepted, ApprovalKeyReplaced, Challenge, ChallengeRequest,
-    ClientFrame, ClientList, CloseGrantResult, Denied, DenyCode, Enrolled, EnrolledClient, Grant,
-    GrantAction, GrantList, GuardFrame, LockResult, NodeStatus, Opened, Role, SignedEnvelope,
+    AppState, AppStatus, ApprovalAccepted, ApprovalKeyReplaced, AuditAction, Challenge,
+    ChallengeRequest, ClientFrame, ClientList, ClockFault, CloseGrantResult, Denied, DenyCode,
+    Enrolled, EnrolledClient, Grant, GrantAction, GrantList, GuardFrame, HistoryEntry, HistoryPage,
+    LockResult, NodeStatus, Opened, Role, SignedEnvelope,
 };
 use hub_protocol::enrolment::{Invite, confirmation_code};
 use hub_protocol::key::{AppId, ClientId, NodeId, PublicKey};
@@ -280,6 +281,7 @@ impl FakeNode {
             }
             .into()),
             Request::ListClients(_) => Ok(self.clients().into()),
+            Request::ListHistory(list) => Ok(history(list.before_sequence).into()),
             _ => Err(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED),
         }
     }
@@ -383,6 +385,12 @@ impl FakeNode {
                     ..AppStatus::default()
                 })
                 .collect(),
+            clock_fault: ClockFault::CLOCK_FAULT_WALL_TIME.into(),
+            assistant_apps: vec![AppStatus {
+                app_id: "tasks".to_owned(),
+                max_duration_s: 7200,
+                ..AppStatus::default()
+            }],
             ..NodeStatus::default()
         }
     }
@@ -403,6 +411,21 @@ impl FakeNode {
             clients,
             ..ClientList::default()
         }
+    }
+}
+
+fn history(before_sequence: u64) -> HistoryPage {
+    let entry = HistoryEntry {
+        sequence: before_sequence.saturating_sub(1).max(1),
+        client_name: "pc".to_owned(),
+        target_client_id: ClientId::from(other_client().public_key().digest()).to_string(),
+        action: AuditAction::AUDIT_ACTION_REVOKE_CLIENT.into(),
+        allowed: true,
+        ..HistoryEntry::default()
+    };
+    HistoryPage {
+        entries: vec![entry],
+        ..HistoryPage::default()
     }
 }
 

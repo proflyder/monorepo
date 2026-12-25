@@ -5,14 +5,16 @@ use std::time::Duration;
 use home_sqlite::SqliteError;
 use hub_protocol::adapter::TaskCall;
 use hub_protocol::channel::__buffa::oneof::task_request::Request;
-use hub_protocol::channel::{DenyCode, SendToTask, StartTask, TaskResponse, TaskStatus};
-use hub_protocol::contract::{MAX_IDEMPOTENCY_KEY_CHARS, MAX_TASK_TEXT_BYTES};
+use hub_protocol::channel::{
+    DenyCode, GetTaskResult, SendToTask, StartTask, TaskResponse, TaskStatus,
+};
+use hub_protocol::contract::{MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_TEXT_BYTES};
 use hub_protocol::key::ClientId;
 use hub_protocol::port::{BootTime, Clock};
 use sha2::{Digest as _, Sha256};
 use tracing::{info, warn};
 
-use super::answer::{Refusal, result, status, targets};
+use super::answer::{Refusal, ended_turn, list, result, status, targets, unfinished};
 use super::store::{Call, Phase, Task, TaskStore, UNCERTAIN};
 use super::{AllowList, Target};
 use crate::clock::{millis, unix_ms};
@@ -93,6 +95,7 @@ const fn verb(request: &Request) -> &'static str {
         Request::Result(_) => "result",
         Request::Stop(_) => "stop",
         Request::Send(_) => "send",
+        Request::List(_) => "list",
     }
 }
 
@@ -132,9 +135,10 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             Some(Request::Targets(_)) => Ok(targets(&self.allowed)),
             Some(Request::Start(start)) => self.start(client, &start).await.map(respond),
             Some(Request::Status(status)) => self.status(client, &status.task_id).await,
-            Some(Request::Result(result)) => self.result(client, &result.task_id).await,
+            Some(Request::Result(result)) => self.result(client, &result).await,
             Some(Request::Stop(stop)) => self.stop(client, &stop.task_id).await,
             Some(Request::Send(send)) => self.send(client, &send).await.map(respond),
+            Some(Request::List(list)) => self.list(client, list.page_size).await,
             None => Err(Refusal::new(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED)),
         }
     }
@@ -176,11 +180,12 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             thread: None,
             phase: Phase::Running,
             revision: 0,
+            turn: 1,
             window_from_ms: now,
             started_at_ms: now,
             updated_at_ms: now,
         };
-        let call = order.call(&id, id.clone(), self.runner.session(), now);
+        let call = order.call(&task, id.clone(), self.runner.session(), now);
         self.store
             .begin(task.clone(), call.clone(), true, now)
             .await?;
@@ -238,8 +243,25 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
         Ok(respond(status(&task)))
     }
 
-    async fn result(&self, client: &str, id: &str) -> Answered<TaskResponse> {
-        let task = self.refreshed(self.known(client, id).await?).await?;
+    async fn list(&self, client: &str, page_size: u32) -> Answered<TaskResponse> {
+        let longest = u32::try_from(MAX_LIST_ENTRIES).unwrap_or(u32::MAX);
+        let limit = match page_size {
+            0 => longest,
+            size => size.min(longest),
+        };
+        let mut tasks = Vec::new();
+        for task in self.store.latest(client, limit).await? {
+            tasks.push(self.refreshed(task).await?);
+        }
+        Ok(list(&tasks))
+    }
+
+    async fn result(&self, client: &str, request: &GetTaskResult) -> Answered<TaskResponse> {
+        let known = self.known(client, &request.task_id).await?;
+        let task = self.refreshed(known).await?;
+        if task.phase.is_final() && ended_turn(&task) <= request.after_turn {
+            return Ok(unfinished(&task));
+        }
         let answer = match &task.thread {
             Some(thread) if task.phase.is_final() => self.runner.answer(thread).await?,
             _ => None,
@@ -288,19 +310,16 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
             self.check_limits().await?;
         }
         let now = self.now();
-        let call = order.call(
-            &known.id,
-            hex::encode(random::bytes::<16>()),
-            self.runner.session(),
-            now,
-        );
         let mut task = known.clone();
         task.phase = Phase::Running;
         task.revision += 1;
+        task.turn += 1;
         task.updated_at_ms = now;
         if restarts {
             task.window_from_ms = now;
         }
+        let request = hex::encode(random::bytes::<16>());
+        let call = order.call(&task, request, self.runner.session(), now);
         self.store.begin(task, call.clone(), restarts, now).await?;
         match self
             .runner
@@ -355,6 +374,7 @@ impl<R: ThreadRunner, C: Clock> Tasks<R, C> {
         let mut task = self.known(&call.client, &call.task).await?;
         task.phase = Phase::Running;
         task.updated_at_ms = call.begun_at_ms;
+        task.turn = call.turn;
         Ok(status(&task))
     }
 
@@ -509,13 +529,14 @@ impl Order {
         })
     }
 
-    fn call(&self, task: &str, request: String, session: Option<i64>, now: i64) -> Call {
+    fn call(&self, task: &Task, request: String, session: Option<i64>, now: i64) -> Call {
         Call {
             client: self.client.clone(),
             key: self.key.clone(),
             digest: self.digest,
-            task: task.to_owned(),
+            task: task.id.clone(),
             request,
+            turn: task.turn,
             session,
             begun_at_ms: now,
             answered_at_ms: None,

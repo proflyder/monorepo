@@ -141,6 +141,9 @@ class NodeRowsTest {
         val shown = keys(ScreenStates.clients)
         val assistant = NodeFixtures.ASSISTANT_ID
         assertTrue(shown.containsAll(listOf("assistant-time", "assistant-open", "close:$assistant:t3-assistant", "revoke:$assistant")))
+        assertEquals("up to 30 d", entry(ScreenStates.clients, "assistant-app").value)
+        val missing = keys(ScreenStates.noAssistantApp)
+        assertTrue("assistant-missing" in missing && "assistant-open" !in missing)
         assertEquals("phone, this phone", entry(ScreenStates.clients, "client:${NodeFixtures.clientId}").title)
 
         val self = keys(ScreenStates.clients.copy(openedClient = NodeFixtures.clientId))
@@ -148,6 +151,25 @@ class NodeRowsTest {
         val failed = Listing<dev.proflyder.home.feature.nodes.model.NodeClient>(isLoaded = true, problem = offline())
         assertEquals(listOf("problem"), keys(ScreenStates.clients.copy(clients = failed)))
         assertEquals(listOf("loading"), keys(ScreenStates.clients.copy(clients = Listing(isLoading = true))))
+    }
+
+    @Test
+    fun theOwnerSeesTheAppOfTheAssistantAndItsLimit() =
+        assertEquals("t3-assistant · up to 30 d", entry(ScreenStates.closed, "assistant").subtitle)
+
+    @Test
+    fun aClockProblemNamesItsSource() {
+        val shown = ScreenStates.clocks.mapValues { (_, state) -> rows.of(state).filterIsInstance<NodeRow.Note>().single { it.key == "clock" }.text }
+        assertTrue(shown.getValue("node-clock-boot").startsWith("The machine cannot read its boot clock"))
+        assertTrue(shown.getValue("node-clock-date").startsWith("The date on the machine is wrong"))
+        assertTrue(shown.getValue("node-clock-difference").contains("differ by 2 h"))
+        assertFalse("clock" in keys(ScreenStates.closed))
+    }
+
+    @Test
+    fun historyNamesTheOtherClientAnActionWasFor() {
+        val targets = listOf(7, 6, 4).map { checkNotNull(entry(ScreenStates.history, "line:$it").subtitle).lines().drop(1) }
+        assertEquals(listOf(listOf("Client: ${NodeFixtures.nodeId(3).take(8)}"), listOf("Client: home"), emptyList()), targets)
     }
 
     @Test

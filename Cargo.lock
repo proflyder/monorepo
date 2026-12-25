@@ -2634,6 +2634,7 @@ dependencies = [
  "hub-relay",
  "hub-testing",
  "hub-transport",
+ "jiff 0.2.41",
  "rand 0.10.3",
  "serde",
  "serde_json",

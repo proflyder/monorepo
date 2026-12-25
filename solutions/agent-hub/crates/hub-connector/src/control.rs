@@ -1,12 +1,15 @@
+use std::time::SystemTime;
+
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::{
-    AppState, CloseGrant, EnrolledClient, GetNodeStatus, Grant, GrantList, ListClients, ListGrants,
-    Lock, NodeStatus, Role,
+    AppState, AppStatus, CloseGrant, EnrolledClient, GetNodeStatus, Grant, GrantList, ListClients,
+    ListGrants, Lock, NodeStatus, Role,
 };
 use hub_protocol::contract::MAX_LIST_ENTRIES;
 use hub_protocol::key::{AppId, ClientId};
 use hub_transport::ByteStream;
 
+use crate::clock::ClockProblem;
 use crate::enrolment::{is_name, parse_apps};
 use crate::session::{CallError, Session};
 
@@ -19,11 +22,19 @@ pub struct AppView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssistantView {
+    pub app: AppId,
+    pub max_duration_s: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeView {
     pub name: String,
     pub locked: bool,
     pub role: Role,
     pub apps: Vec<AppView>,
+    pub assistant: Vec<AssistantView>,
+    pub clock: Option<ClockProblem>,
 }
 
 pub async fn view<S: ByteStream>(
@@ -41,6 +52,15 @@ pub async fn view<S: ByteStream>(
         return Err(CallError::Protocol);
     }
     merged(*status, &grants, own)
+}
+
+fn assistant(apps: &[AppStatus]) -> Result<Vec<AssistantView>, CallError> {
+    let ids = parse_apps(apps.iter().map(|app| app.app_id.as_str()))?;
+    let view = |(app, status): (AppId, &AppStatus)| AssistantView {
+        app,
+        max_duration_s: status.max_duration_s,
+    };
+    Ok(ids.into_iter().zip(apps).map(view).collect())
 }
 
 fn merged(status: NodeStatus, grants: &GrantList, own: &ClientId) -> Result<NodeView, CallError> {
@@ -64,6 +84,8 @@ fn merged(status: NodeStatus, grants: &GrantList, own: &ClientId) -> Result<Node
         })
         .collect();
     Ok(NodeView {
+        assistant: assistant(&status.assistant_apps)?,
+        clock: ClockProblem::find(&status, SystemTime::now()),
         name: status.node_name,
         locked: status.locked,
         role: status.role.as_known().unwrap_or(Role::ROLE_UNSPECIFIED),

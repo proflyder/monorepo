@@ -1,5 +1,5 @@
 {
-  "checksum": "e3dfd2a02fef4b7178ea1a70800156c4871bbcaef2f9b8d29042a403fe40a25a",
+  "checksum": "2fb66a954febf5d997dfced0cc958ec6fc7f0f8e3adf6c0af42b3556ee9159f7",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -11824,6 +11824,10 @@
           {
             "id": "hex 0.4.3",
             "target": "hex"
+          },
+          {
+            "id": "jiff 0.2.41",
+            "target": "jiff"
           },
           {
             "id": "serde 1.0.229",
