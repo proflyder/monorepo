@@ -30,7 +30,7 @@ impl Lifecycle<'_> {
         &self,
         source: &Source<'_>,
         provenance: &dyn Provenance,
-    ) -> anyhow::Result<Version> {
+    ) -> anyhow::Result<(Version, String)> {
         ensure!(
             installed_version(self.root)?.is_none(),
             "a version is already installed: use update"
@@ -39,15 +39,15 @@ impl Lifecycle<'_> {
         let version = stage(self.root, source, provenance)?;
         State::default().save(self.root)?;
         self.switch(version)?;
-        self.apply()?;
-        Ok(version)
+        Ok((version, self.apply()?))
     }
 
-    pub fn apply(&self) -> anyhow::Result<()> {
-        self.activate()?;
+    pub fn apply(&self) -> anyhow::Result<String> {
+        let created = self.activate()?;
         self.stop()?;
         self.start()?;
-        self.health.check(&State::load(self.root)?.enabled())
+        self.health.check(&State::load(self.root)?.enabled())?;
+        Ok(created)
     }
 
     pub fn update(
@@ -112,8 +112,8 @@ impl Lifecycle<'_> {
         let mut state = State::load(self.root)?;
         state.assistant_enabled = enabled;
         state.save(self.root)?;
+        self.activate()?;
         if enabled {
-            self.activate()?;
             self.start()?;
             return self.health.check(&state.enabled());
         }
@@ -169,11 +169,10 @@ impl Lifecycle<'_> {
             .context("cannot switch the current version")
     }
 
-    fn activate(&self) -> anyhow::Result<()> {
+    fn activate(&self) -> anyhow::Result<String> {
         self.system
             .run(CURRENT_ADMIN, &["activate"])
-            .context("cannot apply the configuration")?;
-        Ok(())
+            .context("cannot apply the configuration")
     }
 
     fn start(&self) -> anyhow::Result<()> {
@@ -538,6 +537,7 @@ mod tests {
         assert_eq!(
             *node.system.calls.borrow(),
             [
+                "/opt/node/current/bin/node-admin activate",
                 "systemctl disable --quiet node-assistant.target",
                 "systemctl stop node-pairing-assistant@*.service node-t3-assistant.service"
             ]

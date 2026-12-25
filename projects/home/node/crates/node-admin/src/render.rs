@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::NodeConfig;
 use crate::instance::Instance;
-use crate::layout::{FIREWALL, GUARD_GROUP, SYSUSERS, TMPFILES, UNITS};
+use crate::layout::{FIREWALL, GUARD_CONFIG, GUARD_GROUP, SYSUSERS, TMPFILES, UNITS};
 
 const HARDENING: &str = include_str!("../templates/hardening.conf");
 const GUARD_SERVICE: &str = include_str!("../templates/node-guard.service");
@@ -131,14 +131,20 @@ impl Rendered {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct UserIds {
-    pub guard: u32,
-    pub owner: u32,
-    pub assistant: u32,
+pub struct Account {
+    pub uid: u32,
+    pub gid: u32,
 }
 
-impl UserIds {
-    const fn of(self, instance: Instance) -> u32 {
+#[derive(Clone, Copy, Debug)]
+pub struct Accounts {
+    pub guard: u32,
+    pub owner: Account,
+    pub assistant: Account,
+}
+
+impl Accounts {
+    const fn of(self, instance: Instance) -> Account {
         match instance {
             Instance::Owner => self.owner,
             Instance::Assistant => self.assistant,
@@ -171,18 +177,19 @@ pub fn accounts() -> [Rendered; 2] {
 }
 
 #[must_use]
-pub fn files(config: &NodeConfig, users: UserIds) -> Vec<Rendered> {
-    let mut files: Vec<_> = PLAIN
-        .iter()
-        .map(|&(path, text)| Rendered::text(path, Access::Public, text))
-        .collect();
+pub fn files(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> Vec<Rendered> {
+    let mut files = vec![Rendered::text(
+        GUARD_CONFIG,
+        Access::Group(GUARD_GROUP),
+        pretty(&guard_config(config, users, enabled)),
+    )];
+    files.extend(
+        PLAIN
+            .iter()
+            .map(|&(path, text)| Rendered::text(path, Access::Public, text)),
+    );
     files.extend(shared_units(config));
     files.push(Rendered::text(FIREWALL, Access::Root, firewall(config)));
-    files.push(Rendered::text(
-        "/etc/node/guard/guard.json",
-        Access::Group(GUARD_GROUP),
-        pretty(&Value::Object(config.guard.clone())),
-    ));
     files.push(Rendered::text(
         CLAUDE_SETTINGS,
         Access::Public,
@@ -199,7 +206,7 @@ pub fn files(config: &NodeConfig, users: UserIds) -> Vec<Rendered> {
             .map(|instance| {
                 json!({
                     "name": instance.name(),
-                    "uid": users.of(instance),
+                    "uid": users.of(instance).uid,
                     "repositories": config.repositories(instance),
                 })
             })
@@ -242,7 +249,7 @@ fn shared_units(config: &NodeConfig) -> Vec<Rendered> {
         .collect()
 }
 
-fn instance_files(config: &NodeConfig, instance: Instance, users: UserIds) -> Vec<Rendered> {
+fn instance_files(config: &NodeConfig, instance: Instance, users: Accounts) -> Vec<Rendered> {
     let guard_uid = users.guard.to_string();
     let values = [
         ("instance", instance.name()),
@@ -286,7 +293,7 @@ fn instance_files(config: &NodeConfig, instance: Instance, users: UserIds) -> Ve
         pretty(&t3_policy(&config.node, instance)),
     ));
     files.push(Rendered {
-        path: format!("{UNITS}/user@{}.service", users.of(instance)),
+        path: format!("{UNITS}/user@{}.service", users.of(instance).uid),
         access: Access::Public,
         content: Content::Mask,
     });
@@ -301,10 +308,39 @@ fn firewall(config: &NodeConfig) -> String {
         &[
             ("resolvers", &resolvers.join(", ")),
             ("special", &special.join(", ")),
-            ("relay_address", &config.relay.address.to_string()),
-            ("relay_port", &config.relay.port.to_string()),
+            ("relay_address", &config.relay_address.ip().to_string()),
+            ("relay_port", &config.relay_address.port().to_string()),
         ],
     )
+}
+
+fn guard_config(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> Value {
+    let apps: Map<String, Value> = enabled
+        .iter()
+        .map(|&instance| {
+            let Account { uid, gid } = users.of(instance);
+            let limits: Map<String, Value> = instance
+                .max_durations()
+                .iter()
+                .map(|&(role, seconds)| (role.to_owned(), seconds.into()))
+                .collect();
+            let mut app = json!({
+                "adapter": {"uid": uid, "gid": gid, "modes": [instance.adapter_mode()]},
+                "max_duration_s": limits,
+            });
+            if instance == Instance::Owner {
+                app["connect"] = format!("unix:{}", instance.door()).into();
+            }
+            (format!("t3-{instance}"), app)
+        })
+        .collect();
+    json!({
+        "node_name": config.node,
+        "relay_address": config.relay_address.to_string(),
+        "relay_key": config.relay_key,
+        "client_relay_address": config.client_relay_address,
+        "apps": apps,
+    })
 }
 
 fn claude_settings() -> Value {
@@ -368,14 +404,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::tests::example;
 
-    const USERS: UserIds = UserIds {
+    const USERS: Accounts = Accounts {
         guard: 980,
-        owner: 990,
-        assistant: 991,
+        owner: Account { uid: 991, gid: 891 },
+        assistant: Account { uid: 992, gid: 892 },
     };
 
     pub fn rendered() -> Vec<Rendered> {
-        files(&example(), USERS)
+        files(&example(), USERS, &Instance::ALL)
     }
 
     pub fn text(path: &str) -> String {
@@ -535,7 +571,6 @@ pub(crate) mod tests {
                 "/etc/node/credentials",
                 "/etc/node/guard",
                 "/var/lib/node-guard",
-                "/var/log/node-guard",
                 "/var/lib/node ",
                 "/run/node/apps",
                 "/run/hub-guard",
@@ -607,6 +642,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_guard_knows_only_enabled_apps() {
+        for (enabled, golden) in [
+            (
+                &[Instance::Owner][..],
+                include_str!("../testdata/guard-owner.json"),
+            ),
+            (&Instance::ALL, include_str!("../testdata/guard-both.json")),
+        ] {
+            let rendered = files(&example(), USERS, enabled);
+            let guard = &rendered[0];
+            assert_eq!(guard.path, "/etc/node/guard/guard.json");
+            assert_eq!(guard.access, Access::Group("node-guard"));
+            assert_eq!(guard.access.mode(), 0o640);
+            let Content::Text(text) = &guard.content else {
+                panic!("no text");
+            };
+            let written: Value = serde_json::from_str(text).expect("guard");
+            let expected: Value = serde_json::from_str(golden).expect("golden");
+            assert_eq!(written, expected);
+        }
+    }
+
+    #[test]
     fn an_adapter_gets_its_settings_from_the_unit() {
         let settings = |instance: Instance| {
             let unit = unit(&format!("node-adapter-{instance}.service"));
@@ -646,7 +704,7 @@ pub(crate) mod tests {
             .assistant
             .targets
             .insert("home".to_owned(), target.clone());
-        let lists: Vec<_> = files(&config, USERS)
+        let lists: Vec<_> = files(&config, USERS, &Instance::ALL)
             .into_iter()
             .filter(|file| file.path.starts_with("/etc/node/adapter/"))
             .collect();
@@ -738,7 +796,7 @@ pub(crate) mod tests {
 
     #[test]
     fn user_managers_of_the_apps_are_masked() {
-        for uid in [990, 991] {
+        for uid in [991, 992] {
             let path = format!("{UNITS}/user@{uid}.service");
             assert!(
                 rendered()
@@ -765,7 +823,7 @@ pub(crate) mod tests {
         let mut config = example();
         config.github_app = None;
         assert!(
-            files(&config, USERS)
+            files(&config, USERS, &Instance::ALL)
                 .iter()
                 .all(|file| !file.path.contains("gitcred"))
         );
@@ -813,7 +871,7 @@ pub(crate) mod tests {
             let narrow = line.contains("oif \"lo\"")
                 || line.contains("ct state")
                 || line.contains("@resolvers")
-                || line.contains("ip daddr 192.0.2.10 tcp dport 8443");
+                || line.contains("ip daddr 192.0.2.10 tcp dport 7443");
             if line.ends_with("accept") && !narrow {
                 assert!(index > closed, "{line}");
                 assert!(line.contains("skuid"), "{line}");

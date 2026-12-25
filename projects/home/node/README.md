@@ -53,9 +53,9 @@ nothing.
 | | Guard | Adapter |
 |---|---|---|
 | Command | `hub-guard serve --config /etc/node/guard/guard.json` | `t3-adapter signals` (owner) or `t3-adapter tasks` (assistant) |
-| Config | `guard` in `node.json`, copied as is | environment of the unit, see below; for `tasks` also `TARGETS_FILE=/etc/node/adapter/assistant.json` |
+| Config | rendered by `node-admin`, see below | environment of the unit, see below; for `tasks` also `TARGETS_FILE=/etc/node/adapter/assistant.json` |
 | State | `/var/lib/node-guard`, 0700 | `/var/lib/node-adapter/<i>`, 0700 |
-| Log | `/var/log/node-guard`, readable by `adm`; the guard rotates it and keeps 90 days | journal |
+| Log | journal; audit log in `/var/lib/node-guard/audit` | journal |
 | Sockets it opens | `/run/node-guard/control.sock`, `/run/hub-guard/adapters/t3-owner.signals.sock`, `/run/hub-guard/adapters/t3-assistant.tasks.sock` | none |
 | Sockets it uses | `/run/node/apps/t3-<i>.sock` | its socket in `/run/hub-guard/adapters`, `/run/node/pairing/<i>.sock`, `127.0.0.1:3773` |
 | Account | `node-guard` | account of the app |
@@ -65,9 +65,16 @@ nothing.
   capabilities, and must live with `AF_UNIX` and `AF_INET` only.
 - The adapters directory is `root:node-guard` 0771. The guard gives each socket mode
   0660 and the group of the app account; its unit has both groups and the `chown`
-  calls for that. The app table should name accounts, not UIDs: `systemd-sysusers`
-  picks the numbers on each node.
-- The relay is an IPv4 address and a port in `node.json`. The guard has no DNS.
+  calls for that.
+- `guard.json` is `root:node-guard` 0640. `node-admin` takes the node name and the
+  relay from `node.json`, the numeric ids from `passwd` and `group`, and the longest
+  grants from the code: 8 hours for an owner, 1 hour for a viewer, 30 days for the
+  assistant. `t3-assistant` is in the file only while the assistant is enabled, and
+  it has no `connect`. `hub-guard check-config` must accept the new file before it
+  replaces the old one, because the guard rereads it and a damaged file closes all
+  access.
+- The first activation runs `hub-guard init` as `node-guard` when there is no
+  `node.key`.
 - The adapter gets `T3_ORIGIN`, `PAIRING_SOCKET`, `GUARD_SOCKET`, `GUARD_UID` and
   `STATE_DIR`. `GUARD_UID` is the number `node-guard` has on this node.
 - For a pairing code the adapter connects to `PAIRING_SOCKET` and reads JSON to the
@@ -100,7 +107,9 @@ page or manifest and run the build with both inputs.
 
 ## Install
 
-1. In `node.json`, fill in relay, resolvers, guard settings and repositories.
+1. In `node.json`, fill in resolvers, repositories and the relay: `relay_address`
+   is an IPv4 address and port, because the guard has no DNS; `relay_key` is the
+   output of `hub-relay key show`; `client_relay_address` goes into invites.
 2. Create `/etc/node/credentials` as `root`, 0700, files 0600. All of these are
    made for this node; do not copy an existing login.
    - Claude: run `claude setup-token` on your own machine and put
@@ -119,14 +128,20 @@ page or manifest and run the build with both inputs.
 ```bash
 node-admin verify  --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
 node-admin install --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
+runuser -u node-guard -- /opt/node/current/bin/hub-guard join --state-dir /var/lib/node-guard
+systemctl restart node-guard.service
 node-admin run --instance owner -- codex login --device-auth
 node-admin self-check --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
 ```
 
+`install` prints the node identifier. `join` reads the token of `hub-relay token
+create` from standard input: paste it there, never into an argument, a file or
+`node.json`. The guard uses it at the restart and deletes it. Clients are enrolled
+with [`hub-guard enrol`](../../../solutions/agent-hub/README.md).
+
 The attestation is the answer of
 `https://api.github.com/repos/<repository>/attestations/sha256:<digest>`, checked
-offline. After the
-install the program is `/opt/node/current/bin/node-admin`.
+offline. After the install the program is `/opt/node/current/bin/node-admin`.
 
 If an install fails at the health check, the files stay for diagnosis: fix
 `node.json` and run `node-admin apply`, or uninstall.
@@ -160,7 +175,7 @@ non-zero on any `FAIL`. It cannot do these:
 |---|---|---|
 | Token limits | from `node-admin run --instance owner -- bash` push a workflow change, then try to merge to the deploy branch | GitHub refuses both |
 | Failed update | `node-admin update --drill` with a newer bundle | old version and conversations are back within 2 minutes |
-| Pause | open a session, suspend the machine past the end of the grant, resume | the client is cut off and the guard log shows no byte to T3 after wake |
+| Pause | open a session, suspend the machine past the end of the grant, resume | the client is cut off and the audit log shows no byte to T3 after wake |
 | Removal | `uninstall --yes`, then `leftovers` from a copy of `node-admin` | empty list |
 
 ## Code notes

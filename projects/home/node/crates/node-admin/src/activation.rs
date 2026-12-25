@@ -1,18 +1,19 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use anyhow::{Context, ensure};
 
 use crate::config::NodeConfig;
 use crate::instance::Instance;
 use crate::layout::{
-    CONFIG, CREDENTIALS, FILES, GROUP, GUARD_BINARY, GUARD_GROUP, GUARD_USER, PASSWD, Root,
-    SYSUSERS, TMPFILES,
+    CONFIG, CREDENTIALS, FILES, GROUP, GUARD_BINARY, GUARD_CONFIG, GUARD_GROUP, GUARD_KEY,
+    GUARD_STATE, GUARD_USER, PASSWD, Root, SYSUSERS, TMPFILES,
 };
-use crate::render::{Access, Content, Rendered, UserIds, accounts, files};
+use crate::render::{Access, Account, Accounts, Content, Rendered, accounts, files};
 use crate::state::State;
 use crate::system::{System, remove_if_present, replace_file, replace_link};
 
-pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<()> {
+pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<String> {
     let config = NodeConfig::load(&root.path(CONFIG))?;
     let state = State::load(root)?;
     if state.assistant_enabled {
@@ -27,7 +28,7 @@ pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<()> {
     system.run("systemd-tmpfiles", &["--create", TMPFILES])?;
     create_private(root)?;
 
-    let rendered = files(&config, user_ids(root)?);
+    let rendered = files(&config, account_ids(root)?, &state.enabled());
     let paths: BTreeSet<String> = rendered
         .iter()
         .chain(&accounts())
@@ -42,6 +43,7 @@ pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<()> {
     }
     record(root, &paths)?;
     restrict_guard(root, system)?;
+    let created = create_guard_key(root, system)?;
 
     system.run("systemctl", &["daemon-reload"])?;
     system.run("systemctl", &["restart", "systemd-journald.service"])?;
@@ -57,7 +59,7 @@ pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<()> {
     let mut arguments = vec!["enable", "--quiet"];
     arguments.extend(enabled.iter().map(String::as_str));
     system.run("systemctl", &arguments)?;
-    Ok(())
+    Ok(created)
 }
 
 #[must_use]
@@ -108,11 +110,35 @@ fn write(root: &Root, system: &dyn System, file: &Rendered) -> anyhow::Result<()
                 Access::Group(name) => id_of(root, GROUP, name)?,
             };
             replace_file(&path, text.as_bytes(), file.access.mode(), |staged| {
-                system.own(staged, group)
+                system.own(staged, group)?;
+                if file.path == GUARD_CONFIG {
+                    check_guard_config(system, staged)?;
+                }
+                Ok(())
             })
             .with_context(context)
         }
     }
+}
+
+fn check_guard_config(system: &dyn System, path: &Path) -> std::io::Result<()> {
+    let path = path.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+    system
+        .run(GUARD_BINARY, &["check-config", path])
+        .map(|_| ())
+        .map_err(std::io::Error::other)
+}
+
+fn create_guard_key(root: &Root, system: &dyn System) -> anyhow::Result<String> {
+    match std::fs::symlink_metadata(root.path(GUARD_KEY)) {
+        Ok(_) => return Ok(String::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("cannot look for the node key"),
+    }
+    let arguments = ["-u", GUARD_USER, "--", GUARD_BINARY, "init", "--state-dir"];
+    system
+        .run("runuser", &[&arguments[..], &[GUARD_STATE]].concat())
+        .context("cannot create the node key")
 }
 
 fn restrict_guard(root: &Root, system: &dyn System) -> anyhow::Result<()> {
@@ -124,11 +150,17 @@ fn restrict_guard(root: &Root, system: &dyn System) -> anyhow::Result<()> {
         .context("cannot restrict the guard program")
 }
 
-fn user_ids(root: &Root) -> anyhow::Result<UserIds> {
-    Ok(UserIds {
+fn account_ids(root: &Root) -> anyhow::Result<Accounts> {
+    let account = |instance: Instance| {
+        anyhow::Ok(Account {
+            uid: id_of(root, PASSWD, instance.user())?,
+            gid: id_of(root, GROUP, instance.user())?,
+        })
+    };
+    Ok(Accounts {
         guard: id_of(root, PASSWD, GUARD_USER)?,
-        owner: id_of(root, PASSWD, Instance::Owner.user())?,
-        assistant: id_of(root, PASSWD, Instance::Assistant.user())?,
+        owner: account(Instance::Owner)?,
+        assistant: account(Instance::Assistant)?,
     })
 }
 
@@ -191,12 +223,46 @@ pub(crate) mod tests {
         assert!(root.path("/etc/systemd/system/node-guard.service").exists());
         assert_eq!(
             std::fs::read_link(root.path("/etc/systemd/system/user@981.service")).expect("mask"),
-            std::path::Path::new("/dev/null")
+            Path::new("/dev/null")
         );
         assert!(!written(&root).expect("files").contains(stale));
         assert!(system.called("enable --quiet node-firewall.service node-guard.service node-gitcred.socket node-owner.target"));
         assert!(!system.called("node-assistant.target"));
         assert!(system.position("systemd-sysusers") < system.position("daemon-reload"));
+    }
+
+    #[test]
+    fn a_refused_guard_configuration_replaces_nothing() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = Root::at(directory.path());
+        prepare(&root);
+        std::fs::create_dir_all(root.path("/etc/node/guard")).expect("create");
+        std::fs::write(root.path(GUARD_CONFIG), "old").expect("write");
+        let system = FakeSystem::failing(&["check-config"]);
+        assert!(activate(&root, &system).is_err());
+        let kept = std::fs::read_to_string(root.path(GUARD_CONFIG)).expect("read");
+        assert_eq!(kept, "old");
+        let files = std::fs::read_dir(root.path("/etc/node/guard")).expect("list");
+        assert_eq!(files.count(), 1);
+        assert!(!root.path(crate::layout::UNITS).exists());
+        assert!(!system.called("daemon-reload"));
+    }
+
+    #[test]
+    fn the_node_key_is_created_once_by_the_guard_account() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = Root::at(directory.path());
+        prepare(&root);
+        let init = "runuser -u node-guard -- /opt/node/current/bin/hub-guard init --state-dir /var/lib/node-guard";
+        let first = FakeSystem::default();
+        activate(&root, &first).expect("activate");
+        assert!(first.position("check-config") < first.position(init));
+        assert!(first.position(init) < first.position("systemctl enable"));
+        std::fs::create_dir_all(root.path(GUARD_STATE)).expect("create");
+        std::fs::write(root.path(GUARD_KEY), "").expect("write");
+        let second = FakeSystem::default();
+        activate(&root, &second).expect("again");
+        assert!(!second.called(" init "));
     }
 
     #[test]

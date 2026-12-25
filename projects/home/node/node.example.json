@@ -1,8 +1,9 @@
 {
   "node": "node-a",
-  "relay": { "address": "192.0.2.10", "port": 8443 },
+  "relay_address": "192.0.2.10:7443",
+  "relay_key": "abababababababababababababababababababababababababababababababab",
+  "client_relay_address": "relay.example.com:7444",
   "resolvers": ["192.0.2.1"],
-  "guard": { "replace": "with the settings of the guard" },
   "github_app": { "app_id": 1, "installation_id": 1 },
   "private_probe_host": "private.example.com",
   "owner": {

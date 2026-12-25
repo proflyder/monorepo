@@ -71,16 +71,29 @@ pub fn replace_file(
     prepare: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let staged = staging(path)?;
+    let replaced = write_staged(&staged, contents, mode, prepare)
+        .and_then(|()| std::fs::rename(&staged, path));
+    if replaced.is_err() {
+        remove_if_present(&staged)?;
+    }
+    replaced
+}
+
+fn write_staged(
+    staged: &Path,
+    contents: &[u8],
+    mode: u32,
+    prepare: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&staged)?;
+        .open(staged)?;
     file.write_all(contents)?;
-    prepare(&staged)?;
+    prepare(staged)?;
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
-    file.sync_all()?;
-    std::fs::rename(&staged, path)
+    file.sync_all()
 }
 
 pub fn replace_link(path: &Path, target: &str) -> std::io::Result<()> {
@@ -173,6 +186,10 @@ pub(crate) mod tests {
             Err(std::io::ErrorKind::PermissionDenied.into())
         })
         .expect_err("the owner cannot be set");
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("list").count(),
+            1
+        );
         assert_eq!(std::fs::read(&path).expect("read"), b"new");
     }
 

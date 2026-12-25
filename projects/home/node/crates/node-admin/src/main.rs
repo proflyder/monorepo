@@ -308,10 +308,8 @@ fn run(command: Command) -> anyhow::Result<bool> {
         }
         Command::Install(release) => change(
             |node, trust| {
-                Ok(format!(
-                    "installed {}",
-                    node.install(&release.source(), trust)?
-                ))
+                let (version, created) = node.install(&release.source(), trust)?;
+                Ok(format!("{created}installed {version}"))
             },
             false,
         ),
@@ -337,7 +335,10 @@ fn run(command: Command) -> anyhow::Result<bool> {
             |node, _| Ok(format!("returned to {}", node.rollback(force)?)),
             false,
         ),
-        Command::Apply => change(|node, _| node.apply().map(|()| "applied".to_owned()), false),
+        Command::Apply => change(
+            |node, _| node.apply().map(|created| format!("{created}applied")),
+            false,
+        ),
         Command::Assistant { switch } => change(
             |node, _| {
                 node.set_assistant(matches!(switch, Switch::Enable))?;
@@ -376,7 +377,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
         }
         Command::Activate => {
             require_root()?;
-            activate(&Root::system(), &Linux)?;
+            print!("{}", activate(&Root::system(), &Linux)?);
             Ok(true)
         }
         Command::Probe {

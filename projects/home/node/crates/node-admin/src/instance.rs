@@ -3,6 +3,8 @@ use std::fmt;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+const HOUR: u64 = 60 * 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Instance {
@@ -84,6 +86,14 @@ impl Instance {
         match self {
             Self::Owner => "signals",
             Self::Assistant => "tasks",
+        }
+    }
+
+    #[must_use]
+    pub const fn max_durations(self) -> &'static [(&'static str, u64)] {
+        match self {
+            Self::Owner => &[("owner", 8 * HOUR), ("viewer", HOUR)],
+            Self::Assistant => &[("assistant", 30 * 24 * HOUR)],
         }
     }
 

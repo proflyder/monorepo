@@ -27,7 +27,6 @@ const SEALED: &[&str] = &[
     "/var/lib/node",
     "/var/lib/node-guard",
     "/var/lib/node-adapter",
-    "/var/log/node-guard",
     "/run/node/pairing",
     "/run/hub-guard",
     "/opt/node/current/bin/hub-guard",

@@ -20,7 +20,10 @@ DEPS = [
     "@crates//:thiserror",
 ]
 
-COMPILE_DATA = glob(["templates/*"]) + [
+COMPILE_DATA = glob([
+    "templates/*",
+    "testdata/*",
+]) + [
     "//projects/home/node:components.json",
     "//projects/home/node:node.example.json",
 ]

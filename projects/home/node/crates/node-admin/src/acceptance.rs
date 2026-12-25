@@ -7,7 +7,7 @@ use crate::bundle::stage::{Source, verify};
 use crate::config::NodeConfig;
 use crate::confinement;
 use crate::instance::Instance;
-use crate::layout::{CURRENT_ADMIN, Root};
+use crate::layout::{CURRENT_ADMIN, GUARD_BINARY, GUARD_CONFIG, Root};
 use crate::probe::{Finding, Outcome};
 use crate::provenance::Provenance;
 use crate::state::State;
@@ -38,6 +38,7 @@ impl Acceptance<'_> {
         for instance in state.enabled() {
             findings.extend(self.instance(instance));
         }
+        findings.push(self.guard_config());
         findings.push(self.firewall());
         findings.push(self.listeners()?);
         findings.extend(self.altered_bundle()?);
@@ -130,6 +131,21 @@ impl Acceptance<'_> {
                 }
             })
             .collect()
+    }
+
+    fn guard_config(&self) -> Finding {
+        let result = self
+            .system
+            .run(GUARD_BINARY, &["check-config", GUARD_CONFIG]);
+        let detail = result
+            .as_ref()
+            .err()
+            .map_or_else(|| "accepted".to_owned(), ToString::to_string);
+        Finding::new(
+            result.is_ok(),
+            "the guard accepts its configuration",
+            detail,
+        )
     }
 
     fn firewall(&self) -> Finding {

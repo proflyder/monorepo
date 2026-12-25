@@ -13,7 +13,6 @@ const DIRECTORIES: &[&str] = &[
     CONFIG_DIRECTORY,
     "/var/lib/node-guard",
     "/var/lib/node-adapter",
-    "/var/log/node-guard",
     "/run/node",
     "/run/hub-guard",
     STATE_DIRECTORY,

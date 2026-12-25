@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 
 use anyhow::{Context, ensure};
@@ -10,25 +10,20 @@ use serde_json::{Map, Value};
 use crate::instance::Instance;
 
 const MAX_NAME: usize = 40;
+const KEY_DIGITS: usize = 64;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
     pub node: String,
-    pub relay: Relay,
+    pub relay_address: SocketAddrV4,
+    pub relay_key: String,
+    pub client_relay_address: String,
     pub resolvers: Vec<Ipv4Addr>,
-    pub guard: Map<String, Value>,
     pub github_app: Option<GitHubApp>,
     pub private_probe_host: Option<String>,
     pub owner: OwnerConfig,
     pub assistant: AssistantConfig,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Relay {
-    pub address: Ipv4Addr,
-    pub port: u16,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,13 +94,20 @@ impl NodeConfig {
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
             "node must be a short lower-case name"
         );
-        ensure!(self.relay.port > 0, "relay.port is missing");
+        let relay = self.relay_address.ip();
         ensure!(
-            !self.relay.address.is_unspecified() && !self.relay.address.is_broadcast(),
-            "relay.address is not a host"
+            self.relay_address.port() > 0 && !relay.is_unspecified() && !relay.is_broadcast(),
+            "relay_address is not an address and a port"
+        );
+        ensure!(
+            is_key(&self.relay_key),
+            "relay_key is not 64 lower-case hexadecimal digits"
+        );
+        ensure!(
+            is_client_address(&self.client_relay_address),
+            "client_relay_address is not a host and a port"
         );
         ensure!(!self.resolvers.is_empty(), "resolvers is empty");
-        ensure!(!self.guard.is_empty(), "guard is empty");
         if let Some(app) = &self.github_app {
             ensure!(
                 app.app_id > 0 && app.installation_id > 0,
@@ -136,6 +138,20 @@ impl NodeConfig {
     }
 }
 
+fn is_key(text: &str) -> bool {
+    text.len() == KEY_DIGITS
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_client_address(text: &str) -> bool {
+    text.rsplit_once(':').is_some_and(|(host, port)| {
+        port.parse::<u16>().is_ok_and(|port| port > 0)
+            && (HostName::parse(host).is_ok() || host.parse::<Ipv4Addr>().is_ok())
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -159,14 +175,19 @@ pub(crate) mod tests {
 
     #[test]
     fn values_that_could_widen_access_are_refused() {
-        let edits: [fn(&mut Value); 14] = [
+        let edits: [fn(&mut Value); 19] = [
             |value| value["extra"] = 1.into(),
             |value| value["node"] = "Node A".into(),
-            |value| value["relay"]["port"] = 0.into(),
-            |value| value["relay"]["address"] = "0.0.0.0".into(),
-            |value| value["relay"]["address"] = "relay.example.com".into(),
+            |value| value["relay_address"] = "192.0.2.10:0".into(),
+            |value| value["relay_address"] = "192.0.2.10".into(),
+            |value| value["relay_address"] = "0.0.0.0:7443".into(),
+            |value| value["relay_address"] = "relay.example.com:7443".into(),
+            |value| value["relay_key"] = "ab".into(),
+            |value| value["relay_key"] = "AB".repeat(32).into(),
+            |value| value["client_relay_address"] = "relay.example.com".into(),
+            |value| value["client_relay_address"] = "relay.example.com:0".into(),
             |value| value["resolvers"] = serde_json::json!([]),
-            |value| value["guard"] = serde_json::json!({}),
+            |value| value["guard"] = serde_json::json!({"node_name": "other"}),
             |value| value["github_app"]["app_id"] = 0.into(),
             |value| value["owner"]["hosts"] = serde_json::json!(["*"]),
             |value| value["owner"]["hosts"] = serde_json::json!(["10.0.0.1"]),
