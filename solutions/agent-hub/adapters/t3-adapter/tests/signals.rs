@@ -23,7 +23,7 @@ async fn opened(bench: &Bench, count: usize) {
 #[tokio::test]
 async fn events_become_signals_without_content() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -84,7 +84,7 @@ async fn events_become_signals_without_content() {
 #[tokio::test]
 async fn an_approval_lost_in_a_restart_is_noticed() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -117,7 +117,7 @@ async fn an_approval_lost_in_a_restart_is_noticed() {
 #[tokio::test]
 async fn a_signal_without_an_acknowledgement_is_sent_again() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -135,7 +135,7 @@ async fn a_signal_without_an_acknowledgement_is_sent_again() {
 #[tokio::test]
 async fn a_rejected_token_is_replaced_and_the_streams_return() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -149,4 +149,25 @@ async fn a_rejected_token_is_replaced_and_the_streams_return() {
     guard.acknowledge(&signal).await;
     assert_eq!(bench.t3.world().accesses.len(), 2);
     bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_token_with_other_scopes_is_revoked_and_never_used() {
+    let bench = Bench::new().await;
+    bench.t3.world().granted = Some("orchestration:read orchestration:operate");
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+        .await
+        .expect("start");
+    let wait = async {
+        while bench.t3.world().revoked == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(support::PATIENCE, wait)
+        .await
+        .expect("the token is revoked");
+    bench.stop().await;
+    assert!(bench.t3.world().tokens.is_empty());
+    assert!(bench.t3.world().cursors.is_empty());
+    assert!(!bench.state_dir().join("token.json").exists());
 }

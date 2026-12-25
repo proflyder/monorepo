@@ -109,7 +109,7 @@ impl<P: PairingCodes> SignIn for OAuthSignIn<P> {
         let verifier = Secret::new(BASE64URL_NOPAD.encode(&random::bytes::<32>()));
         let state = BASE64URL_NOPAD.encode(&random::bytes::<16>());
         let resource = self.origin.at("/mcp");
-        let pairing = self.pairing.code(self.access).await?;
+        let pairing = self.pairing.code().await?;
         let decided: Decided = self
             .json(
                 "/oauth/mcp/decision",
@@ -153,6 +153,7 @@ impl<P: PairingCodes> SignIn for OAuthSignIn<P> {
         let mut expected = self.access.scopes().to_vec();
         expected.sort_unstable();
         if granted.token_type != "Bearer" || scopes != expected || token.expose().is_empty() {
+            self.revoke(&token).await?;
             return Err(SignInError::Mismatch);
         }
         Ok(IssuedToken {
@@ -187,7 +188,7 @@ mod tests {
     struct NoCodes;
 
     impl PairingCodes for NoCodes {
-        async fn code(&self, _access: Access) -> Result<Secret, SignInError> {
+        async fn code(&self) -> Result<Secret, SignInError> {
             Err(SignInError::Pairing)
         }
     }

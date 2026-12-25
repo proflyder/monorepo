@@ -43,6 +43,8 @@ pub struct World {
     pub accesses: Vec<String>,
     pub tokens: Vec<String>,
     pub cursors: Vec<(String, Value)>,
+    pub granted: Option<&'static str>,
+    pub revoked: u32,
     grants: Vec<Grant>,
     events: Vec<(String, Value)>,
     epoch: u32,
@@ -188,12 +190,13 @@ async fn token(State(shared): State<Shared>, body: String) -> Json<Value> {
     world.issued += 1;
     let token = format!("secret-token-{}", world.issued);
     world.tokens.push(token.clone());
+    let granted = world.granted;
     drop(world);
-    let scope = if grant.access == "read-only" {
+    let scope = granted.unwrap_or(if grant.access == "read-only" {
         "orchestration:read"
     } else {
         "orchestration:read orchestration:operate"
-    };
+    });
     Json(json!({
         "access_token": token, "token_type": "Bearer", "expires_in": 2_592_000, "scope": scope,
     }))
@@ -201,10 +204,9 @@ async fn token(State(shared): State<Shared>, body: String) -> Json<Value> {
 
 async fn revoke(State(shared): State<Shared>, body: String) {
     let form = form(&body);
-    shared
-        .world()
-        .tokens
-        .retain(|token| *token != form["token"]);
+    let mut world = shared.world();
+    world.tokens.retain(|token| *token != form["token"]);
+    world.revoked += 1;
 }
 
 async fn mcp(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {

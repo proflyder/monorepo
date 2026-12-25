@@ -11,7 +11,7 @@ use crate::t3::{Mode, T3Error};
 
 pub use keeper::{TokenHandle, TokenKeeper};
 pub use oauth::OAuthSignIn;
-pub use pairing::PairingCommand;
+pub use pairing::PairingSocket;
 pub use store::{FileTokenStore, TokenRecord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +40,7 @@ impl Access {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SignInError {
-    #[error("the pairing command gave no code")]
+    #[error("the pairing socket gave no code")]
     Pairing,
     #[error("the sign-in failed: {0}")]
     Server(#[from] T3Error),
@@ -57,7 +57,7 @@ pub struct IssuedToken {
 }
 
 pub trait PairingCodes: Send + Sync + 'static {
-    fn code(&self, access: Access) -> impl Future<Output = Result<Secret, SignInError>> + Send;
+    fn code(&self) -> impl Future<Output = Result<Secret, SignInError>> + Send;
 }
 
 pub trait SignIn: Send + Sync + 'static {

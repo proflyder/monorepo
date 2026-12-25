@@ -18,8 +18,24 @@ variables. The state folder must belong to the adapter user with mode 0700. T3
 Code is reached only at a literal loopback address, and metrics listen only on
 loopback.
 
-`T3_PROGRAM` runs as the adapter user and must be able to create a pairing code,
-so that user needs the T3 Code data folder.
+### Pairing socket
+
+The adapter never starts `t3` and needs no access to its data folder. For each
+sign-in it connects to `PAIRING_SOCKET` and reads JSON with a `credential` until
+the end of the stream, at most 16 KiB in 30 seconds. It sends nothing. Behind the
+socket systemd starts, per connection, with standard output on the socket:
+
+- `signals`: `t3 auth pairing create --json --ttl 2m --scope orchestration:read`
+- `tasks`: the same with `--scope orchestration:operate` added
+
+The listener must be root. With `Accept=yes` the peer credentials are those of
+PID 1, which opened the socket, and not of the user the service runs as.
+
+Each mode needs its own socket that only its user can open. T3 Code refuses a
+code with too few scopes. It does not report one with too many: the scopes in the
+token answer follow the access the adapter asked for, not the code. The adapter
+revokes a token whose scopes differ from that access, but the scopes of the unit
+have to be right in the unit.
 
 Allow list for `tasks`, read once at start. The file and its folder belong to
 root and nobody else can write to them:

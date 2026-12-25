@@ -32,10 +32,12 @@ pub enum RunMode {
 pub struct Common {
     #[arg(long, env = "T3_ORIGIN", help = "Loopback address of T3 Code")]
     pub t3_origin: Origin,
-    #[arg(long, env = "T3_PROGRAM", help = "Path of the t3 command")]
-    pub t3_program: PathBuf,
-    #[arg(long, env = "T3_BASE_DIR", help = "Data folder of T3 Code")]
-    pub t3_base_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "PAIRING_SOCKET",
+        help = "Unix socket of root that gives pairing codes"
+    )]
+    pub pairing_socket: PathBuf,
     #[arg(long, env = "GUARD_SOCKET", help = "Unix socket of the guard")]
     pub guard_socket: PathBuf,
     #[arg(long, env = "GUARD_UID", help = "User the guard runs as")]

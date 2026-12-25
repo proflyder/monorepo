@@ -14,7 +14,9 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
-use crate::auth::{Access, FileTokenStore, OAuthSignIn, PairingCommand, TokenHandle, TokenKeeper};
+use crate::auth::{
+    Access, FileTokenStore, OAuthSignIn, PairingCodes, PairingSocket, TokenHandle, TokenKeeper,
+};
 use crate::clock::SystemClock;
 use crate::config::{Common, Config, RunMode};
 use crate::guard::{GuardSocket, SignalUplink, TaskLink};
@@ -33,10 +35,12 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .context("logging")?;
     let supervisor = Supervisor::new();
     match config.mode {
-        RunMode::Signals { common } => signals(&supervisor, &common).await?,
+        RunMode::Signals { common } => {
+            signals(&supervisor, &common, pairing(&common)).await?;
+        }
         RunMode::Tasks { common, targets } => {
             let allowed = AllowList::read(&targets, ROOT)?;
-            tasks(&supervisor, &common, allowed).await?;
+            tasks(&supervisor, &common, pairing(&common), allowed).await?;
         }
     }
     let token = supervisor.token();
@@ -52,9 +56,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn signals(supervisor: &Supervisor, common: &Common) -> anyhow::Result<()> {
+fn pairing(common: &Common) -> PairingSocket {
+    PairingSocket::new(common.pairing_socket.clone(), ROOT)
+}
+
+pub async fn signals(
+    supervisor: &Supervisor,
+    common: &Common,
+    pairing: impl PairingCodes,
+) -> anyhow::Result<()> {
     let metrics = Metrics::new();
-    let (t3, handle) = base(supervisor, common, Access::ReadOnly, &metrics).await?;
+    let (t3, handle) = base(supervisor, common, pairing, Access::ReadOnly, &metrics).await?;
     let store = SignalStore::open(&common.state_dir.join("signals.db"))?;
     let store = Arc::new(store);
     let clock = Arc::new(SystemClock);
@@ -98,11 +110,12 @@ pub async fn signals(supervisor: &Supervisor, common: &Common) -> anyhow::Result
 pub async fn tasks(
     supervisor: &Supervisor,
     common: &Common,
+    pairing: impl PairingCodes,
     allowed: AllowList,
 ) -> anyhow::Result<()> {
     let metrics = Metrics::new();
     let access = Access::UpTo(allowed.widest_mode());
-    let (t3, _) = base(supervisor, common, access, &metrics).await?;
+    let (t3, _) = base(supervisor, common, pairing, access, &metrics).await?;
     let store = TaskStore::open(&common.state_dir.join("tasks.db"))?;
     let clock = Arc::new(SystemClock);
     let tasks = Arc::new(Tasks::new(t3, store, allowed, clock, metrics.clone()));
@@ -125,6 +138,7 @@ pub async fn tasks(
 async fn base(
     supervisor: &Supervisor,
     common: &Common,
+    pairing: impl PairingCodes,
     access: Access,
     metrics: &Metrics,
 ) -> anyhow::Result<(Arc<T3Client<TokenHandle>>, TokenHandle)> {
@@ -132,7 +146,6 @@ async fn base(
     if let Some(address) = common.metrics_addr {
         serve_metrics(supervisor, address, metrics.clone()).await?;
     }
-    let pairing = PairingCommand::new(common.t3_program.clone(), common.t3_base_dir.clone());
     let sign_in = OAuthSignIn::new(common.t3_origin.clone(), access, pairing)?;
     let store = FileTokenStore::new(common.state_dir.join("token.json"));
     let (keeper, handle) = TokenKeeper::new(sign_in, store, SystemClock, metrics.clone());
