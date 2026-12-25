@@ -4,6 +4,7 @@ internal enum class ConnectOrigin(val reportsFailure: Boolean) {
     USER(reportsFailure = true),
     AUTO_POLICY(reportsFailure = false),
     NETWORK_RESTART(reportsFailure = false),
+    HOLD(reportsFailure = false),
 }
 
 internal interface TunnelLauncher {
@@ -14,7 +15,7 @@ internal interface TunnelLauncher {
 
 internal object ConnectGate {
     fun allows(origin: ConnectOrigin, atHome: Boolean?): Boolean = when (origin) {
-        ConnectOrigin.USER -> true
+        ConnectOrigin.USER, ConnectOrigin.HOLD -> true
         ConnectOrigin.AUTO_POLICY -> atHome == false
         ConnectOrigin.NETWORK_RESTART -> atHome != null
     }

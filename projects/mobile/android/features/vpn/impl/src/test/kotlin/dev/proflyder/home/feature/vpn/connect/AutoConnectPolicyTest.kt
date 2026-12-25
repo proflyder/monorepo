@@ -84,6 +84,18 @@ class AutoConnectPolicyTest {
     }
 
     @Test
+    fun aHoldConnectsAnywhereButNeverOverAManualOff() {
+        val home = away.copy(environment = HomeNetworkState.Home(setOf(1L)), autoConnect = true, held = true, foreground = false)
+        assertEquals(AutoConnectDecision(AutoConnectAction.CONNECT, AutoConnectReason.HELD), AutoConnectPolicy.decide(home))
+        assertEquals(AutoConnectAction.CONNECT, decide(home.copy(environment = HomeNetworkState.Unknown)))
+        assertEquals(AutoConnectAction.NONE, decide(home.copy(active = true)))
+        assertEquals(AutoConnectAction.NONE, decide(home.copy(environment = HomeNetworkState.Offline)))
+        assertEquals(AutoConnectAction.NONE, decide(home.copy(userWish = TunnelWish.DOWN)))
+        assertEquals(AutoConnectAction.NONE, decide(home.copy(permissionGranted = false)))
+        assertEquals(AutoConnectAction.ASK_PERMISSION, decide(home.copy(permissionGranted = false, foreground = true)))
+    }
+
+    @Test
     fun aChoiceLastsOnlyInTheNetworkWhereItWasMade() {
         val choice = UserVpnChoice(TunnelWish.UP, setOf(1L))
         assertEquals(choice, choice.on(HomeNetworkState.Home(setOf(1L))))
