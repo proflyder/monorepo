@@ -34,4 +34,5 @@ and no install command yet. Example of the settings: [windows-node.example.json]
 
 `build.sh` builds the tests on Linux or macOS, `test-windows.sh` runs them on a Windows
 runner under an ordinary account with a space in its name. T3 and the agents are fakes and
-no relay runs.
+no relay runs. That account is in a job that lets no program out, so the tests start `hub.cmd`
+from a job that does, like an ordinary terminal.

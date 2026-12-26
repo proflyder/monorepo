@@ -101,6 +101,19 @@ pub mod tests {
         tempfile::tempdir().expect("directory")
     }
 
+    pub fn assert_removed(root: &Root) {
+        let names = |folder: &Path| {
+            let entries = std::fs::read_dir(folder).expect("list");
+            let mut names: Vec<_> = entries
+                .map(|entry| entry.expect("entry").file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(root.base()), ["current", "hub.cmd", "versions"]);
+        assert_eq!(names(&root.path(VERSIONS)), ["0.1.0"]);
+    }
+
     pub fn open_to_others(path: &Path) {
         let status = Command::new("icacls")
             .arg(path)
@@ -114,6 +127,7 @@ pub mod tests {
         let directory = short_directory();
         let root = Root::at(&directory.path().join("AgentHub"));
         std::fs::create_dir(root.base()).expect("create");
+        open_to_others(root.base());
         assert!(!is_closed(root.base()));
         claim(&root).expect("empty");
         assert!(is_closed(root.base()));

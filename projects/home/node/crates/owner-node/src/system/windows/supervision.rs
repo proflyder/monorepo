@@ -20,7 +20,7 @@ const POLL: Duration = Duration::from_millis(100);
 const REFUSED: i32 = 77;
 
 pub const KEPT_BY_TERMINAL: &str =
-    "this terminal ends its programs when it closes: open an ordinary PowerShell window";
+    "this terminal does not let a program outlive it: open an ordinary PowerShell window";
 
 pub struct Group {
     job: Job,

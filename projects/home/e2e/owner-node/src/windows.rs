@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::LazyLock;
 
 use node_testing::archive::zip;
+use windows_owner::job::{Breakaway, Job};
 
 use crate::{Lab, eventually, prepare, tree};
 
@@ -12,6 +14,12 @@ pub fn packed(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut entries = vec![("t3-1/", None)];
     entries.extend(files.iter().map(|&(name, content)| (name, Some(content))));
     zip(&entries)
+}
+
+pub fn from_a_terminal(command: &mut Command) -> std::io::Result<Child> {
+    static TERMINAL: LazyLock<Job> =
+        LazyLock::new(|| Job::ending_with_its_handle(Breakaway::Allowed).expect("terminal"));
+    TERMINAL.spawn(command)
 }
 
 pub fn end(process: u32) {

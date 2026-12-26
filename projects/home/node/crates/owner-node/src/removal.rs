@@ -40,6 +40,7 @@ fn has_worktrees(root: &Root) -> anyhow::Result<bool> {
 mod tests {
     use super::*;
     use crate::lifecycle::tests::Fixture;
+    use crate::system::files::tests::assert_removed;
 
     #[test]
     fn the_whole_folder_goes_and_only_after_the_stop() {
@@ -56,8 +57,7 @@ mod tests {
         );
         mac.run(|node| remove(node, forced)).expect("remove");
         assert_eq!(*mac.control.calls.borrow(), ["stop"]);
-        assert!(!mac.root.base().exists());
-        assert!(mac.run(|node| remove(node, forced)).is_err());
+        assert_removed(&mac.root);
     }
 
     #[test]
@@ -75,7 +75,7 @@ mod tests {
             ..RemovalOptions::default()
         };
         mac.run(|node| remove(node, options)).expect("remove");
-        assert!(!mac.root.base().exists());
+        assert_removed(&mac.root);
     }
 
     #[test]

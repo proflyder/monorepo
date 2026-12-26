@@ -250,7 +250,12 @@ pub(crate) mod tests {
             use std::os::unix::fs::MetadataExt as _;
             assert_eq!(log.metadata().expect("metadata").mode() & 0o777, 0o600);
         }
-        log.set_len(LARGEST_LOG + 1).expect("grow");
+        drop(log);
+        File::options()
+            .write(true)
+            .open(root.path(LOGS).join("t3.log"))
+            .and_then(|log| log.set_len(LARGEST_LOG + 1))
+            .expect("grow");
         let log = open_log(&root, "t3").expect("again");
         assert_eq!(log.metadata().expect("metadata").len(), 0);
         assert_eq!(std::fs::read_dir(root.path(LOGS)).expect("list").count(), 2);

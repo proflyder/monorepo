@@ -157,16 +157,20 @@ pub fn altered(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<String>> 
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use node_release::version::point_to;
     use node_testing::system::FakeSystem;
 
     use super::*;
     use crate::config::tests::example;
+    use crate::layout::CURRENT;
     use crate::system::files::tests::{open_to_others, short_directory};
 
     pub fn claimed() -> (tempfile::TempDir, Root) {
         let directory = short_directory();
         let root = Root::at(&directory.path().join("AgentHub"));
         claim(&root).expect("claim");
+        let version = "0.1.0".parse().expect("version");
+        point_to(&root.path(CURRENT), version).expect("point");
         (directory, root)
     }
 

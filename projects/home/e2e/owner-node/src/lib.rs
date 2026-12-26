@@ -230,13 +230,13 @@ impl Lab {
     }
 
     pub fn hub_with(&self, arguments: &[&str], input: &str) -> Answer {
-        let mut child = Command::new(self.command())
+        let mut command = Command::new(self.command());
+        command
             .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("hub");
+            .stderr(Stdio::piped());
+        let mut child = machine::from_a_terminal(&mut command).expect("hub");
         let mut stdin = child.stdin.take().expect("stdin");
         let _not_read = stdin.write_all(input.as_bytes());
         drop(stdin);

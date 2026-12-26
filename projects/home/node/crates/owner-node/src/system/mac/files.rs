@@ -95,6 +95,10 @@ pub mod tests {
             .expect("directory")
     }
 
+    pub fn assert_removed(root: &Root) {
+        assert!(!root.base().exists());
+    }
+
     pub fn close(path: &Path) {
         std::fs::set_permissions(path, Permissions::from_mode(0o600)).expect("mode");
     }
