@@ -115,7 +115,7 @@ mod tests {
     use super::*;
     use crate::config::tests::EXAMPLE;
     use crate::host::tests::FakeHost;
-    use crate::layout::{SHELL, VERSIONS};
+    use crate::layout::VERSIONS;
     use crate::plan::tests::GUARD;
 
     fn mac(host: &FakeHost) -> (tempfile::TempDir, Root) {
@@ -220,7 +220,7 @@ mod tests {
         let (directory, root) = mac(&host);
         run(&root, &host).expect("activate");
         std::fs::write(directory.path().join(".zprofile"), "export SECRET=1\n").expect("write");
-        let shell = root.path(SHELL);
+        let shell = root.path(crate::layout::SHELL);
         let mut command = crate::host::clean(
             shell.to_str().expect("text"),
             &["-ilc", "echo \"$PATH:$SECRET\""],

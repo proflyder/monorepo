@@ -36,9 +36,10 @@ use node_release::revocations;
 use node_release::root::Root;
 use node_release::system::System;
 use node_release::version::{Version, linked};
+use rustix::fs::Mode;
 
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
-const SAFE_UMASK: u16 = 0o022;
+const NEW_FILES_WITHOUT: Mode = Mode::WGRP.union(Mode::WOTH);
 
 #[derive(Parser)]
 #[command(about = "Make this Mac a node of the agent hub", version)]
@@ -511,7 +512,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
 }
 
 fn main() -> ExitCode {
-    rustix::process::umask(rustix::fs::Mode::from_raw_mode(SAFE_UMASK));
+    rustix::process::umask(NEW_FILES_WITHOUT);
     match run(Arguments::parse().command) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
