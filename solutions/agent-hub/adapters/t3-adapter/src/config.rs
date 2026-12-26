@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::account::{ADMINISTRATOR, Account, own_account};
+use crate::account::{ADMINISTRATOR, Account};
 use crate::t3::Origin;
 
 #[derive(Debug, Parser)]
@@ -46,7 +46,7 @@ impl Issuer {
     pub fn user(self) -> io::Result<Account> {
         #[cfg(any(target_os = "macos", windows))]
         if self.as_owner {
-            return own_account();
+            return crate::account::own_account();
         }
         Ok(ADMINISTRATOR)
     }
@@ -104,8 +104,8 @@ mod tests {
         assert_eq!(issuer("signals", &[]), Some(ADMINISTRATOR));
         assert_eq!(issuer("tasks", &["--targets=/t"]), Some(ADMINISTRATOR));
         assert_eq!(issuer("tasks", &["--targets=/t", "--as-owner"]), None);
-        let owner =
-            cfg!(any(target_os = "macos", windows)).then(|| own_account().expect("account"));
+        let owner = cfg!(any(target_os = "macos", windows))
+            .then(|| crate::account::own_account().expect("account"));
         assert_eq!(issuer("signals", &["--as-owner"]), owner);
     }
 }

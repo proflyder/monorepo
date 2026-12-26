@@ -511,6 +511,10 @@ impl<S: ByteStream> TestChannel<S> {
     }
 
     pub async fn send(&mut self, request: impl Into<Request>) {
+        self.send_with(request, b"").await;
+    }
+
+    pub async fn send_with(&mut self, request: impl Into<Request>, early: &[u8]) {
         self.last_request += 1;
         let frame = ClientFrame {
             versions: hub_protocol::common::VersionRange::from(CHANNEL_VERSIONS).into(),
@@ -518,7 +522,9 @@ impl<S: ByteStream> TestChannel<S> {
             request: Some(request.into()),
             ..ClientFrame::default()
         };
-        self.send_frame(&frame).await;
+        let mut bytes = frame::encode(&frame).expect("frame");
+        bytes.extend_from_slice(early);
+        self.stream.write_all(&bytes).await.expect("write");
     }
 
     pub async fn send_frame(&mut self, message: &ClientFrame) {

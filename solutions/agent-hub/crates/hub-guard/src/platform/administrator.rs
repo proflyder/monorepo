@@ -1,8 +1,9 @@
 use std::io;
 
 use clap::Args;
-
-use hub_identity::account::{ADMINISTRATOR, Account, own_account};
+#[cfg(any(target_os = "macos", windows))]
+use hub_identity::account::own_account;
+use hub_identity::account::{ADMINISTRATOR, Account};
 use hub_identity::file::Trusted;
 
 #[derive(Clone, Copy, Debug, Args)]

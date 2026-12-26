@@ -90,8 +90,7 @@ async fn no_byte_reaches_the_app_without_a_grant() {
     node.enrol(&assistant()).await;
     let attempt = async |seed: u8, name: &str| {
         let mut channel = node.connect(seed, 50).await;
-        channel.send(open_app(name)).await;
-        channel.stream.write_all(b"secret").await.expect("write");
+        channel.send_with(open_app(name), b"secret").await;
         denied(&channel.receive().await)
     };
     for (seed, name, code) in [
@@ -135,8 +134,7 @@ async fn a_stream_needs_a_log_and_a_running_app() {
     let mut app = node.start_app();
     node.break_log();
     let mut channel = node.connect(phone().seed, 50).await;
-    channel.send(open_app(APP)).await;
-    channel.stream.write_all(b"secret").await.expect("write");
+    channel.send_with(open_app(APP), b"secret").await;
     assert_eq!(
         denied(&channel.receive().await),
         DenyCode::DENY_CODE_AUDIT_UNAVAILABLE
