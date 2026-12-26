@@ -1,11 +1,9 @@
-#![cfg(unix)]
-
 mod support;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 use hub_guard::control::Command;
+use hub_guard::platform::connect;
 use hub_protocol::adapter::guard_to_adapter::Body as FromGuard;
 use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskCall};
 use hub_protocol::channel::guard_frame::Response;
@@ -17,13 +15,13 @@ use hub_protocol::channel::{
 use hub_protocol::common::{SignalKind, VersionRange};
 use hub_protocol::contract::{ADAPTER_VERSIONS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS};
 use hub_protocol::frame;
+use hub_transport::ByteStream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 use support::*;
 
-struct TestAdapter(UnixStream);
+struct TestAdapter(Box<dyn ByteStream>);
 
 impl TestAdapter {
     async fn signals(node: &TestNode) -> Self {
@@ -60,7 +58,7 @@ impl TestAdapter {
 
     async fn connect(node: &TestNode, socket: &str) -> Self {
         let socket = node.directory.path().join(socket);
-        Self(UnixStream::connect(&socket).await.expect("adapter socket"))
+        Self(connect(&socket).await.expect("adapter socket"))
     }
 
     async fn send(&mut self, request_id: u64, frame: AdapterToGuard) {
@@ -190,11 +188,8 @@ async fn a_signal_is_confirmed_only_after_the_relay_has_it() {
 async fn an_adapter_needs_a_version_the_right_mode_and_the_right_account() {
     let node = TestNode::start().await;
     for name in ["tasks.signals.sock", "tasks.tasks.sock"] {
-        let mode = std::fs::metadata(node.directory.path().join(name))
-            .expect("socket")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o660, "{name}");
+        #[cfg(unix)]
+        assert_eq!(mode_of(&node.directory.path().join(name)), 0o660, "{name}");
         let mut silent = TestAdapter::connect(&node, name).await;
         let frame = AdapterToGuard {
             request_id: 1,
@@ -218,10 +213,15 @@ async fn an_adapter_needs_a_version_the_right_mode_and_the_right_account() {
     let mut tasks = TestAdapter::tasks(&node).await;
     tasks.signal(signal(1)).await;
     tasks.expect_refusal().await;
+}
 
-    let foreign = node.uid + 1;
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_adapter_of_another_account_is_refused() {
+    let node = TestNode::start().await;
+    let (own, foreign) = (node.account, another_account(node.account));
     node.config
-        .change(&format!("uid: {}", node.uid), &format!("uid: {foreign}"));
+        .change(&format!("uid: {own}"), &format!("uid: {foreign}"));
     tokio::time::sleep(Duration::from_millis(2500)).await;
     TestAdapter::signals(&node).await.expect_refusal().await;
 }

@@ -1,6 +1,3 @@
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-
 use p256::ecdsa::SigningKey;
 
 use super::*;
@@ -22,7 +19,10 @@ fn client(channel: u8, approval: Option<u8>) -> Client {
     }
 }
 
-fn set_mode(directory: &Path, mode: u32) {
+#[cfg(unix)]
+fn set_mode(directory: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let mode = std::fs::Permissions::from_mode(mode);
     std::fs::set_permissions(directory, mode).expect("mode");
 }
@@ -63,6 +63,7 @@ fn a_key_is_used_once() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn an_addition_that_is_not_stored_does_not_count_and_a_removal_does() {
     let directory = tempfile::tempdir().expect("directory");

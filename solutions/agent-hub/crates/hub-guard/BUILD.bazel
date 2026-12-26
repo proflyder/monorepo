@@ -4,6 +4,11 @@ load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
 
 package(default_visibility = ["//visibility:public"])
 
+WINDOWS_STRIP = select({
+    "@platforms//os:windows": ["-C", "strip=symbols"],
+    "//conditions:default": [],
+})
+
 PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
@@ -31,11 +36,7 @@ DEPS = [
     "@crates//:zeroize",
 ] + select({
     "@platforms//os:linux": ["@crates//:rustix"],
-    "@platforms//os:macos": [
-        "@crates//:libc",
-        "@crates//:rustix",
-    ],
-    "@platforms//os:windows": ["@crates//:windows-link"],
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
     "//conditions:default": ["@crates//:libc"],
 })
 
@@ -63,6 +64,7 @@ rust_binary(
     rustc_flags = ["-C", "strip=symbols"],
     version = PACKAGE_VERSION,
     deps = [
+        "//packages/rust/home-runtime:home_runtime",
         "//packages/rust/home-telemetry:home_telemetry",
         ":hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -88,6 +90,7 @@ rust_test(
     crate = ":hub_guard",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     version = PACKAGE_VERSION,
     deps = DEPS + [
         "@crates//:p256",
@@ -105,6 +108,7 @@ rust_test(
     crate_root = "tests/adapter.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -126,6 +130,7 @@ rust_test(
     crate_root = "tests/chain.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -150,6 +155,7 @@ rust_test(
     crate_root = "tests/control.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -171,6 +177,7 @@ rust_test(
     crate_root = "tests/enrolment.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -192,6 +199,7 @@ rust_test(
     crate_root = "tests/grants.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -213,6 +221,7 @@ rust_test(
     crate_root = "tests/protocol.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -235,6 +244,7 @@ rust_test(
     crate_root = "tests/streams.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         "//solutions/agent-hub/crates/hub-guard:hub_guard",
         "//solutions/agent-hub/crates/hub-identity:hub_identity",
@@ -284,4 +294,33 @@ rust_clippy_test(
         ":protocol_tests",
         ":streams_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":adapter_tests",
+    ":chain_tests",
+    ":control_tests",
+    ":enrolment_tests",
+    ":grants_tests",
+    ":hub-guard",
+    ":hub_guard",
+    ":protocol_tests",
+    ":streams_tests",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

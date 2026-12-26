@@ -34,7 +34,6 @@ jiff = { workspace = true }
 prometheus-client = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -43,9 +42,16 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-owner = { path = "../../../../packages/rust/windows-owner" }
+
 [dev-dependencies]
 futures-util = { workspace = true }
 hub-testing = { path = "../../crates/hub-testing" }
+hub-transport = { path = "../../crates/hub-transport" }
 rand = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

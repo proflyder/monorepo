@@ -21,6 +21,9 @@ zeroize = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-owner = { path = "../../../../packages/rust/windows-owner" }
+
 [dev-dependencies]
 hub-testing = { path = "../hub-testing" }
 tempfile = { workspace = true }

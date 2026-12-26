@@ -2,13 +2,12 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
 };
 use windows::Win32::Networking::WinSock::AF_INET;
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -17,6 +16,8 @@ use windows::core::PWSTR;
 
 use super::error::failure;
 use super::handle::{opened, owned, raw};
+use super::security::sid;
+use crate::sid::Sid;
 use crate::tcp::{TcpRow, client_process};
 
 const MAX_PATH_UNITS: usize = 32 * 1024;
@@ -25,7 +26,7 @@ const TABLE_RESERVE: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
-    pub user_sid: String,
+    pub user_sid: Sid,
     pub image_path: String,
 }
 
@@ -40,7 +41,7 @@ pub fn at_the_other_end(client: SocketAddr, listener: SocketAddr) -> Option<Proc
     (client_process(&tcp_rows()?, client, listener) == Some(id)).then_some(found)
 }
 
-pub fn own_sid() -> io::Result<String> {
+pub fn own_sid() -> io::Result<Sid> {
     // SAFETY: the pseudo handle of the current process is always valid.
     process_sid(unsafe { GetCurrentProcess() })
 }
@@ -115,17 +116,17 @@ fn image_path(process: &OwnedHandle) -> Option<String> {
     String::from_utf16(path.get(..length as usize)?).ok()
 }
 
-fn user_sid(process: &impl AsRawHandle) -> io::Result<String> {
+fn user_sid(process: &impl AsRawHandle) -> io::Result<Sid> {
     process_sid(raw(process))
 }
 
-fn process_sid(process: HANDLE) -> io::Result<String> {
+fn process_sid(process: HANDLE) -> io::Result<Sid> {
     // SAFETY: the handle is open and the call stores a new handle.
     let token = opened(|token| unsafe { OpenProcessToken(process, TOKEN_QUERY, token) })?;
     token_user(&token)
 }
 
-pub(super) fn token_user(token: &OwnedHandle) -> io::Result<String> {
+pub(super) fn token_user(token: &OwnedHandle) -> io::Result<Sid> {
     let mut buffer = [0_u64; 32];
     let mut length = 0;
     // SAFETY: the pointer and the length describe the live buffer, which is aligned for the structure.
@@ -140,16 +141,5 @@ pub(super) fn token_user(token: &OwnedHandle) -> io::Result<String> {
     }
     .map_err(|error| failure(&error))?;
     // SAFETY: the call succeeded, so the buffer starts with this structure and holds the identifier it points to.
-    unsafe { sid_text((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
-}
-
-pub(super) unsafe fn sid_text(sid: PSID) -> io::Result<String> {
-    let mut text = PWSTR::null();
-    // SAFETY: the caller passes a valid identifier and the result goes to a live local.
-    unsafe { ConvertSidToStringSidW(sid, &raw mut text) }.map_err(|error| failure(&error))?;
-    // SAFETY: the call succeeded, so the text ends with a zero.
-    let copied = unsafe { text.to_string() };
-    // SAFETY: Windows allocated the text for this call and nothing uses it any more.
-    unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
-    copied.map_err(io::Error::other)
+    unsafe { sid((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
 }

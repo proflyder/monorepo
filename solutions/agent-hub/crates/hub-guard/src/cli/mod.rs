@@ -212,7 +212,7 @@ fn join(state: &State) -> anyhow::Result<()> {
 fn check_config(path: PathBuf, administrator: Administrator) -> anyhow::Result<()> {
     let config = ConfigFile {
         path,
-        owner: administrator.trusted(),
+        owner: administrator.trusted()?,
     }
     .read()?;
     println!(

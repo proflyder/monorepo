@@ -1,17 +1,18 @@
 use std::io;
 use std::path::Path;
 
+use hub_identity::account::Account;
 use hub_transport::ByteStream;
 
 pub struct LocalStream {
     pub stream: Box<dyn ByteStream>,
-    pub user: u32,
+    pub user: Account,
 }
 
 #[cfg(unix)]
-pub use unix::{LocalListener, connect, remove};
-#[cfg(not(unix))]
-pub use unsupported::{LocalListener, connect, remove};
+pub use unix::{Caller, LocalListener, connect, remove};
+#[cfg(windows)]
+pub use windows::{Caller, LocalListener, connect, remove};
 
 #[cfg(unix)]
 mod unix {
@@ -20,10 +21,23 @@ mod unix {
 
     use tokio::net::{UnixListener, UnixStream};
 
-    use super::{ByteStream, LocalStream, Path, io};
+    use super::{Account, ByteStream, LocalStream, Path, io};
 
     const PRIVATE_MODE: u32 = 0o600;
     const GROUP_MODE: u32 = 0o660;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Caller {
+        pub user: Account,
+        pub group: u32,
+    }
+
+    impl Caller {
+        #[must_use]
+        pub fn is(self, user: Account) -> bool {
+            self.user == user
+        }
+    }
 
     #[derive(Debug)]
     pub struct LocalListener(UnixListener);
@@ -33,8 +47,8 @@ mod unix {
             Self::bind(path, None, PRIVATE_MODE)
         }
 
-        pub fn for_group(path: &Path, group: u32) -> io::Result<Self> {
-            Self::bind(path, Some(group), GROUP_MODE)
+        pub fn for_caller(path: &Path, caller: Caller) -> io::Result<Self> {
+            Self::bind(path, Some(caller.group), GROUP_MODE)
         }
 
         fn bind(path: &Path, group: Option<u32>, mode: u32) -> io::Result<Self> {
@@ -71,32 +85,47 @@ mod unix {
     }
 }
 
-#[cfg(not(unix))]
-mod unsupported {
-    use super::{ByteStream, LocalStream, Path, io};
+#[cfg(windows)]
+mod windows {
+    use hub_identity::account::own_account;
+    use windows_owner::endpoint;
+
+    use super::{Account, ByteStream, LocalStream, Path, io};
+
+    pub use windows_owner::endpoint::remove;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Caller;
+
+    impl Caller {
+        #[must_use]
+        pub fn is(self, user: Account) -> bool {
+            own_account().is_ok_and(|own| own == user)
+        }
+    }
 
     #[derive(Debug)]
-    pub enum LocalListener {}
+    pub struct LocalListener(endpoint::Listener);
 
     impl LocalListener {
-        pub fn private(_path: &Path) -> io::Result<Self> {
-            Err(io::ErrorKind::Unsupported.into())
+        pub fn private(path: &Path) -> io::Result<Self> {
+            endpoint::Listener::bind(path).map(Self)
         }
 
-        pub fn for_group(_path: &Path, _group: u32) -> io::Result<Self> {
-            Err(io::ErrorKind::Unsupported.into())
+        pub fn for_caller(path: &Path, _caller: Caller) -> io::Result<Self> {
+            Self::private(path)
         }
 
         pub async fn accept(&self) -> io::Result<LocalStream> {
-            match *self {}
+            let (stream, user) = self.0.accept().await?;
+            Ok(LocalStream {
+                stream: Box::new(stream),
+                user,
+            })
         }
     }
 
-    pub fn remove(_path: &Path) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    pub async fn connect(_path: &Path) -> io::Result<Box<dyn ByteStream>> {
-        Err(io::ErrorKind::Unsupported.into())
+    pub async fn connect(path: &Path) -> io::Result<Box<dyn ByteStream>> {
+        Ok(Box::new(endpoint::connect(path, own_account()?).await?))
     }
 }

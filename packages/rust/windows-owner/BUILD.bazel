@@ -7,6 +7,7 @@ WINDOWS = ["@platforms//os:windows"]
 
 DEPS = select({
     "@platforms//os:windows": [
+        "@crates//:getrandom",
         "@crates//:thiserror",
         "@crates//:tokio",
         "@crates//:windows",

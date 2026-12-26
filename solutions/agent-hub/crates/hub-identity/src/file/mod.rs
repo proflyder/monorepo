@@ -3,14 +3,16 @@ mod unix;
 #[cfg(unix)]
 use unix as system;
 
-#[cfg(not(unix))]
-mod unsupported;
-#[cfg(not(unix))]
-use unsupported as system;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as system;
 
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+
+use crate::account::Account;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
@@ -36,7 +38,6 @@ impl FileError {
         }
     }
 
-    #[cfg(unix)]
     fn insecure(path: &Path, reason: &'static str) -> Self {
         Self::Insecure {
             path: path.to_owned(),
@@ -48,7 +49,7 @@ impl FileError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trusted {
     Administrator,
-    User(u32),
+    User(Account),
 }
 
 pub fn read_private(path: &Path, limit: u64) -> Result<Vec<u8>, FileError> {

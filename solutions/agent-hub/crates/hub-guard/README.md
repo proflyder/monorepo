@@ -90,9 +90,10 @@ writable for others closes all access until it is repaired. Changes of
 
 ## Administration
 
-The commands talk to the control socket (mode 0600). The guard answers root only.
-`--as-owner` of `serve` and `check-config`, only in builds for macOS, puts the user of the
-process in the place of root here, for the configuration file and for the revocation list.
+The commands talk to the control socket (mode 0600). The guard answers root only,
+on Windows SYSTEM only. `--as-owner` of `serve` and `check-config`, only in builds for macOS
+and Windows, puts the user of the process in the place of root here, for the configuration
+file and for the revocation list.
 
 ```bash
 hub-guard status
@@ -211,6 +212,7 @@ revoke, and within 2 seconds after a change of the file.
 - `Access` serialises everything that opens or ends a grant with one mutex.
 - `clients.json` has a format number, and an unknown field is an error. A new field
   needs a new number, and a rollback needs a version that reads it.
-- `platform/` holds the clock, local sockets and the notify message. It is the only
-  place with `unsafe` and the only one that differs between systems. The guard
-  builds for Windows, but there protected files and local sockets return an error.
+- `platform/` holds the clock, local sockets and the notify message. What Windows needs for
+  them is in `packages/rust/windows-owner`. There a socket path is a private file with the
+  random name of a pipe, and an adapter is always the user of the guard: its configuration
+  has no `uid` and `gid`.

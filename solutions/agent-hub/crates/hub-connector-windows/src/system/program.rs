@@ -91,7 +91,7 @@ fn agent(
 ) -> Result<Agent<TcpDialers>, Failure> {
     let owner = ProcessOwnerCheck {
         lookup: SystemProcesses,
-        user_sid: own_sid()?,
+        user_sid: own_sid()?.to_string(),
         programs: Programs::new(directory),
     };
     let channels = toolkit.channels.clone();

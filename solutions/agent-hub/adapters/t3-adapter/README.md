@@ -28,8 +28,8 @@ socket systemd starts, per connection, with standard output on the socket:
 - `signals`: `t3 auth pairing create --json --ttl 2m --scope orchestration:read`
 - `tasks`: the same with `--scope orchestration:operate` added
 
-The listener must be root; `signals --as-owner`, only in builds for macOS, expects the
-user of the adapter instead. With `Accept=yes` the peer credentials are those of
+The listener must be root; `signals --as-owner`, only in builds for macOS and
+Windows, expects the user of the adapter instead. With `Accept=yes` the peer credentials are those of
 PID 1, which opened the socket, and not of the user the service runs as.
 
 Each mode needs its own socket that only its user can open. T3 Code refuses a

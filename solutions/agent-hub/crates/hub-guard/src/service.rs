@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use home_runtime::Supervisor;
+use hub_identity::account::Account;
 use hub_identity::attestation::AttestationVerifier;
 use hub_identity::entropy::Entropy;
 use hub_identity::file::{
@@ -69,7 +70,7 @@ pub struct Settings {
     pub state: PathBuf,
     pub control_socket: PathBuf,
     pub adapters: PathBuf,
-    pub administrator: u32,
+    pub administrator: Account,
     pub metrics_listen: Option<SocketAddr>,
 }
 

@@ -1,25 +1,35 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 
 use rustix::fs::OFlags;
 
+use super::denied;
+use crate::account::{Account, own_account};
+
 const FOR_OTHERS: u32 = 0o077;
 const WRITABLE_BY_OTHERS: u32 = 0o022;
 
-pub fn read_private(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub fn private_folder(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    let folder = path.symlink_metadata()?;
+    if folder.is_dir() && folder.uid() == own_account()? && folder.mode() & FOR_OTHERS == 0 {
+        Ok(())
+    } else {
+        Err(denied("it must be a folder only this user can open"))
+    }
+}
+
+pub fn open_private(path: &Path) -> io::Result<File> {
     let (file, mode, _) = open_regular(path)?;
     if mode & FOR_OTHERS != 0 {
         return Err(denied("a private file is open to other accounts"));
     }
-    read_limited(file, limit)
+    Ok(file)
 }
 
-pub fn read_owned_by(path: &Path, owner: u32, limit: u64) -> io::Result<Vec<u8>> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| denied("the file has no parent directory"))?;
+pub fn open_owned_by(path: &Path, folder: &Path, owner: Account) -> io::Result<File> {
     let folder = fs::metadata(folder)?;
     let (file, mode, uid) = open_regular(path)?;
     let trusted = |uid: u32, mode: u32| uid == owner && mode & WRITABLE_BY_OTHERS == 0;
@@ -28,30 +38,19 @@ pub fn read_owned_by(path: &Path, owner: u32, limit: u64) -> io::Result<Vec<u8>>
             "the file or its directory can be changed by an account other than its owner",
         ));
     }
-    read_limited(file, limit)
+    Ok(file)
 }
 
-pub fn replace_private(path: &Path, content: &[u8]) -> io::Result<()> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| denied("the file has no parent directory"))?;
-    let temporary = folder.join(format!(".{}.tmp", hex::encode(crate::random::bytes::<8>())));
-    let written = write_new(&temporary, content).and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written?;
-    File::open(folder)?.sync_all()
-}
-
-fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
+pub fn create_private(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)?;
-    file.write_all(content)?;
-    file.sync_all()
+        .open(path)
+}
+
+pub fn sync_folder(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 fn open_regular(path: &Path) -> io::Result<(File, u32, u32)> {
@@ -68,26 +67,12 @@ fn open_regular(path: &Path) -> io::Result<(File, u32, u32)> {
     Ok((file, metadata.mode(), metadata.uid()))
 }
 
-fn read_limited(file: File, limit: u64) -> io::Result<Vec<u8>> {
-    let mut content = Vec::new();
-    file.take(limit + 1).read_to_end(&mut content)?;
-    if content.len() as u64 > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the file is larger than its limit",
-        ));
-    }
-    Ok(content)
-}
-
-fn denied(reason: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, reason)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
 
+    use super::super::{read_owned_by, read_private, replace_private};
     use super::*;
 
     fn set_mode(path: &Path, mode: u32) {
@@ -138,5 +123,15 @@ mod tests {
         set_mode(&path, 0o644);
         set_mode(folder.path(), 0o777);
         assert!(read_owned_by(&path, owner, 100).is_err());
+    }
+
+    #[test]
+    fn a_folder_others_can_open_is_refused() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("state/signals");
+        private_folder(&path).expect("created");
+        private_folder(&path).expect("reused");
+        set_mode(&path, 0o750);
+        assert!(private_folder(&path).is_err());
     }
 }

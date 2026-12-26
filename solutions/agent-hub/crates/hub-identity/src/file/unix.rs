@@ -6,6 +6,7 @@ use std::path::Path;
 use rustix::fs::OFlags;
 
 use super::{FileError, Trusted};
+use crate::account::ADMINISTRATOR;
 
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
@@ -13,7 +14,6 @@ const OTHERS_ANY: u32 = 0o077;
 const OTHERS_WRITE: u32 = 0o022;
 const GROUP_WRITE: u32 = 0o020;
 const WORLD_WRITE: u32 = 0o002;
-const ADMINISTRATOR_UID: u32 = 0;
 
 pub fn open_private(path: &Path) -> Result<File, FileError> {
     let file = open(path, OpenOptions::new().read(true))?;
@@ -36,7 +36,7 @@ pub fn open_append(path: &Path) -> Result<File, FileError> {
 
 pub fn open_trusted(path: &Path, owner: Trusted) -> Result<File, FileError> {
     let owner = match owner {
-        Trusted::Administrator => ADMINISTRATOR_UID,
+        Trusted::Administrator => ADMINISTRATOR,
         Trusted::User(uid) => uid,
     };
     let parent = path.parent().unwrap_or(path);
@@ -69,7 +69,7 @@ pub fn check_shared_directory(path: &Path) -> Result<(), FileError> {
     if !metadata.is_dir() {
         return Err(FileError::insecure(path, "not a directory"));
     }
-    if metadata.uid() != ADMINISTRATOR_UID {
+    if metadata.uid() != ADMINISTRATOR {
         check_owner(path, &metadata, rustix::process::geteuid().as_raw())?;
     }
     if metadata.mode() & WORLD_WRITE != 0 {

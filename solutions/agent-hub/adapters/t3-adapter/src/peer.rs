@@ -1,6 +1,11 @@
 use std::path::Path;
 
-use tokio::net::UnixStream;
+use crate::account::Account;
+
+#[cfg(unix)]
+pub use tokio::net::UnixStream as LocalStream;
+#[cfg(windows)]
+pub use tokio::net::windows::named_pipe::NamedPipeClient as LocalStream;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PeerError {
@@ -10,30 +15,42 @@ pub enum PeerError {
     Stranger,
 }
 
-pub async fn connect(path: &Path, owner: u32) -> Result<UnixStream, PeerError> {
-    let stream = UnixStream::connect(path).await?;
+#[cfg(unix)]
+pub async fn connect(path: &Path, owner: Account) -> Result<LocalStream, PeerError> {
+    let stream = LocalStream::connect(path).await?;
     if stream.peer_cred()?.uid() != owner {
         return Err(PeerError::Stranger);
     }
     Ok(stream)
 }
 
+#[cfg(windows)]
+pub async fn connect(path: &Path, owner: Account) -> Result<LocalStream, PeerError> {
+    windows_owner::endpoint::connect(path, owner)
+        .await
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::PermissionDenied => PeerError::Stranger,
+            _ => PeerError::Io(error),
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use tokio::net::UnixListener;
+    use hub_testing::{LocalListener, PrivateDirectory};
 
     use super::*;
+    use crate::account::{ADMINISTRATOR, own_account};
 
     #[tokio::test]
     async fn only_the_expected_user_may_listen() {
-        let folder = tempfile::tempdir().expect("folder");
+        let folder = PrivateDirectory::new();
         let path = folder.path().join("socket");
-        assert!(matches!(connect(&path, 0).await, Err(PeerError::Io(_))));
-        let _listener = UnixListener::bind(&path).expect("socket");
-        let user = rustix::process::geteuid().as_raw();
-        assert!(connect(&path, user).await.is_ok());
+        let missing = connect(&path, ADMINISTRATOR).await;
+        assert!(matches!(missing, Err(PeerError::Io(_))));
+        let _listener = LocalListener::private(&path).expect("socket");
+        assert!(connect(&path, own_account().expect("own")).await.is_ok());
         assert!(matches!(
-            connect(&path, user + 1).await,
+            connect(&path, ADMINISTRATOR).await,
             Err(PeerError::Stranger)
         ));
     }

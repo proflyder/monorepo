@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hub_identity::account::Account;
 use hub_protocol::key::{AppId, ClientId};
 use hub_transport::ByteStream;
 use tokio::io::{BufReader, ReadHalf, WriteHalf, split};
@@ -23,7 +24,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 pub struct ControlServer {
     pub access: Arc<Access>,
     pub config: Arc<LiveConfig>,
-    pub administrator: u32,
+    pub administrator: Account,
 }
 
 struct Conversation {
@@ -65,7 +66,7 @@ impl ControlServer {
                 }
                 Ok(local) => {
                     tracing::warn!(
-                        user = local.user,
+                        user = %local.user,
                         "a foreign account called the control socket"
                     );
                 }

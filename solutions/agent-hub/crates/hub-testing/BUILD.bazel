@@ -16,6 +16,7 @@ DEPS = [
     "@crates//:p256",
     "@crates//:serde_json",
     "@crates//:sha2",
+    "@crates//:tempfile",
     "@crates//:tokio",
 ]
 
@@ -96,4 +97,24 @@ rust_clippy_test(
         ":contract_tests",
         ":fakes_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":hub_testing",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

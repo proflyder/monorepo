@@ -4,6 +4,11 @@ load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
 
 package(default_visibility = ["//visibility:public"])
 
+WINDOWS_STRIP = select({
+    "@platforms//os:windows": ["-C", "strip=symbols"],
+    "//conditions:default": [],
+})
+
 PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
@@ -26,7 +31,6 @@ DEPS = [
     "@crates//:prometheus-client",
     "@crates//:reqwest",
     "@crates//:rusqlite",
-    "@crates//:rustix",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:sha2",
@@ -34,10 +38,15 @@ DEPS = [
     "@crates//:tokio",
     "@crates//:tokio-util",
     "@crates//:tracing",
-]
+] + select({
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "//conditions:default": ["@crates//:rustix"],
+})
 
 SUPPORT_DEPS = DEPS + [
     ":t3_adapter",
+    "//solutions/agent-hub/crates/hub-testing:hub_testing",
+    "//solutions/agent-hub/crates/hub-transport:hub_transport",
     "@crates//:futures-util",
     "@crates//:tempfile",
 ]
@@ -75,6 +84,7 @@ rust_test(
     crate = ":t3_adapter",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = DEPS + [
         "//solutions/agent-hub/crates/hub-testing:hub_testing",
         "@crates//:rand",
@@ -89,6 +99,7 @@ rust_test(
     crate_root = "tests/signals.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = SUPPORT_DEPS,
 )
 
@@ -99,6 +110,7 @@ rust_test(
     crate_root = "tests/tasks.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = SUPPORT_DEPS,
 )
 
@@ -130,4 +142,28 @@ rust_clippy_test(
         ":tasks_tests",
         ":unit_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":signals_tests",
+    ":t3-adapter",
+    ":t3_adapter",
+    ":tasks_tests",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

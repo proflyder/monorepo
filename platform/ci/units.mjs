@@ -320,6 +320,37 @@ export const config = {
       },
     },
     {
+      id: "agent-hub-windows",
+      platform: "native",
+      title: "solutions/agent-hub (guard and adapter on Windows)",
+      paths: [
+        "solutions/agent-hub/windows/**",
+        "solutions/agent-hub/adapters/**",
+        "solutions/agent-hub/crates/**",
+        "packages/rust/windows-owner/**",
+        "platform/bazel/windows/**",
+        "platform/bazel/zig/**",
+        "MODULE.bazel",
+      ],
+      bazel: {
+        roots: [
+          "//solutions/agent-hub/adapters/t3-adapter",
+          "//solutions/agent-hub/crates/hub-guard",
+          "//solutions/agent-hub/crates/hub-identity",
+        ],
+      },
+      native: {
+        workdir: "solutions/agent-hub/windows",
+        kind: "script",
+        test: "./run-tests.sh",
+        windows_test: "./test-windows.sh",
+        build: "./build.sh",
+        artifacts: ["out/hub-guard.exe", "out/t3-adapter.exe", "out/tests.tar.gz"],
+        checksums: "out/SHA256SUMS",
+        publish: false,
+      },
+    },
+    {
       id: "code-index",
       platform: "bazel",
       title: "solutions/code-index (Rust code search index)",

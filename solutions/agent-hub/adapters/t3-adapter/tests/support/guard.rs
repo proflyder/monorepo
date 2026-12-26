@@ -6,25 +6,26 @@ use hub_protocol::channel::__buffa::oneof::{task_request, task_response};
 use hub_protocol::channel::TaskRequest;
 use hub_protocol::common::{SignalAck, VersionRange};
 use hub_protocol::frame;
+use hub_testing::LocalListener;
+use hub_transport::ByteStream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{UnixListener, UnixStream};
 
 use super::PATIENCE;
 
-pub struct FakeGuard(UnixListener);
+pub struct FakeGuard(LocalListener);
 
 impl FakeGuard {
     pub fn bind(path: &Path) -> Self {
-        Self(UnixListener::bind(path).expect("socket"))
+        Self(LocalListener::private(path).expect("socket"))
     }
 
     pub async fn accept(&self) -> GuardSide {
-        let (stream, _) = tokio::time::timeout(PATIENCE, self.0.accept())
+        let local = tokio::time::timeout(PATIENCE, self.0.accept())
             .await
             .expect("the adapter connects")
             .expect("accept");
         GuardSide {
-            stream,
+            stream: local.stream,
             versions: Some((2, 2)),
             requests: 0,
         }
@@ -32,7 +33,7 @@ impl FakeGuard {
 }
 
 pub struct GuardSide {
-    pub stream: UnixStream,
+    pub stream: Box<dyn ByteStream>,
     pub versions: Option<(u32, u32)>,
     requests: u64,
 }

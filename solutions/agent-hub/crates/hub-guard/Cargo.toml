@@ -47,11 +47,8 @@ rustix = { workspace = true }
 [target.'cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))'.dependencies]
 libc = { workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-rustix = { workspace = true, features = ["process"] }
-
 [target.'cfg(windows)'.dependencies]
-windows-link = { workspace = true }
+windows-owner = { path = "../../../../packages/rust/windows-owner" }
 
 [dev-dependencies]
 hub-relay = { path = "../hub-relay" }

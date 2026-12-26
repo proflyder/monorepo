@@ -93,6 +93,13 @@ pub async fn shutdown_signal() {
     }
 }
 
+#[cfg(windows)]
+pub async fn shutdown_signal() {
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::error!(%error, "cannot install a Ctrl+C handler");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

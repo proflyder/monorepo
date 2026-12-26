@@ -67,10 +67,8 @@ impl NodeLock {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
     use super::*;
 
     #[test]
@@ -95,12 +93,15 @@ mod tests {
         assert!(NodeLock::load(path).is_locked());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_lock_that_cannot_be_stored_holds_and_is_stored_later() {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("locked");
         let lock = NodeLock::load(path.clone());
         let set_mode = |mode| {
+            use std::os::unix::fs::PermissionsExt as _;
+
             std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(mode))
                 .expect("mode");
         };
