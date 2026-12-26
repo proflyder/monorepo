@@ -4,7 +4,6 @@ import dev.proflyder.home.core.network.RouteCondition
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.core.settings.SealedPreferences
 import dev.proflyder.home.feature.vpn.connect.AutoConnectCoordinator
-import dev.proflyder.home.feature.vpn.connect.TunnelHold
 import dev.proflyder.home.feature.vpn.connect.VpnRouteCondition
 import dev.proflyder.home.feature.vpn.data.DataStoreVpnSettingsStore
 import dev.proflyder.home.feature.vpn.data.RemoteVpnProfiles
@@ -47,9 +46,6 @@ abstract class VpnBindings {
 
     @Binds
     internal abstract fun controller(impl: ChainVpnController): VpnController
-
-    @Binds
-    internal abstract fun hold(impl: TunnelHold): VpnHold
 
     @Binds
     internal abstract fun launcher(impl: ChainVpnController): TunnelLauncher

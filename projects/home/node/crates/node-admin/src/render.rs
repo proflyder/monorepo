@@ -282,7 +282,7 @@ fn instance_files(config: &NodeConfig, instance: Instance, users: Accounts) -> V
         files.push(Rendered::text(
             "/etc/node/adapter/assistant.json",
             Access::Group(instance.user()),
-            pretty(&json!({"targets": config.assistant.targets})),
+            pretty(&json!({"clients": config.assistant.targets})),
         ));
     }
     let agents = config.agents_of(instance);
@@ -320,15 +320,11 @@ fn guard_config(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> V
         .iter()
         .map(|&instance| {
             let Account { uid, gid } = users.of(instance);
-            let limits: Map<String, Value> = instance
-                .max_durations()
-                .iter()
-                .map(|&(role, seconds)| (role.to_owned(), seconds.into()))
-                .collect();
             let mut app = json!({
                 "adapter": {"uid": uid, "gid": gid, "modes": [instance.adapter_mode()]},
-                "max_duration_s": limits,
             });
+            let (key, terms) = instance.terms();
+            app[key] = terms;
             if instance == Instance::Owner {
                 app["connect"] = format!("unix:{}", instance.door()).into();
             }
@@ -768,11 +764,12 @@ pub(crate) mod tests {
     #[test]
     fn only_the_assistant_has_a_list_of_targets() {
         let mut config = example();
-        let target = json!({"project": "p-1", "provider": "claude", "model": "m", "mode": "auto-accept-edits"});
+        let client = "a".repeat(32);
+        let rules = json!({"targets": {"home": {}}});
         config
             .assistant
             .targets
-            .insert("home".to_owned(), target.clone());
+            .insert(client.clone(), rules.clone());
         let lists: Vec<_> = files(&config, USERS, &Instance::ALL)
             .into_iter()
             .filter(|file| file.path.starts_with("/etc/node/adapter/"))
@@ -784,7 +781,7 @@ pub(crate) mod tests {
             panic!("no text");
         };
         let written: Value = serde_json::from_str(text).expect("list");
-        assert_eq!(written, json!({"targets": {"home": target}}));
+        assert_eq!(written, json!({"clients": {client: rules}}));
     }
 
     #[test]

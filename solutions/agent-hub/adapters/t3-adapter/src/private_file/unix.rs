@@ -30,12 +30,20 @@ pub fn open_private(path: &Path) -> io::Result<File> {
 }
 
 pub fn open_owned_by(path: &Path, folder: &Path, owner: Account) -> io::Result<File> {
+    open_trusted(path, folder, owner, WRITABLE_BY_OTHERS)
+}
+
+pub fn open_private_of(path: &Path, folder: &Path, owner: Account) -> io::Result<File> {
+    open_trusted(path, folder, owner, FOR_OTHERS)
+}
+
+fn open_trusted(path: &Path, folder: &Path, owner: Account, forbidden: u32) -> io::Result<File> {
     let folder = fs::metadata(folder)?;
     let (file, mode, uid) = open_regular(path)?;
-    let trusted = |uid: u32, mode: u32| uid == owner && mode & WRITABLE_BY_OTHERS == 0;
+    let trusted = |uid: u32, mode: u32| uid == owner && mode & forbidden == 0;
     if !trusted(uid, mode) || !trusted(folder.uid(), folder.mode()) {
         return Err(denied(
-            "the file or its directory can be changed by an account other than its owner",
+            "the file or its directory is open to an account other than its owner",
         ));
     }
     Ok(file)

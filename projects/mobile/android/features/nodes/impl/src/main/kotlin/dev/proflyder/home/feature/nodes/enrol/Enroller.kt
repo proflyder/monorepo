@@ -196,7 +196,7 @@ internal class Enroller(
     private companion object {
         const val TAG = "Enroller"
         const val SHORT_ID = 8
-        val LOST = setOf(HubFailure.UNREACHABLE, HubFailure.TIMED_OUT, HubFailure.CLOSED, HubFailure.HANDSHAKE)
+        val LOST = setOf(HubFailure.UNREACHABLE, HubFailure.TIMED_OUT, HubFailure.CLOSED, HubFailure.HANDSHAKE, HubFailure.NODE_OFFLINE)
     }
 }
 

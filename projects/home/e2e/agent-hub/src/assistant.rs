@@ -5,20 +5,37 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use home_runtime::Supervisor;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use t3_adapter::app;
 use t3_adapter::auth::PairingSocket;
 use t3_adapter::config::Common;
-use t3_adapter::tasks::AllowList;
+use t3_adapter::private_file::{private_folder, replace_private};
+use t3_adapter::tasks::RulesFile;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, UnixListener};
 
+use crate::client::Device;
 use crate::{PATIENCE, eventually};
 
 const TIME: &str = "2026-01-01T00:00:00.000Z";
-const TARGETS: &[u8] = br#"{"targets":{"home":{"project":"p-1","provider":"claude","model":"m",
-    "effort":{"option":"effort","value":"low"},"mode":"auto-accept-edits"}}}"#;
+const MODE: &str = "auto-accept-edits";
+
+fn targets(clients: &[(&Device, &[&str])]) -> Vec<u8> {
+    let target = |alias: &&str| {
+        let target = json!({
+            "project": "p-1", "mode": MODE,
+            "agents": [{ "provider": "claudeAgent", "model": "m" }],
+        });
+        ((*alias).to_owned(), target)
+    };
+    let clients = clients.iter().map(|(device, aliases)| {
+        let targets: Map<_, _> = aliases.iter().map(target).collect();
+        (device.id().to_string(), json!({ "targets": targets }))
+    });
+    let clients: Map<_, _> = clients.collect();
+    json!({ "clients": clients }).to_string().into_bytes()
+}
 
 #[derive(Default)]
 struct World {
@@ -46,7 +63,11 @@ fn locked(world: &SharedWorld) -> MutexGuard<'_, World> {
 }
 
 impl TestAdapter {
-    pub async fn start(guard_folder: &Path, guard_user: u32) -> Self {
+    pub async fn start(
+        guard_folder: &Path,
+        guard_user: u32,
+        clients: &[(&Device, &[&str])],
+    ) -> Self {
         let world = SharedWorld::default();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
         let origin = format!("http://{}", listener.local_addr().expect("address"));
@@ -76,8 +97,12 @@ impl TestAdapter {
             metrics_addr: None,
         };
         let pairing = pairing(common.pairing_socket.clone());
-        let allowed = AllowList::parse(TARGETS).expect("targets");
-        app::tasks(&supervisor, &common, pairing, allowed)
+        let rules = folder.path().join("rules");
+        private_folder(&rules).expect("rules");
+        let list = rules.join("targets.json");
+        replace_private(&list, &targets(clients)).expect("targets");
+        let rules = RulesFile::new(list, rustix::process::geteuid().as_raw());
+        app::tasks(&supervisor, &common, pairing, rules)
             .await
             .expect("adapter");
         let adapter = Self {
@@ -104,6 +129,13 @@ impl TestAdapter {
     pub fn tools(&self) -> Vec<String> {
         let world = locked(&self.world);
         world.calls.iter().map(|(tool, _)| tool.clone()).collect()
+    }
+
+    #[must_use]
+    pub fn stops(&self) -> usize {
+        let tools = self.tools();
+        let stops = tools.iter().filter(|tool| *tool == "t3_thread_interrupt");
+        stops.count()
     }
 
     #[must_use]
@@ -213,6 +245,7 @@ impl Thread {
         json!({
             "thread": {
                 "threadId": self.id, "title": self.title, "status": "running", "runCount": 1,
+                "projectId": "p-1", "runtimeMode": MODE,
                 "pendingRequestCount": u8::from(self.waits), "updatedAt": TIME,
             },
             "items": [],

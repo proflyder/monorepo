@@ -2,6 +2,7 @@ mod client;
 pub(crate) mod http;
 mod model;
 mod origin;
+mod projects;
 mod reply;
 mod sse;
 mod subscription;
@@ -11,8 +12,8 @@ use std::future::Future;
 
 pub use client::{Credentials, T3Client};
 pub use model::{
-    AccessToken, Activity, Answer, Detail, EventId, FeedItem, Launch, Milestone, Mode, ProjectId,
-    Prompt, RequestId, RunId, ThreadId, ThreadState, Topic, WaitKind,
+    AccessToken, Activity, Answer, Detail, EventId, FeedItem, Launch, Milestone, Mode, Project,
+    ProjectId, Prompt, RequestId, RunId, Scope, ThreadId, ThreadState, Topic, WaitKind,
 };
 pub use origin::{Origin, OriginError};
 pub use sse::{SseError, SseParser};
@@ -64,11 +65,10 @@ pub trait RunReader: Send + Sync + 'static {
 pub trait ThreadRunner: ThreadReader {
     fn launch(&self, launch: &Launch) -> impl Future<Output = Result<ThreadId, T3Error>> + Send;
 
-    fn find(
-        &self,
-        project: &ProjectId,
-        title: &str,
-    ) -> impl Future<Output = Result<Option<ThreadId>, T3Error>> + Send;
+    fn find(&self, request: &str)
+    -> impl Future<Output = Result<Option<ThreadId>, T3Error>> + Send;
+
+    fn scope(&self, thread: &ThreadId) -> impl Future<Output = Result<Scope, T3Error>> + Send;
 
     fn answer(
         &self,

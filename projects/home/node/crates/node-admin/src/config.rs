@@ -96,8 +96,8 @@ impl NodeConfig {
             names(Instance::Assistant.agents())
         );
         ensure!(
-            !self.assistant.targets.is_empty(),
-            "the assistant has no targets: add at least one to assistant.targets in node.json"
+            self.assistant.targets.values().any(has_targets),
+            "no client of the assistant has a target: add at least one to assistant.targets in node.json"
         );
         Ok(())
     }
@@ -156,6 +156,12 @@ impl NodeConfig {
     }
 }
 
+fn has_targets(client: &Value) -> bool {
+    client["targets"]
+        .as_object()
+        .is_some_and(|targets| !targets.is_empty())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -190,7 +196,8 @@ pub(crate) mod tests {
         let config = |agents: &[&str]| {
             edited(|value| {
                 value["agents"] = agents.into();
-                value["assistant"]["targets"] = serde_json::json!({"home": {}});
+                value["assistant"]["targets"] =
+                    serde_json::json!({"client": {"targets": {"home": {}}}});
             })
             .expect("config")
         };

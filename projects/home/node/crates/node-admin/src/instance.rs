@@ -2,6 +2,7 @@ use std::fmt;
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use node_release::agent::Agent;
 
@@ -92,10 +93,10 @@ impl Instance {
     }
 
     #[must_use]
-    pub const fn max_durations(self) -> &'static [(&'static str, u64)] {
+    pub fn terms(self) -> (&'static str, Value) {
         match self {
-            Self::Owner => &[("owner", 8 * HOUR), ("viewer", HOUR)],
-            Self::Assistant => &[("assistant", 30 * 24 * HOUR)],
+            Self::Owner => ("max_duration_s", json!({"owner": 8 * HOUR, "viewer": HOUR})),
+            Self::Assistant => ("assistant", json!("until_revoked")),
         }
     }
 

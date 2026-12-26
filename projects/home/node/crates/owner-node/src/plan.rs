@@ -2,6 +2,7 @@ use std::path::Path;
 
 use node_release::root::Root;
 
+use crate::assistant::switch::Switch;
 use crate::config::NodeConfig;
 use crate::files::{FOLDERS, files};
 use crate::launch::text;
@@ -41,7 +42,7 @@ pub fn describe(root: &Root, config: &NodeConfig, t3_policy: bool) -> anyhow::Re
             format!("{}/", &path[1..])
         ));
     }
-    for entry in files(config)? {
+    for entry in files(config, Switch::read(root)?)? {
         lines.push(format!("  {} {}", label(entry.mode), &entry.path[1..]));
     }
     #[cfg(unix)]
@@ -81,7 +82,7 @@ mod tests {
         for (path, _) in FOLDERS {
             assert!(plan.contains(&path[1..]), "{path}");
         }
-        for entry in files(&example()).expect("files") {
+        for entry in files(&example(), Switch::Off).expect("files") {
             assert!(plan.contains(&entry.path[1..]), "{}", entry.path);
         }
         for part in [

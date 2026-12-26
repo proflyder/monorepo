@@ -6,13 +6,13 @@ import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.presentation.DeliveredWhenStarted
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.AccessSession
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeGrant
 import dev.proflyder.home.feature.nodes.model.NodeProblem
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -49,7 +49,7 @@ internal data class NodeUiState(
     val assistantSeconds: Int = GrantTimes.ASSISTANT_DEFAULT,
     val work: NodeWork = NodeWork.NONE,
     val session: AccessSession? = null,
-    val hold: VpnHoldState = VpnHoldState.RELEASED,
+    val route: RelayRoute = RelayRoute.OPEN,
     val phoneApp: StockAppState = StockAppState.UNKNOWN,
     val clients: Listing<NodeClient> = Listing(),
     val openedClient: String? = null,
@@ -76,7 +76,7 @@ internal data class NodeUiState(
     val isFree: Boolean get() = work == NodeWork.NONE
 
     val canOpenApp: Boolean
-        get() = phoneApp == StockAppState.READY && hold == VpnHoldState.COVERED && session?.isListening == true
+        get() = phoneApp == StockAppState.READY && route == RelayRoute.OPEN && session?.isListening == true
 }
 
 internal object GrantTimes {

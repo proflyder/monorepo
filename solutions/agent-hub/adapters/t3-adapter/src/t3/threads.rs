@@ -1,13 +1,13 @@
 use hub_protocol::contract::MAX_TASK_RESULT_CHARS;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::client::Tool;
 use super::reply::unix_ms;
 use super::{
-    Activity, Answer, Credentials, Launch, ProjectId, Prompt, RunId, RunReader, T3Client, T3Error,
-    ThreadId, ThreadReader, ThreadRunner, ThreadState, WaitKind,
+    Activity, Answer, Credentials, Launch, ProjectId, Prompt, RunId, RunReader, Scope, T3Client,
+    T3Error, ThreadId, ThreadReader, ThreadRunner, ThreadState, WaitKind,
 };
 
 const PAGE: usize = 100;
@@ -28,7 +28,6 @@ struct ThreadPage {
 #[serde(rename_all = "camelCase")]
 struct ThreadRow {
     thread_id: String,
-    title: String,
     #[serde(default)]
     waiting_for_input: bool,
 }
@@ -52,6 +51,8 @@ struct RunRow {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadDetail {
+    project_id: String,
+    runtime_mode: Value,
     status: String,
     run_count: u64,
     pending_request_count: u64,
@@ -171,14 +172,14 @@ impl<C: Credentials> ThreadRunner for T3Client<C> {
             .collect();
         let arguments = json!({
             "projectId": launch.project.as_str(),
-            "title": launch.title,
+            "title": launch.title.expose(),
             "modelSelection": {
                 "instanceId": launch.provider,
                 "model": launch.model,
                 "options": options,
             },
             "runtimeMode": launch.mode.as_str(),
-            "workspaceStrategy": { "type": "worktree" },
+            "workspaceStrategy": { "type": if launch.own_worktree { "worktree" } else { "root" } },
             "message": launch.prompt.expose(),
             "clientRequestId": launch.request,
         });
@@ -186,18 +187,25 @@ impl<C: Credentials> ThreadRunner for T3Client<C> {
         ThreadId::parse(&launched.thread_id).ok_or(T3Error::Unexpected)
     }
 
-    async fn find(&self, project: &ProjectId, title: &str) -> Result<Option<ThreadId>, T3Error> {
+    async fn find(&self, request: &str) -> Result<Option<ThreadId>, T3Error> {
         let arguments = json!({
-            "projectId": project.as_str(),
-            "titleContains": title,
-            "limit": 2,
+            "allProjects": true,
+            "clientRequestId": request,
+            "limit": 1,
         });
         let page: ThreadPage = self.call(Tool::List, arguments).await?;
         page.threads
-            .iter()
-            .find(|row| row.title == title)
+            .first()
             .map(|row| ThreadId::parse(&row.thread_id).ok_or(T3Error::Unexpected))
             .transpose()
+    }
+
+    async fn scope(&self, thread: &ThreadId) -> Result<Scope, T3Error> {
+        let detail = self.read(thread, 1, 1, 1).await?.thread;
+        Ok(Scope {
+            project: ProjectId::parse(&detail.project_id).ok_or(T3Error::Unexpected)?,
+            mode: serde_json::from_value(detail.runtime_mode).ok(),
+        })
     }
 
     async fn answer(&self, thread: &ThreadId) -> Result<Option<Answer>, T3Error> {
@@ -260,6 +268,8 @@ mod tests {
 
     fn detail(status: &str, runs: u64, pending: u64, questions: usize) -> ThreadDetail {
         ThreadDetail {
+            project_id: "p".to_owned(),
+            runtime_mode: json!("auto"),
             status: status.to_owned(),
             run_count: runs,
             pending_request_count: pending,

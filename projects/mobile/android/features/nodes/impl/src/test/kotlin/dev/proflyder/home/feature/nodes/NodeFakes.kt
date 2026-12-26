@@ -12,6 +12,9 @@ import dev.proflyder.home.core.hub.HubConnections
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubNode
 import dev.proflyder.home.core.hub.HubResult
+import dev.proflyder.home.core.hub.connector.RelayPath
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
+import dev.proflyder.home.feature.nodes.connector.RelayRoutes
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.StockApps
 import dev.proflyder.home.feature.nodes.data.NodeStore
@@ -29,8 +32,6 @@ import dev.proflyder.home.feature.nodes.model.LoopbackPlan
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.model.NodeRecord
-import dev.proflyder.home.feature.vpn.VpnHold
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -193,18 +194,8 @@ internal class FakeStockApps(var phoneApp: StockAppState = StockAppState.READY) 
     }
 }
 
-internal class FakeVpnHold : VpnHold {
-    override val state = MutableStateFlow(VpnHoldState.RELEASED)
-    val calls = CopyOnWriteArrayList<String>()
-    var acquired = VpnHoldState.COVERED
-
-    override fun acquire() {
-        calls += "acquire"
-        state.value = acquired
-    }
-
-    override fun release() {
-        calls += "release"
-        state.value = VpnHoldState.RELEASED
-    }
+internal class FakeRelayRoutes : RelayRoutes {
+    override val paths = MutableStateFlow(RelayPath.DIRECT)
+    override val changes = MutableStateFlow(RelayRoute.OPEN)
+    override val current: RelayRoute get() = changes.value
 }

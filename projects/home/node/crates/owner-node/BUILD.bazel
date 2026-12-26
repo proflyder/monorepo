@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 DEPS = [
     "//packages/rust/android-attestation:android_attestation",
     "//projects/home/node/crates/node-release:node_release",
+    "//solutions/agent-hub/adapters/t3-adapter:t3_adapter",
     "@crates//:anyhow",
     "@crates//:clap",
     "@crates//:serde",

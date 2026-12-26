@@ -29,6 +29,7 @@ S and O are the security and operation requirements of the hub.
 | S2 no grant, no byte | `grants` |
 | S3 grant and approval bound to key, connection, node and app; foreign local program | `grants` |
 | S5 expiry, close, revoke and lock within 5 s behind a frozen relay; nothing passes after a clock jump | `closing` |
+| S5 access of an assistant outlives the guard and ends for good at a revoke | `adapter` |
 | S6 decisions logged without content or secrets | `compat`, `adapter` |
 | S7 file modes, control socket and app sockets refuse another user | `compat`, `adapter` |
 | S11 damaged state or configuration, changed wall clock | `compat`, `grants` |

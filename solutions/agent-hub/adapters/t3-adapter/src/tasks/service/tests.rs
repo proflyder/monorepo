@@ -5,19 +5,22 @@ use hub_protocol::channel::{
     GetTaskResult, GetTaskStatus, ListTargets, ListTasks, StopTask, TaskRequest, TaskState,
 };
 use hub_testing::ManualClock;
+use serde_json::{Value, json};
 
+use super::super::{AllowList, AllowListError};
 use super::*;
-use crate::t3::{Answer, ProjectId, ThreadId, ThreadReader, ThreadState, WaitKind};
+use crate::t3::{Answer, Mode, ProjectId, Scope, ThreadReader, ThreadState, WaitKind};
 
 const HOME: &str = "home";
 const CLIENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STRANGER: &str = "baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const LIST: &[u8] =
-    br#"{"targets":{"home":{"project":"p","provider":"v","model":"m","mode":"auto"}}}"#;
+const LONGEST_RUN: Duration = Duration::from_hours(2);
+const STARTS_A_DAY: usize = 20;
 
 #[derive(Debug)]
 struct Thread {
-    title: String,
+    request: String,
+    scope: Scope,
     state: ThreadState,
 }
 
@@ -54,6 +57,17 @@ impl Runner {
     }
 }
 
+fn running(request: &str) -> Thread {
+    Thread {
+        request: request.to_owned(),
+        scope: Scope {
+            project: ProjectId::parse("p").expect("project"),
+            mode: Some(Mode::Auto),
+        },
+        state: RUNNING,
+    }
+}
+
 fn index(thread: &ThreadId) -> usize {
     thread.as_str()[1..].parse().expect("fake thread")
 }
@@ -81,8 +95,11 @@ impl ThreadRunner for Runner {
         let failure = world.fails.take();
         if failure.is_none() || world.lands_anyway {
             world.threads.push(Thread {
-                title: launch.title.clone(),
-                state: RUNNING,
+                scope: Scope {
+                    project: launch.project.clone(),
+                    mode: Some(launch.mode),
+                },
+                ..running(&launch.request)
             });
         }
         let name = format!("t{}", world.threads.len().saturating_sub(1));
@@ -90,13 +107,17 @@ impl ThreadRunner for Runner {
         failure.map_or_else(|| Ok(ThreadId::parse(&name).expect("thread")), Err)
     }
 
-    async fn find(&self, _project: &ProjectId, title: &str) -> Result<Option<ThreadId>, T3Error> {
+    async fn find(&self, request: &str) -> Result<Option<ThreadId>, T3Error> {
         let position = self
             .world()
             .threads
             .iter()
-            .position(|thread| thread.title == title);
+            .position(|thread| thread.request == request);
         Ok(position.and_then(|number| ThreadId::parse(&format!("t{number}"))))
+    }
+
+    async fn scope(&self, thread: &ThreadId) -> Result<Scope, T3Error> {
+        Ok(self.world().threads[index(thread)].scope.clone())
     }
 
     async fn answer(&self, _thread: &ThreadId) -> Result<Option<Answer>, T3Error> {
@@ -139,10 +160,53 @@ impl Clock for SharedClock {
     }
 }
 
+fn target(project: &str) -> Value {
+    json!({
+        "project": project, "mode": "auto",
+        "agents": [{
+            "provider": "v", "model": "m",
+            "effort": { "option": "effort", "values": ["low", "high"] },
+        }],
+    })
+}
+
+fn list_for_both() -> Value {
+    let rules = json!({ "targets": { HOME: target("p") } });
+    json!({ "clients": { CLIENT: rules, STRANGER: rules } })
+}
+
+#[derive(Clone)]
+struct SharedRules(Arc<Mutex<Option<AllowList>>>);
+
+impl SharedRules {
+    fn new() -> Self {
+        let rules = Self(Arc::default());
+        rules.set(&list_for_both());
+        rules
+    }
+
+    fn set(&self, content: &Value) {
+        let list = AllowList::parse(content.to_string().as_bytes()).expect("list");
+        *self.0.lock().expect("rules") = Some(list);
+    }
+
+    fn damage(&self) {
+        *self.0.lock().expect("rules") = None;
+    }
+}
+
+impl Rules for SharedRules {
+    fn read(&self) -> Result<AllowList, AllowListError> {
+        let list = self.0.lock().expect("rules").clone();
+        list.ok_or(AllowListError::Malformed)
+    }
+}
+
 struct Fixture {
     runner: Arc<Runner>,
     clock: Arc<ManualClock>,
-    tasks: Tasks<Runner, SharedClock>,
+    rules: SharedRules,
+    tasks: Tasks<Runner, SharedRules, SharedClock>,
 }
 
 impl Fixture {
@@ -154,10 +218,11 @@ impl Fixture {
         let clock = Arc::new(ManualClock::default());
         clock.advance(DAY * 40);
         let runner = Arc::new(Runner::default());
+        let rules = SharedRules::new();
         let tasks = Tasks::new(
             Arc::clone(&runner),
             store,
-            AllowList::parse(LIST).expect("list"),
+            rules.clone(),
             Arc::new(SharedClock(Arc::clone(&clock))),
             Metrics::new(),
         );
@@ -165,6 +230,7 @@ impl Fixture {
         Self {
             runner,
             clock,
+            rules,
             tasks,
         }
     }
@@ -289,7 +355,10 @@ async fn a_task_runs_from_the_allow_list_and_gives_its_answer_at_the_end() {
     let id = fixture.start("k").await;
     let launched = fixture.runner.world().launches[0].clone();
     assert_eq!(launched.project.as_str(), "p");
-    assert!(launched.title.ends_with(&id));
+    assert_eq!(
+        (launched.request.as_str(), launched.title.expose()),
+        (id.as_str(), "do it")
+    );
     let Response::Result(early) = fixture.ask(CLIENT, result_of(&id)).await else {
         panic!("no result");
     };
@@ -466,7 +535,7 @@ async fn two_tasks_run_at_once_even_when_one_waits() {
 async fn twenty_starts_a_day_count_restarts_too() {
     let fixture = Fixture::new();
     let id = fixture.finished("k0").await;
-    for number in 1..MAX_STARTS_A_DAY {
+    for number in 1..STARTS_A_DAY {
         let answer = fixture
             .ask(CLIENT, send(&id, "more", &format!("k{number}")))
             .await;
@@ -532,10 +601,7 @@ async fn a_restart_does_not_extend_a_task() {
     let before = Fixture::with(TaskStore::open(&path).expect("store"));
     let id = before.start("k").await;
     let after = Fixture::with(TaskStore::open(&path).expect("store"));
-    after.runner.world().threads.push(Thread {
-        title: title(&id),
-        state: RUNNING,
-    });
+    after.runner.world().threads.push(running(&id));
     after.clock.advance(LONGEST_RUN);
     after.tasks.look_after().await.expect("watch");
     assert_eq!(after.runner.world().stops.len(), 1);
@@ -554,7 +620,7 @@ async fn a_stopped_task_stays_stopped() {
 }
 
 #[tokio::test]
-async fn a_launch_without_an_answer_is_found_by_its_title() {
+async fn a_launch_without_an_answer_is_found_by_its_request() {
     let fixture = Fixture::new();
     fixture.runner.fail(T3Error::Interrupted, true);
     let id = fixture.start("k").await;
@@ -584,10 +650,7 @@ async fn the_watch_finds_a_launch_nobody_asks_about() {
     fixture.runner.fail(T3Error::Interrupted, false);
     fixture.ask(CLIENT, start(HOME, "do it", "k")).await;
     let lost = fixture.tasks.store.active().await.expect("active");
-    fixture.runner.world().threads.push(Thread {
-        title: title(&lost[0].id),
-        state: RUNNING,
-    });
+    fixture.runner.world().threads.push(running(&lost[0].id));
     fixture.tasks.look_after().await.expect("watch");
     fixture.clock.advance(LONGEST_RUN);
     fixture.tasks.look_after().await.expect("watch");
@@ -606,7 +669,7 @@ async fn a_refused_launch_costs_nothing() {
         let answer = fixture.ask(CLIENT, start(HOME, "do it", "k")).await;
         assert_eq!(code(&answer), expected);
     }
-    let usage = fixture.tasks.store.usage(fixture.tasks.now()).await;
+    let usage = fixture.tasks.store.usage(CLIENT, fixture.tasks.now()).await;
     assert_eq!(usage.expect("usage"), super::super::store::Usage::default());
     fixture.start("k").await;
 }
@@ -706,7 +769,7 @@ async fn an_adapter_that_does_not_know_the_access_stops_and_starts_nothing() {
     let after = Tasks::new(
         Arc::clone(&before.runner),
         TaskStore::open(&path).expect("store"),
-        AllowList::parse(LIST).expect("list"),
+        before.rules.clone(),
         Arc::new(SharedClock(Arc::clone(&before.clock))),
         Metrics::new(),
     );
@@ -728,10 +791,7 @@ async fn a_launch_without_an_answer_is_stopped_once_it_is_found() {
     let lost = fixture.tasks.store.active().await.expect("active");
     fixture.tasks.set_access(clients(&[]));
     assert!(!fixture.tasks.look_after().await.expect("watch"));
-    fixture.runner.world().threads.push(Thread {
-        title: title(&lost[0].id),
-        state: RUNNING,
-    });
+    fixture.runner.world().threads.push(running(&lost[0].id));
     assert!(fixture.tasks.look_after().await.expect("watch"));
     assert_eq!(fixture.runner.world().stops.len(), 1);
 }
@@ -754,4 +814,198 @@ async fn the_watch_reacts_to_the_end_of_access_at_once() {
     .await
     .expect("stopped soon");
     watch.abort();
+}
+
+fn titled(title: &str, key: &str) -> StartTask {
+    StartTask {
+        title: title.to_owned(),
+        ..start(HOME, "first line\nsecond line", key)
+    }
+}
+
+fn with_agent(provider: &str, effort: &str, key: &str) -> StartTask {
+    let agent = AgentChoice {
+        provider: provider.to_owned(),
+        effort: effort.to_owned(),
+        ..AgentChoice::default()
+    };
+    StartTask {
+        agent: buffa::MessageField::some(agent),
+        ..start(HOME, "do it", key)
+    }
+}
+
+#[tokio::test]
+async fn a_client_knows_only_its_own_targets() {
+    let fixture = Fixture::new();
+    fixture.rules.set(&json!({ "clients": {
+        CLIENT: { "targets": { HOME: target("p") } },
+        STRANGER: { "targets": { "lab": target("q") } },
+    } }));
+    let aliases = async |client: &str| {
+        let Response::Targets(list) = fixture.ask(client, ListTargets::default()).await else {
+            panic!("no targets");
+        };
+        assert_eq!(list.aliases.len(), list.targets.len());
+        list.aliases
+    };
+    assert_eq!(aliases(CLIENT).await, [HOME]);
+    assert_eq!(aliases(STRANGER).await, ["lab"]);
+    let unknown = CLIENT.replace('a', "c");
+    assert!(aliases(&unknown).await.is_empty());
+    fixture
+        .tasks
+        .set_access(clients(&[CLIENT, STRANGER, &unknown]));
+    for (client, alias) in [(CLIENT, "lab"), (STRANGER, HOME), (&unknown, HOME)] {
+        let answer = fixture.ask(client, start(alias, "x", "k")).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_TARGET_UNKNOWN);
+    }
+    assert!(fixture.runner.world().launches.is_empty());
+}
+
+#[tokio::test]
+async fn each_client_has_its_own_limits() {
+    let fixture = Fixture::new();
+    let rules = |running: u32, hours: u32| {
+        json!({
+            "limits": { "running": running, "hours_per_task": hours },
+            "targets": { HOME: target("p") },
+        })
+    };
+    let content = json!({ "clients": { CLIENT: rules(1, 1), STRANGER: rules(3, 6) } });
+    fixture.rules.set(&content);
+    let short = fixture.start("k1").await;
+    let second = fixture.ask(CLIENT, start(HOME, "x", "k2")).await;
+    assert_eq!(code(&second), DenyCode::DENY_CODE_LIMIT_REACHED);
+    for key in ["k1", "k2", "k3"] {
+        state_of(&fixture.ask(STRANGER, start(HOME, "x", key)).await);
+    }
+    fixture.tasks.look_after().await.expect("watch");
+    fixture.clock.advance(Duration::from_hours(1));
+    fixture.tasks.look_after().await.expect("watch");
+    assert_eq!(fixture.runner.world().stops.len(), 1);
+    assert_eq!(fixture.status(&short).await, TaskState::TASK_STATE_STOPPED);
+    fixture.clock.advance(Duration::from_hours(5));
+    fixture.tasks.look_after().await.expect("watch");
+    assert_eq!(fixture.runner.world().stops.len(), 4);
+}
+
+#[tokio::test]
+async fn a_changed_or_damaged_list_counts_at_once() {
+    let fixture = Fixture::new();
+    let id = fixture.finished("k1").await;
+    fixture.rules.damage();
+    for request in [
+        Request::from(ListTargets::default()),
+        start(HOME, "x", "k2").into(),
+        send(&id, "x", "k2").into(),
+    ] {
+        let answer = fixture.ask(CLIENT, request).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_APP_UNAVAILABLE);
+    }
+    let mut narrow = target("p");
+    narrow["mode"] = json!("auto-accept-edits");
+    for targets in [
+        json!({}),
+        json!({ HOME: target("q") }),
+        json!({ HOME: narrow }),
+    ] {
+        fixture
+            .rules
+            .set(&json!({ "clients": { CLIENT: { "targets": targets } } }));
+        let answer = fixture.ask(CLIENT, send(&id, "x", "k2")).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_TARGET_UNKNOWN);
+    }
+    assert!(fixture.runner.world().sends.is_empty());
+    assert_eq!(fixture.status(&id).await, TaskState::TASK_STATE_FINISHED);
+    fixture.rules.set(&list_for_both());
+    state_of(&fixture.ask(CLIENT, send(&id, "x", "k2")).await);
+}
+
+#[tokio::test]
+async fn a_thread_with_full_access_gets_no_messages() {
+    let fixture = Fixture::new();
+    let id = fixture.finished("k1").await;
+    fixture.runner.world().threads[0].scope.mode = None;
+    let answer = fixture.ask(CLIENT, send(&id, "x", "k2")).await;
+    assert_eq!(code(&answer), DenyCode::DENY_CODE_TARGET_UNKNOWN);
+}
+
+#[tokio::test]
+async fn a_damaged_list_does_not_change_the_time_of_a_running_task() {
+    let fixture = Fixture::new();
+    let limits = json!({ "hours_per_task": 5 });
+    let rules = json!({ "limits": limits, "targets": { HOME: target("p") } });
+    fixture.rules.set(&json!({ "clients": { CLIENT: rules } }));
+    fixture.start("k").await;
+    fixture.tasks.look_after().await.expect("watch");
+    fixture.rules.damage();
+    fixture.clock.advance(Duration::from_hours(4));
+    fixture.tasks.look_after().await.expect("watch");
+    assert!(fixture.runner.world().stops.is_empty());
+    fixture.clock.advance(Duration::from_hours(1));
+    fixture.tasks.look_after().await.expect("watch");
+    assert_eq!(fixture.runner.world().stops.len(), 1);
+}
+
+#[tokio::test]
+async fn only_a_listed_agent_starts() {
+    let fixture = Fixture::new();
+    for (provider, effort) in [("other", ""), ("v", "max"), ("", "max")] {
+        let answer = fixture.ask(CLIENT, with_agent(provider, effort, "k")).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_AGENT_NOT_ALLOWED);
+    }
+    let long = "a".repeat(MAX_AGENT_FIELD_CHARS + 1);
+    let answer = fixture.ask(CLIENT, with_agent(&long, "", "k")).await;
+    assert_eq!(code(&answer), DenyCode::DENY_CODE_PROTOCOL_VIOLATION);
+    state_of(&fixture.ask(CLIENT, with_agent("v", "high", "k")).await);
+    let launched = fixture.runner.world().launches[0].clone();
+    let effort = Some(("effort".to_owned(), "high".to_owned()));
+    assert_eq!((launched.provider.as_str(), launched.effort), ("v", effort));
+    let other = fixture.ask(CLIENT, with_agent("v", "low", "k")).await;
+    assert_eq!(code(&other), DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT);
+}
+
+#[tokio::test]
+async fn a_thread_is_called_as_the_caller_wishes() {
+    let fixture = Fixture::new();
+    for (number, (given, shown)) in [
+        ("Fix  the\nbuild\u{7}", "Fix the build"),
+        ("", "first line second line"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let answer = fixture
+            .ask(CLIENT, titled(given, &format!("k{number}")))
+            .await;
+        state_of(&answer);
+        let launched = fixture.runner.world().launches[number].clone();
+        assert_eq!(launched.title.expose(), shown);
+    }
+    let long = "a".repeat(MAX_TASK_TITLE_CHARS + 1);
+    let answer = fixture.ask(CLIENT, titled(&long, "k")).await;
+    assert_eq!(code(&answer), DenyCode::DENY_CODE_PROTOCOL_VIOLATION);
+}
+
+#[tokio::test]
+async fn a_launch_lost_with_its_session_is_never_repeated() {
+    let fixture = Fixture::new();
+    fixture.runner.fail(T3Error::Interrupted, true);
+    let runner = &fixture.runner;
+    runner.world().session = 1;
+    fixture.start("found").await;
+    runner.fail(T3Error::Interrupted, false);
+    fixture.ask(CLIENT, start(HOME, "do it", "k")).await;
+    runner.world().session = 2;
+    for _ in 0..2 {
+        fixture.clock.advance(UNCERTAIN);
+        let answer = fixture.ask(CLIENT, start(HOME, "do it", "k")).await;
+        assert_eq!(code(&answer), DenyCode::DENY_CODE_INTERNAL);
+    }
+    assert_eq!(runner.world().launches.len(), 2);
+    let tasks = listed(fixture.ask(CLIENT, ListTasks::default()).await);
+    let failed = |task: &&TaskStatus| task.state == TaskState::TASK_STATE_FAILED;
+    assert_eq!(tasks.iter().filter(failed).count(), 1);
+    fixture.start("k2").await;
 }

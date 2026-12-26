@@ -166,6 +166,7 @@ export const config = {
           "//solutions/agent-hub/crates/hub-guard:unit_tests",
           "//solutions/agent-hub/crates/hub-guard:adapter_tests",
           "//solutions/agent-hub/crates/hub-guard:chain_tests",
+          "//solutions/agent-hub/crates/hub-guard:cli_tests",
           "//solutions/agent-hub/crates/hub-guard:control_tests",
           "//solutions/agent-hub/crates/hub-guard:enrolment_tests",
           "//solutions/agent-hub/crates/hub-guard:grants_tests",

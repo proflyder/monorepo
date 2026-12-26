@@ -1,7 +1,8 @@
 use std::fmt;
 
 use home_secret::Token;
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 const MAX_ID_CHARS: usize = 512;
 
@@ -78,7 +79,7 @@ impl fmt::Debug for Answer {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     ApprovalRequired,
@@ -97,16 +98,43 @@ impl Mode {
     }
 }
 
+impl Serialize for ProjectId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| D::Error::custom("not a project id"))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Launch {
     pub project: ProjectId,
-    pub title: String,
+    pub title: Prompt,
     pub provider: String,
     pub model: String,
     pub effort: Option<(String, String)>,
     pub mode: Mode,
+    pub own_worktree: bool,
     pub prompt: Prompt,
     pub request: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    pub project: ProjectId,
+    pub mode: Option<Mode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    pub id: ProjectId,
+    pub title: String,
+    pub folder: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -199,11 +227,12 @@ mod tests {
     fn debug_output_never_shows_values() {
         let launch = Launch {
             project: ProjectId::parse("canary").expect("project"),
-            title: String::new(),
+            title: Prompt::new("canary").expect("title"),
             provider: String::new(),
             model: String::new(),
             effort: None,
             mode: Mode::Auto,
+            own_worktree: true,
             prompt: Prompt::new("canary").expect("prompt"),
             request: String::new(),
         };

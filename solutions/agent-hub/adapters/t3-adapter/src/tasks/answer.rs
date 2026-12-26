@@ -1,8 +1,8 @@
 use hub_protocol::channel::{
-    Denied, DenyCode, TargetList, TaskList, TaskResponse, TaskResult, TaskState, TaskStatus,
+    Denied, DenyCode, TaskList, TaskResponse, TaskResult, TaskState, TaskStatus,
 };
 
-use super::AllowList;
+use super::ClientRules;
 use super::store::{Phase, Task};
 use crate::guard::respond;
 use crate::t3::Answer;
@@ -36,6 +36,7 @@ impl Refusal {
             DenyCode::DENY_CODE_APP_UNAVAILABLE => "unavailable",
             DenyCode::DENY_CODE_LIMIT_REACHED => "limit",
             DenyCode::DENY_CODE_TARGET_UNKNOWN => "unknown_target",
+            DenyCode::DENY_CODE_AGENT_NOT_ALLOWED => "unlisted_agent",
             DenyCode::DENY_CODE_TASK_UNKNOWN => "unknown_task",
             DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER => "waits_for_owner",
             DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT => "conflict",
@@ -54,11 +55,8 @@ impl From<Refusal> for TaskResponse {
     }
 }
 
-pub fn targets(list: &AllowList) -> TaskResponse {
-    respond(TargetList {
-        aliases: list.aliases().map(str::to_owned).collect(),
-        ..TargetList::default()
-    })
+pub fn targets(rules: &ClientRules) -> TaskResponse {
+    respond(rules.listed())
 }
 
 pub fn status(task: &Task) -> TaskStatus {

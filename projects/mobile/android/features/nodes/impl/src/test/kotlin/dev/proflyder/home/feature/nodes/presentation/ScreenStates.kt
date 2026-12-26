@@ -9,6 +9,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.access.NodeLive
 import dev.proflyder.home.feature.nodes.connector.AccessSession
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
@@ -21,7 +22,6 @@ import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import kotlin.time.Duration.Companion.hours
 
 internal object ScreenStates {
@@ -44,15 +44,21 @@ internal object ScreenStates {
     )
 
     val closed = page(NodeLive(reading = NodeFixtures.reading()))
-    val open = page(NodeLive(reading = granted)).copy(session = session, hold = VpnHoldState.COVERED, phoneApp = StockAppState.READY)
+    val open = page(NodeLive(reading = granted)).copy(session = session, phoneApp = StockAppState.READY)
     val twoApps = page(
         NodeLive(reading = NodeFixtures.reading(apps = listOf(app(T3_APP_ID), app("terminal").copy(isRunning = false)))),
     )
-    val vpnProblem = open.copy(hold = VpnHoldState.OTHER_VPN)
+    val awayWithoutVpn = open.copy(route = RelayRoute.VPN_OFF)
+    val vpnStarting = open.copy(route = RelayRoute.VPN_STARTING)
+    val noNetwork = open.copy(route = RelayRoute.NO_NETWORK)
     val stranger = open.copy(session = session.copy(hasStranger = true, problem = offline))
     val addressTaken = open.copy(session = session.copy(link = SessionLink.ADDRESS_TAKEN))
     val noPhoneApp = open.copy(phoneApp = StockAppState.UNTRUSTED)
     val offlinePage = closed.copy(node = NodeFixtures.snapshot(NodeLive(problem = offline), seen))
+    val nodeOffline = open.copy(
+        node = NodeFixtures.snapshot(NodeLive(reading = granted, problem = NodeProblem.Broken(HubFailure.NODE_OFFLINE)), seen),
+        session = session.copy(problem = NodeProblem.Broken(HubFailure.NODE_OFFLINE)),
+    )
     val locked = page(NodeLive(reading = NodeFixtures.reading(isLocked = true)))
     val lostKey = page(NodeLive(reading = NodeFixtures.reading(), approvalKey = ApprovalKeyState.INVALIDATED))
     val clocks = mapOf(
@@ -102,7 +108,11 @@ internal object ScreenStates {
         "node-closed" to closed,
         "node-open" to open,
         "node-two-apps" to twoApps,
-        "node-other-vpn" to vpnProblem,
+        "node-away-vpn-off" to awayWithoutVpn,
+        "node-away-vpn-off-closed" to closed.copy(route = RelayRoute.VPN_OFF),
+        "node-away-vpn-starting" to vpnStarting,
+        "node-no-network" to noNetwork,
+        "node-machine-offline" to nodeOffline,
         "node-stranger" to stranger,
         "node-address-taken" to addressTaken,
         "node-untrusted-app" to noPhoneApp,

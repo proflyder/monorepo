@@ -31,6 +31,7 @@ pub enum Tool {
     Read,
     Send,
     Interrupt,
+    Projects,
 }
 
 impl Tool {
@@ -41,6 +42,7 @@ impl Tool {
             Self::Read => "t3_thread_read",
             Self::Send => "t3_thread_send",
             Self::Interrupt => "t3_thread_interrupt",
+            Self::Projects => "t3_project_list",
         }
     }
 }

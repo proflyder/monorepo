@@ -8,7 +8,7 @@ use node_release::root::Root;
 use node_release::system::System as _;
 
 use crate::config::NodeConfig;
-use crate::launch::{open_log, own_program, text};
+use crate::launch::{Part, open_log, own_program, text};
 use crate::layout::{CONTROL_SOCKET, GUARD_PROGRAM, GUARD_STATE, installed};
 use crate::process::{Local, clean, wait};
 use crate::record::{Record, supervisor};
@@ -150,12 +150,14 @@ impl Background<'_> {
         let record = Record::load(self.0)?;
         Ok(record
             .parts
-            .values()
-            .any(|part| part.process.is_none() && part.starts >= STARTS_BEFORE_GIVING_UP))
+            .iter()
+            .filter(|(part, _)| Part::ALWAYS.contains(part))
+            .any(|(_, part)| part.process.is_none() && part.starts >= STARTS_BEFORE_GIVING_UP))
     }
 
     fn once(&self, config: &NodeConfig) -> anyhow::Result<Record> {
-        let record = Record::load(self.0)?;
+        let mut record = Record::load(self.0)?;
+        record.parts.retain(|part, _| Part::ALWAYS.contains(part));
         ensure!(
             self.is_running()? && !record.parts.is_empty(),
             "the supervisor does not run: read logs/supervisor.log"

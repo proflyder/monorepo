@@ -6,12 +6,12 @@ import dev.proflyder.home.core.designsystem.Tone
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.access.NodeLive
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.NodeProblem
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -51,23 +51,31 @@ class NodeRowsTest {
     }
 
     @Test
-    fun everyVpnStateSaysWhyTheAppCannotOpen() {
-        val actions = mapOf(
-            VpnHoldState.STARTING to null,
-            VpnHoldState.SWITCHED_OFF to NodeIntent.RestartConnector,
-            VpnHoldState.UNAVAILABLE to NodeIntent.RestartConnector,
-            VpnHoldState.PERMISSION_NEEDED to NodeIntent.OpenVpn,
-            VpnHoldState.OTHER_VPN to NodeIntent.OpenVpn,
-        )
-        actions.forEach { (hold, action) -> assertHeldUp(hold, action) }
+    fun aMissingWayToTheRelayIsNamedWithAndWithoutAccess() {
+        listOf(ScreenStates.open, ScreenStates.closed, ScreenStates.offlinePage).forEach { page ->
+            RelayRoute.entries.minus(RelayRoute.OPEN).forEach { assertNamed(page.copy(route = it)) }
+        }
     }
 
-    private fun assertHeldUp(hold: VpnHoldState, action: NodeIntent?) {
-        val state = ScreenStates.open.copy(hold = hold)
-        val offered = rows.of(state).filterIsInstance<NodeRow.Button<NodeIntent>>().map { it.intent }
-        assertTrue(hold.name, "vpn" in keys(state))
-        assertFalse(hold.name, button(state, "launch").isEnabled)
-        assertTrue(hold.name, action == null || action in offered)
+    private fun assertNamed(state: NodeUiState) {
+        val shown = keys(state)
+        assertTrue(state.route.name, "route" in shown)
+        assertEquals(state.route.name, state.route == RelayRoute.VPN_OFF, "open-vpn" in shown)
+        assertFalse(state.route.name, "stream" in shown || "closed" in shown || state.canOpenApp)
+    }
+
+    @Test
+    fun nothingAtHomeMentionsTheVpn() {
+        val pages = ScreenStates.pages.filterValues { it.route == RelayRoute.OPEN }
+        assertFalse(pages.values.any { "VPN" in rows.of(it).toString() })
+    }
+
+    @Test
+    fun aMachineThatIsOfflineAndClosedAccessAreToldApart() {
+        assertTrue(checkNotNull(entry(ScreenStates.nodeOffline, "status").subtitle).startsWith("Offline, last seen "))
+        assertTrue(checkNotNull(entry(ScreenStates.offlinePage, "status").subtitle).startsWith("No connection, last seen "))
+        assertTrue("closed" in keys(ScreenStates.closed))
+        assertFalse("closed" in keys(ScreenStates.open) || "closed" in keys(ScreenStates.offlinePage))
     }
 
     @Test
@@ -122,7 +130,7 @@ class NodeRowsTest {
         val stages = machines.of(ScreenStates.machines).filterIsInstance<NodeRow.Entry<MachinesIntent>>().map { it.subtitle }
         assertEquals("Open, 1 h 30 min left", stages[0])
         assertEquals("Online, closed", stages[1])
-        assertTrue(checkNotNull(stages[2]).startsWith("Offline, last seen "))
+        assertTrue(checkNotNull(stages[2]).startsWith("No connection, last seen "))
         assertEquals("Access is stopped", stages[3])
         val checking = ScreenStates.machines.copy(nodes = listOf(NodeFixtures.snapshot(NodeLive())))
         assertEquals("Checking…", (machines.of(checking).first() as NodeRow.Entry).subtitle)

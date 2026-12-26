@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::layout::SHELL;
 use crate::files::Entry;
 use crate::launch::text;
-use crate::layout::{COMMAND, NAME, SIGNALS_SOCKET};
+use crate::layout::{COMMAND, NAME, TASKS_SOCKET};
 
 const OTHERS: u32 = 0o077;
 const LONGEST_SOCKET: usize = 103;
@@ -44,7 +44,7 @@ pub fn adapter_account() -> Value {
 
 pub fn check_place(root: &Root) -> anyhow::Result<()> {
     ensure!(
-        text(root, SIGNALS_SOCKET).len() <= LONGEST_SOCKET,
+        text(root, TASKS_SOCKET).len() <= LONGEST_SOCKET,
         "the path of {} is too long for sockets",
         root.base().display()
     );
