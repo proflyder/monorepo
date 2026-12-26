@@ -1,23 +1,22 @@
 use std::path::PathBuf;
 
-use tokio::net::UnixStream;
-
 use super::{Link, LinkError};
-use crate::peer;
+use crate::account::Account;
+use crate::peer::{self, LocalStream};
 
 #[derive(Clone, Debug)]
 pub struct GuardSocket {
     path: PathBuf,
-    owner: u32,
+    owner: Account,
 }
 
 impl GuardSocket {
     #[must_use]
-    pub const fn new(path: PathBuf, owner: u32) -> Self {
+    pub const fn new(path: PathBuf, owner: Account) -> Self {
         Self { path, owner }
     }
 
-    pub async fn dial(&self) -> Result<Link<UnixStream>, LinkError> {
+    pub async fn dial(&self) -> Result<Link<LocalStream>, LinkError> {
         Ok(Link::new(peer::connect(&self.path, self.owner).await?))
     }
 }

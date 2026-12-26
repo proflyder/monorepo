@@ -1,5 +1,5 @@
 {
-  "checksum": "367326ed509f13859b135841f61e7a2396bf8cfc89bf91ff700852c8089d3928",
+  "checksum": "5c30e1d19c4a5fa535c8c7e49f214a9eaaf17c80dec9626fbf8fde3917105734",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -12071,18 +12071,6 @@
                 "id": "rustix 1.1.6",
                 "target": "rustix"
               }
-            ],
-            "cfg(target_os = \"macos\")": [
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "windows-link 0.2.1",
-                "target": "windows_link"
-              }
             ]
           }
         },
@@ -12397,6 +12385,10 @@
           {
             "id": "sha2 0.11.1",
             "target": "sha2"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
           },
           {
             "id": "tokio 1.54.1",
@@ -29499,88 +29491,94 @@
     },
     "t3-adapter 0.1.0": {
       "common_attrs": {
-        "deps": [
-          {
-            "id": "anyhow 1.0.104",
-            "target": "anyhow"
-          },
-          {
-            "id": "axum 0.8.9",
-            "target": "axum"
-          },
-          {
-            "id": "backon 1.6.0",
-            "target": "backon"
-          },
-          {
-            "id": "buffa 0.9.2",
-            "target": "buffa"
-          },
-          {
-            "id": "clap 4.6.7",
-            "target": "clap"
-          },
-          {
-            "id": "data-encoding 2.11.1",
-            "target": "data_encoding"
-          },
-          {
-            "id": "getrandom 0.4.3",
-            "target": "getrandom"
-          },
-          {
-            "id": "hex 0.4.3",
-            "target": "hex"
-          },
-          {
-            "id": "jiff 0.2.41",
-            "target": "jiff"
-          },
-          {
-            "id": "prometheus-client 0.25.2",
-            "target": "prometheus_client"
-          },
-          {
-            "id": "reqwest 0.13.5",
-            "target": "reqwest"
-          },
-          {
-            "id": "rusqlite 0.41.1",
-            "target": "rusqlite"
-          },
-          {
-            "id": "rustix 1.1.6",
-            "target": "rustix"
-          },
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
-          },
-          {
-            "id": "serde_json 1.0.154",
-            "target": "serde_json"
-          },
-          {
-            "id": "sha2 0.11.1",
-            "target": "sha2"
-          },
-          {
-            "id": "thiserror 2.0.21",
-            "target": "thiserror"
-          },
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
-          },
-          {
-            "id": "tokio-util 0.7.20",
-            "target": "tokio_util"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
+        "deps": {
+          "common": [
+            {
+              "id": "anyhow 1.0.104",
+              "target": "anyhow"
+            },
+            {
+              "id": "axum 0.8.9",
+              "target": "axum"
+            },
+            {
+              "id": "backon 1.6.0",
+              "target": "backon"
+            },
+            {
+              "id": "buffa 0.9.2",
+              "target": "buffa"
+            },
+            {
+              "id": "clap 4.6.7",
+              "target": "clap"
+            },
+            {
+              "id": "data-encoding 2.11.1",
+              "target": "data_encoding"
+            },
+            {
+              "id": "getrandom 0.4.3",
+              "target": "getrandom"
+            },
+            {
+              "id": "hex 0.4.3",
+              "target": "hex"
+            },
+            {
+              "id": "jiff 0.2.41",
+              "target": "jiff"
+            },
+            {
+              "id": "prometheus-client 0.25.2",
+              "target": "prometheus_client"
+            },
+            {
+              "id": "reqwest 0.13.5",
+              "target": "reqwest"
+            },
+            {
+              "id": "rusqlite 0.41.1",
+              "target": "rusqlite"
+            },
+            {
+              "id": "serde 1.0.229",
+              "target": "serde"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.11.1",
+              "target": "sha2"
+            },
+            {
+              "id": "thiserror 2.0.21",
+              "target": "thiserror"
+            },
+            {
+              "id": "tokio 1.54.1",
+              "target": "tokio"
+            },
+            {
+              "id": "tokio-util 0.7.20",
+              "target": "tokio_util"
+            },
+            {
+              "id": "tracing 0.1.44",
+              "target": "tracing"
+            }
+          ],
+          "selects": {
+            "cfg(unix)": [
+              {
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              }
+            ]
           }
-        ],
+        },
         "deps_dev": [
           {
             "id": "futures-util 0.3.34",
@@ -35250,6 +35248,8 @@
           "Win32_Security_Authentication_Identity",
           "Win32_Security_Authorization",
           "Win32_Security_Cryptography",
+          "Win32_Storage",
+          "Win32_Storage_FileSystem",
           "Win32_System",
           "Win32_System_Com",
           "Win32_System_Com_StructuredStorage",
@@ -35269,6 +35269,7 @@
           "Win32_System_Registry",
           "Win32_System_RemoteDesktop",
           "Win32_System_StationsAndDesktops",
+          "Win32_System_SystemInformation",
           "Win32_System_SystemServices",
           "Win32_System_Threading",
           "Win32_System_Time",
@@ -35659,6 +35660,10 @@
           "common": [],
           "selects": {
             "cfg(windows)": [
+              {
+                "id": "getrandom 0.4.3",
+                "target": "getrandom"
+              },
               {
                 "id": "thiserror 2.0.21",
                 "target": "thiserror"

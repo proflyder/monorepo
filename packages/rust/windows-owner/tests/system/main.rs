@@ -2,6 +2,8 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod console;
+mod endpoint;
+mod file;
 mod job;
 mod launch;
 mod loopback;

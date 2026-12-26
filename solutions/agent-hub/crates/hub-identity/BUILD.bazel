@@ -3,6 +3,11 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_tes
 
 package(default_visibility = ["//visibility:public"])
 
+WINDOWS_STRIP = select({
+    "@platforms//os:windows": ["-C", "strip=symbols"],
+    "//conditions:default": [],
+})
+
 DEPS = [
     "//packages/rust/android-attestation:android_attestation",
     "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
@@ -15,7 +20,7 @@ DEPS = [
     "@crates//:thiserror",
     "@crates//:zeroize",
 ] + select({
-    "@platforms//os:windows": [],
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
     "//conditions:default": ["@crates//:rustix"],
 })
 
@@ -34,13 +39,27 @@ rust_test(
     compile_data = ["//packages/rust/android-attestation:test_chains"],
     edition = "2024",
     lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
     deps = [
         ":hub_identity",
         "//packages/rust/android-attestation:android_attestation",
         "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
-        "@crates//:rustix",
         "@crates//:tempfile",
         "@crates//:x509-parser",
+    ],
+)
+
+rust_test(
+    name = "windows_file_tests",
+    size = "small",
+    srcs = ["tests/windows_files.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":hub_identity",
+        "@crates//:tempfile",
     ],
 )
 
@@ -98,4 +117,26 @@ rust_clippy_test(
         ":file_tests",
         ":join_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":attestation_tests",
+    ":hub_identity",
+    ":windows_file_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

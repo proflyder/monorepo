@@ -1,7 +1,4 @@
-use std::fs::DirBuilder;
 use std::net::SocketAddr;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,13 +11,15 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
+use crate::account::{ADMINISTRATOR, Account};
 use crate::auth::{
     Access, FileTokenStore, OAuthSignIn, PairingCodes, PairingSocket, TokenHandle, TokenKeeper,
 };
 use crate::clock::SystemClock;
-use crate::config::{Common, Config, ROOT, RunMode};
+use crate::config::{Common, Config, RunMode};
 use crate::guard::{GuardSocket, SignalUplink, TaskLink};
 use crate::metrics::Metrics;
+use crate::private_file::private_folder;
 use crate::signals::{Feed, Quiet, SignalStore, ThreadCheck};
 use crate::t3::{T3Client, Topic};
 use crate::tasks::{AllowList, TaskStore, Tasks};
@@ -35,12 +34,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let supervisor = Supervisor::new();
     match config.mode {
         RunMode::Signals { common, issuer } => {
-            let pairing = pairing(&common, issuer.user());
+            let pairing = pairing(&common, issuer.user()?);
             signals(&supervisor, &common, pairing, Quiet::default()).await?;
         }
         RunMode::Tasks { common, targets } => {
-            let allowed = AllowList::read(&targets, ROOT)?;
-            tasks(&supervisor, &common, pairing(&common, ROOT), allowed).await?;
+            let allowed = AllowList::read(&targets, ADMINISTRATOR)?;
+            tasks(
+                &supervisor,
+                &common,
+                pairing(&common, ADMINISTRATOR),
+                allowed,
+            )
+            .await?;
         }
     }
     let token = supervisor.token();
@@ -56,7 +61,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn pairing(common: &Common, issuer: u32) -> PairingSocket {
+fn pairing(common: &Common, issuer: Account) -> PairingSocket {
     PairingSocket::new(common.pairing_socket.clone(), issuer)
 }
 
@@ -174,18 +179,6 @@ fn keep(
     });
 }
 
-fn private_folder(path: &Path) -> anyhow::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-    let folder = path.symlink_metadata()?;
-    ensure!(
-        folder.is_dir()
-            && folder.uid() == rustix::process::geteuid().as_raw()
-            && folder.mode() & 0o077 == 0,
-        "it must be a folder only this user can open"
-    );
-    Ok(())
-}
-
 async fn serve_metrics(
     supervisor: &Supervisor,
     address: SocketAddr,
@@ -210,22 +203,4 @@ async fn serve_metrics(
         }
     });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs::{Permissions, set_permissions};
-    use std::os::unix::fs::PermissionsExt as _;
-
-    use super::*;
-
-    #[test]
-    fn a_folder_others_can_open_is_refused() {
-        let folder = tempfile::tempdir().expect("folder");
-        let path = folder.path().join("state/signals");
-        private_folder(&path).expect("created");
-        private_folder(&path).expect("reused");
-        set_permissions(&path, Permissions::from_mode(0o750)).expect("mode");
-        assert!(private_folder(&path).is_err());
-    }
 }

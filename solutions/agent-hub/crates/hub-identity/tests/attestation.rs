@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use android_attestation::RevocationList;
+use hub_identity::account::{Account, own_account};
 use hub_identity::attestation::{
     AndroidApp, AttestationError, AttestationVerifier as _, HardwareAttestation, KeyClaim, KeyUse,
     RevocationFile, RevocationSource,
 };
-use hub_identity::file::Trusted;
+use hub_identity::file::{Trusted, create_private};
 use hub_protocol::channel::{Attestation, AttestationFormat};
 use hub_protocol::key::PublicKey;
 use x509_parser::parse_x509_certificate;
@@ -204,19 +205,29 @@ fn without_a_fresh_revocation_list_nothing_is_attested() {
     }
 }
 
+#[cfg(unix)]
+const fn another_account(account: Account) -> Account {
+    account + 1
+}
+
+#[cfg(windows)]
+const fn another_account(_account: Account) -> Account {
+    hub_identity::account::ADMINISTRATOR
+}
+
 #[test]
 fn the_revocation_file_is_read_only_from_its_owner() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("revocations.json");
     let list = revoked("1", NOW).0.expect("list");
-    std::fs::write(&path, list.to_stored()).expect("write");
-    let owner = rustix::process::getuid().as_raw();
+    create_private(&path, list.to_stored().as_ref()).expect("write");
+    let owner = own_account().expect("account");
     let file = |owner| RevocationFile {
         path: path.clone(),
         owner: Trusted::User(owner),
     };
     assert_eq!(file(owner).read(), Some(list));
-    assert_eq!(file(owner + 1).read(), None);
+    assert_eq!(file(another_account(owner)).read(), None);
     std::fs::write(&path, b"{}").expect("write");
     assert_eq!(file(owner).read(), None);
 }

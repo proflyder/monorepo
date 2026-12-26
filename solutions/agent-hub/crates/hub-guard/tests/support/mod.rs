@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +10,7 @@ use hub_guard::channel::{ChannelAcceptor, HandshakeFailed, Secured};
 use hub_guard::config::{ConfigError, ConfigSource, NodeConfig};
 use hub_guard::control::{Command, ControlClient, EnrolmentStep, Reply, RoleName};
 use hub_guard::service::{Guard, Settings, StartError, System, initialise};
+use hub_identity::account::{Account, own_account};
 use hub_identity::attestation::{AttestationError, AttestationVerifier, KeyClaim};
 use hub_identity::entropy::SystemEntropy;
 use hub_identity::signer::Signer as _;
@@ -25,9 +25,10 @@ use hub_protocol::contract::{CHANNEL_VERSIONS, GRANT_PAYLOAD_TYPE};
 use hub_protocol::enrolment::{EnrolmentKeys, Invite};
 use hub_protocol::frame;
 use hub_protocol::key::{AppId, ClientId, NodeId, PublicKey};
-use hub_testing::{ManualClock, MemoryApps, MemoryRelay, TestApproval, memory_tunnel, signer};
+use hub_testing::{
+    ManualClock, MemoryApps, MemoryRelay, PrivateDirectory, TestApproval, memory_tunnel, signer,
+};
 use hub_transport::{ByteStream, RelayDialer as _};
-use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -98,14 +99,14 @@ impl ConfigSource for EditableConfig {
 }
 
 pub struct TestNode {
-    pub directory: TempDir,
+    pub directory: PrivateDirectory,
     pub clock: Arc<ManualClock>,
     pub config: EditableConfig,
     pub access: Arc<Access>,
     pub node_key: PublicKey,
     pub apps: SharedApps,
     pub relay: MemoryRelay,
-    pub uid: u32,
+    pub account: Account,
     stop: Option<oneshot::Sender<()>>,
     running: JoinHandle<Result<(), StartError>>,
 }
@@ -125,7 +126,21 @@ pub fn app(name: &str) -> AppId {
     AppId::parse(name).expect("app")
 }
 
-pub fn default_config(uid: u32, gid: u32) -> String {
+#[cfg(unix)]
+fn adapter_account(directory: &Path) -> String {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let owner = std::fs::metadata(directory).expect("metadata");
+    format!("uid: {}, gid: {}, ", owner.uid(), owner.gid())
+}
+
+#[cfg(windows)]
+const fn adapter_account(_directory: &Path) -> &'static str {
+    ""
+}
+
+pub fn default_config(directory: &Path) -> String {
+    let account = adapter_account(directory);
     format!(
         "
 node_name: lab
@@ -137,7 +152,7 @@ apps:
     connect: tcp:127.0.0.1:8080
     max_duration_s: {{owner: 28800, viewer: 3600}}
   tasks:
-    adapter: {{uid: {uid}, gid: {gid}, modes: [signals, tasks]}}
+    adapter: {{{account}modes: [signals, tasks]}}
     max_duration_s: {{assistant: 2592000}}
 "
     )
@@ -145,10 +160,7 @@ apps:
 
 impl TestNode {
     pub async fn start() -> Self {
-        let directory = tempfile::Builder::new()
-            .prefix("hub")
-            .tempdir_in("/tmp")
-            .expect("directory");
+        let directory = PrivateDirectory::new();
         initialise(directory.path(), &SystemEntropy).expect("initialised");
         Self::start_in(directory, Arc::new(ManualClock::default()), None, None)
             .await
@@ -161,21 +173,21 @@ impl TestNode {
     }
 
     pub async fn start_in(
-        directory: TempDir,
+        directory: PrivateDirectory,
         clock: Arc<ManualClock>,
         config: Option<EditableConfig>,
         metrics_listen: Option<SocketAddr>,
     ) -> Result<Self, StartError> {
-        let owner = std::fs::metadata(directory.path()).expect("metadata");
-        let (uid, gid) = (owner.uid(), owner.gid());
-        let config = config
-            .unwrap_or_else(|| EditableConfig(Arc::new(Mutex::new(default_config(uid, gid)))));
+        let account = own_account().expect("account");
+        let config = config.unwrap_or_else(|| {
+            EditableConfig(Arc::new(Mutex::new(default_config(directory.path()))))
+        });
         let guard = Guard::open(
             Settings {
                 state: directory.path().to_owned(),
                 control_socket: control_socket(directory.path()),
                 adapters: directory.path().to_owned(),
-                administrator: uid,
+                administrator: account,
                 metrics_listen,
             },
             System {
@@ -206,7 +218,7 @@ impl TestNode {
             node_key,
             apps,
             relay,
-            uid,
+            account,
             stop: Some(stop),
             running,
         })
@@ -328,6 +340,24 @@ pub fn commit(keys: &EnrolmentKeys<'_>) -> PrepareEnrolment {
         key_commitment: keys.commitment().to_vec(),
         ..PrepareEnrolment::default()
     }
+}
+
+#[cfg(unix)]
+pub fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let metadata = std::fs::metadata(path).expect("socket");
+    metadata.permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+pub const fn another_account(account: Account) -> Account {
+    account + 1
+}
+
+#[cfg(windows)]
+pub const fn another_account(_account: Account) -> Account {
+    hub_identity::account::ADMINISTRATOR
 }
 
 pub fn control_socket(directory: &Path) -> PathBuf {
@@ -481,6 +511,10 @@ impl<S: ByteStream> TestChannel<S> {
     }
 
     pub async fn send(&mut self, request: impl Into<Request>) {
+        self.send_with(request, b"").await;
+    }
+
+    pub async fn send_with(&mut self, request: impl Into<Request>, early: &[u8]) {
         self.last_request += 1;
         let frame = ClientFrame {
             versions: hub_protocol::common::VersionRange::from(CHANNEL_VERSIONS).into(),
@@ -488,7 +522,9 @@ impl<S: ByteStream> TestChannel<S> {
             request: Some(request.into()),
             ..ClientFrame::default()
         };
-        self.send_frame(&frame).await;
+        let mut bytes = frame::encode(&frame).expect("frame");
+        bytes.extend_from_slice(early);
+        self.stream.write_all(&bytes).await.expect("write");
     }
 
     pub async fn send_frame(&mut self, message: &ClientFrame) {

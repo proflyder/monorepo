@@ -2,6 +2,7 @@ use std::io::{ErrorKind, Result};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer};
+use windows_owner::Sid;
 use windows_owner::pipe::{Instance, client_sid, connect, listen, listen_with};
 use windows_owner::process::own_sid;
 
@@ -17,7 +18,7 @@ fn name(test: &str) -> String {
 async fn sid_after_first_byte(
     server: &mut NamedPipeServer,
     mut client: NamedPipeClient,
-) -> Result<String> {
+) -> Result<Sid> {
     server.connect().await.expect("client");
     client.write_all(b"1").await.expect("write");
     assert_eq!(server.read_u8().await.expect("read"), b'1');
@@ -29,7 +30,9 @@ async fn both_ends_recognise_the_same_user() {
     let name = name("own");
     let mut server = listen(&name, Instance::First).expect("server");
     assert!(listen(&name, Instance::First).is_err());
-    let client = connect(&name).expect("connect");
+    let client = connect(&name, own_sid().expect("own"))
+        .await
+        .expect("connect");
     let sid = sid_after_first_byte(&mut server, client)
         .await
         .expect("sid");
@@ -56,7 +59,7 @@ async fn another_user_is_named_when_the_access_list_lets_it_in() {
     let sid = sid_after_first_byte(&mut server, client)
         .await
         .expect("sid");
-    assert!(sid.starts_with("S-1-5-21-"));
+    assert!(sid.to_string().starts_with("S-1-5-21-"));
     assert_ne!(sid, own_sid().expect("own"));
 }
 
@@ -76,6 +79,20 @@ async fn a_pipe_of_another_user_is_not_trusted() {
     let name = name("foreign");
     let _server = OtherUser::log_on()
         .act(|| listen_with(&name, Instance::First, FOR_EVERYONE).expect("server"));
-    let refused = connect(&name).expect_err("refusal");
+    let refused = connect(&name, own_sid().expect("own"))
+        .await
+        .expect_err("refusal");
     assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+}
+
+#[tokio::test]
+async fn a_client_is_known_before_it_writes() {
+    let name = name("silent");
+    let server = listen_with(&name, Instance::First, FOR_EVERYONE).expect("server");
+    let other = OtherUser::log_on();
+    let _client = other.act(|| ClientOptions::new().open(&name).expect("open"));
+    server.connect().await.expect("client");
+    let sid = client_sid(&server).expect("sid");
+    assert!(sid.to_string().starts_with("S-1-5-21-"));
+    assert_ne!(sid, own_sid().expect("own"));
 }

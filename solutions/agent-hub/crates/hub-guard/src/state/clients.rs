@@ -332,5 +332,5 @@ fn public_key(text: &str) -> Result<PublicKey, RegistryError> {
     PublicKey::from_spki(&spki).map_err(|_| RegistryError::Damaged)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

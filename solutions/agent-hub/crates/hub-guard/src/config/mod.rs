@@ -17,6 +17,8 @@ use hub_protocol::key::{AppId, KeyDigest, KeyError};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::platform::Caller;
+
 const MAX_APPS: usize = 32;
 const MAX_PACKAGE_BYTES: usize = 255;
 
@@ -91,9 +93,24 @@ impl AdapterMode {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdapterConfig {
+    #[cfg(unix)]
     pub uid: u32,
+    #[cfg(unix)]
     pub gid: u32,
     pub modes: BTreeSet<AdapterMode>,
+}
+
+impl AdapterConfig {
+    #[must_use]
+    pub const fn caller(&self) -> Caller {
+        #[cfg(unix)]
+        return Caller {
+            user: self.uid,
+            group: self.gid,
+        };
+        #[cfg(windows)]
+        Caller
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,5 +298,8 @@ fn content_revision(content: &[u8]) -> u64 {
     u64::from_be_bytes(*head)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests;

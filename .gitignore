@@ -79,6 +79,7 @@ dist/
 
 /solutions/code-index/out/
 /packages/rust/windows-owner/out/
+/solutions/agent-hub/windows/out/
 /solutions/agent-hub/crates/hub-connector-windows/out/
 /solutions/windows-logon-provider/out/
 /solutions/windows-logon-provider/target/
