@@ -4,7 +4,8 @@ An installable Linux node of the [agent hub](../../../solutions/agent-hub/README
 the guard, two T3 Code instances with pinned agent programs, an egress proxy, a
 Git token service, and `node-admin`, which installs, updates and checks all of
 it. The first machine is CT 104 ([create it](../proxmox/node/README.md)). A Mac is a
-different kind of node: [MAC.md](MAC.md).
+different kind of node: [MAC.md](MAC.md). The same kind for Windows is in work:
+[windows/README.md](windows/README.md).
 
 CT 104 runs it; no client is enrolled yet. `node-admin self-check` decides whether
 a node may be used.

@@ -22,7 +22,7 @@ pub fn check(tree: &Path, product: &Product, agents: &[Agent]) -> anyhow::Result
         .programs
         .iter()
         .map(|program| format!("bin/{program}"));
-    for path in own.chain(["t3/t3".to_owned()]) {
+    for path in own.chain([product.server.to_owned()]) {
         ensure!(tree.join(&path).is_file(), "the bundle has no {path}");
     }
     let missing = lacking(tree, agents)?;

@@ -14,6 +14,7 @@ case "${1:-linux-x64}" in
   linux-x64)
     product=node-bundle
     admin=node-admin
+    crate=node-admin
     PROGRAMS+=("$CRATES/node-egress:node-egress" "$CRATES/node-gitcred:node-gitcred")
     suffix=-linux-x86_64
     flags=()
@@ -22,14 +23,15 @@ case "${1:-linux-x64}" in
   darwin-arm64)
     product=mac-node-bundle
     admin=mac-node
+    crate=owner-node
     suffix=""
     flags=(-c opt --platforms=//platform/bazel/zig:aarch64_macos)
-    checks=(//projects/home/e2e/mac-node:mac_node_tests //projects/home/e2e/mac-node:fake-t3 "$HUB/crates/hub-relay:hub-relay")
+    checks=(//projects/home/e2e/owner-node:owner_node_tests //projects/home/e2e/owner-node:fake-t3 "$HUB/crates/hub-relay:hub-relay")
     ;;
   *) echo "usage: build.sh [linux-x64|darwin-arm64]" >&2; exit 2 ;;
 esac
 platform="${1:-linux-x64}"
-PROGRAMS+=("$CRATES/$admin:$admin")
+PROGRAMS+=("$CRATES/$crate:$crate")
 
 rm -rf out
 mkdir -p out/programs
@@ -44,14 +46,15 @@ place() {
 for program in "${PROGRAMS[@]}"; do
   place "$program" "$suffix" out/programs
 done
+[[ "$crate" == "$admin" ]] || mv "out/programs/$crate" "out/programs/$admin"
 
 if [[ -z "${RELEASE_VERSION:-}" ]]; then
   echo "build: programs only; a bundle also needs RELEASE_VERSION"
   exit 0
 fi
 
-"$BAZEL" build "$CRATES/$admin:$admin"
-packer="$ROOT/bazel-bin/projects/home/node/crates/$admin/$admin"
+"$BAZEL" build "$CRATES/$crate:$crate"
+packer="$ROOT/bazel-bin/projects/home/node/crates/$crate/$crate"
 mkdir out/release
 bundle="$("$packer" pack --version "$RELEASE_VERSION" --components components.json --platform "$platform" \
   --programs out/programs --output out)"

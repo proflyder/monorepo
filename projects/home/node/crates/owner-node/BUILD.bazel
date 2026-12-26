@@ -1,0 +1,104 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
+    "//projects/home/node/crates/node-release:node_release",
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+] + select({
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "//conditions:default": ["@crates//:rustix"],
+})
+
+rust_library(
+    name = "owner_node_lib",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    compile_data = glob(["templates/*"]),
+    crate_name = "owner_node",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "owner-node",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS + [":owner_node_lib"],
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = glob(["templates/*"]) + [
+        "//projects/home/node:mac-node.example.json",
+        "//projects/home/node:windows-node.example.json",
+    ],
+    crate = ":owner_node_lib",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        "//projects/home/node/crates/node-testing:node_testing",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":owner-node",
+        ":owner_node_lib",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":owner-node",
+        ":owner_node_lib",
+        ":unit_tests",
+    ],
+)
+
+WINDOWS_TARGETS = [
+    ":owner-node",
+    ":owner_node_lib",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)

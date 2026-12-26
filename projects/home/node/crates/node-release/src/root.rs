@@ -21,6 +21,8 @@ impl Root {
 
     #[must_use]
     pub fn path(&self, absolute: &str) -> PathBuf {
-        self.0.join(absolute.trim_start_matches('/'))
+        let mut path = self.0.clone();
+        path.extend(absolute.split('/').filter(|part| !part.is_empty()));
+        path
     }
 }

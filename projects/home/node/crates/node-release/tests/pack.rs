@@ -1,3 +1,5 @@
+use std::io::Cursor;
+
 use node_release::bundle::Product;
 use node_release::bundle::archive::unpack;
 use node_testing::workshop::Workshop;
@@ -5,6 +7,7 @@ use node_testing::workshop::Workshop;
 const PRODUCT: Product = Product {
     name: "node-bundle",
     programs: &["node-admin", "hub-guard", "t3-adapter"],
+    server: "t3/t3",
     versions: "/opt/node/versions",
     incoming: "/var/lib/node/incoming",
 };
@@ -22,7 +25,7 @@ fn a_bundle_has_only_own_programs_and_is_reproducible() {
     assert_eq!(first, std::fs::read(&bundle).expect("read"));
     let target = workshop.directory.path().join("unpacked");
     std::fs::create_dir(&target).expect("create");
-    unpack(first.as_slice(), &target).expect("unpack");
+    unpack(Cursor::new(first), &target).expect("unpack");
     for program in PRODUCT.programs {
         let path = target.join("bin").join(program);
         assert_eq!(&std::fs::read_to_string(path).expect("read"), program);

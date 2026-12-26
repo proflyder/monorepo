@@ -104,7 +104,7 @@ gets a permission error.
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
 - The guard and the adapter accept only root as their administrator. `--as-owner`, which
-  exists only in builds for macOS, puts the own user in its place.
+  exists only in builds for macOS and Windows, puts the own user in its place.
 - T3 gets a fixed list of variables (`environment.rs`), so a token, a proxy or an SSH
   agent of a terminal does not reach the agents. T3 also reads the login shell for its
   `PATH`; `SHELL` points to a small script that answers this one question without the
@@ -115,7 +115,7 @@ gets a permission error.
   accepted the node.
 - The Mac bundle is a package of its own, so a node downloads only programs for its
   platform. `components.json` has one list per platform.
-- `projects/home/e2e/mac-node` runs the whole life of a node under `sandbox-exec`, which
+- `projects/home/e2e/owner-node` runs the whole life of a node under `sandbox-exec`, which
   refuses every write outside of the node folder and the temporary folder and every
   connection beyond loopback. CI runs it on macOS with the programs of the bundle
   (`checks.tar.gz` of the build; it is not published).

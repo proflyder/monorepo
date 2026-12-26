@@ -34,6 +34,7 @@ pub const PRODUCT: Product = Product {
         "hub-guard",
         "t3-adapter",
     ],
+    server: "t3/t3",
     versions: VERSIONS,
     incoming: INCOMING,
 };

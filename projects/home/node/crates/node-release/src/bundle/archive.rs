@@ -1,14 +1,21 @@
-use std::io::{self, Read, Write};
+use std::ffi::OsStr;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::{Archive, EntryType};
+use zip::ZipArchive;
+
+use crate::system::create_unpacked;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_PADDING: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
+const FILE_TYPE: u32 = 0o170_000;
+const REGULAR: u32 = 0o100_000;
+const ZIP: &[u8] = b"PK\x03\x04";
 
 pub struct Hashing<R> {
     inner: R,
@@ -41,7 +48,7 @@ pub fn relative(path: &Path) -> anyhow::Result<PathBuf> {
     let mut clean = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) => clean.push(part),
+            Component::Normal(part) if !names_a_stream(part) => clean.push(part),
             Component::CurDir => {}
             _ => bail!("{} leaves the archive", path.display()),
         }
@@ -50,15 +57,73 @@ pub fn relative(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(clean)
 }
 
+fn names_a_stream(part: &OsStr) -> bool {
+    cfg!(windows) && part.as_encoded_bytes().contains(&b':')
+}
+
 pub enum Kind {
     Directory,
     File { executable: bool },
 }
 
+type Visitor<'a> = dyn FnMut(&Path, Kind, u64, &mut dyn Read) -> anyhow::Result<()> + 'a;
+
 pub fn visit(
-    source: impl Read,
+    mut source: impl Read + Seek,
     mut visitor: impl FnMut(&Path, Kind, u64, &mut dyn Read) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    let start = source.stream_position()?;
+    let mut first = Vec::new();
+    source
+        .by_ref()
+        .take(ZIP.len() as u64)
+        .read_to_end(&mut first)?;
+    source.seek(SeekFrom::Start(start))?;
+    if first == ZIP {
+        visit_zip(source, &mut visitor)
+    } else {
+        visit_tar(source, &mut visitor)
+    }
+}
+
+fn visit_zip(source: impl Read + Seek, visitor: &mut Visitor<'_>) -> anyhow::Result<()> {
+    let mut archive = ZipArchive::new(source)?;
+    ensure!(
+        archive.len() <= MAX_ENTRIES,
+        "the archive has too many entries"
+    );
+    let mut total = 0_u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let size = entry.size();
+        total = total.saturating_add(size);
+        ensure!(total <= MAX_BYTES, "the archive is too large");
+        let name = entry.name()?.into_owned();
+        ensure!(!name.contains('\\'), "{name} is not a plain name");
+        let kind = if entry.is_dir() {
+            Kind::Directory
+        } else {
+            let mode = entry.unix_mode().unwrap_or(REGULAR);
+            ensure!(
+                matches!(mode & FILE_TYPE, 0 | REGULAR),
+                "{name} is not a file"
+            );
+            Kind::File {
+                executable: mode & 0o111 != 0,
+            }
+        };
+        visitor(
+            &relative(Path::new(&name))?,
+            kind,
+            size,
+            &mut entry.by_ref().take(size),
+        )?;
+        io::copy(&mut entry, &mut io::sink())?;
+    }
+    Ok(())
+}
+
+fn visit_tar(source: impl Read, visitor: &mut Visitor<'_>) -> anyhow::Result<()> {
     let mut archive = Archive::new(GzDecoder::new(source));
     let mut total = 0_u64;
     for (index, entry) in archive.entries()?.enumerate() {
@@ -87,9 +152,7 @@ pub fn visit(
     Ok(())
 }
 
-pub fn unpack(source: impl Read, destination: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-
+pub fn unpack(source: impl Read + Seek, destination: &Path) -> anyhow::Result<()> {
     visit(source, |path, kind, _, contents| {
         let target = destination.join(path);
         match kind {
@@ -98,11 +161,7 @@ pub fn unpack(source: impl Read, destination: &Path) -> anyhow::Result<()> {
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(if executable { 0o755 } else { 0o644 })
-                    .open(&target)
+                let mut file = create_unpacked(&target, executable)
                     .with_context(|| format!("cannot create {}", path.display()))?;
                 io::copy(contents, &mut file)?;
                 file.flush()?;

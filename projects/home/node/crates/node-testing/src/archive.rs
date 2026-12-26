@@ -1,6 +1,10 @@
+use std::io::{Cursor, Write as _};
+
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use tar::{Builder, EntryType, Header};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 pub fn archive(entries: &[(&str, EntryType, &[u8])]) -> Vec<u8> {
     let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
@@ -21,4 +25,21 @@ pub fn archive(entries: &[(&str, EntryType, &[u8])]) -> Vec<u8> {
         .expect("finish")
         .finish()
         .expect("compress")
+}
+
+pub fn zip(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+    for (name, contents) in entries {
+        match contents {
+            Some(contents) => {
+                writer.start_file(*name, options).expect("file");
+                writer.write_all(contents).expect("contents");
+            }
+            None => writer.add_directory(*name, options).expect("directory"),
+        }
+    }
+    writer.finish().expect("finish").into_inner()
 }

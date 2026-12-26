@@ -1,0 +1,21 @@
+{
+  "node": "pc-a",
+  "owner": { "name": "Home Owner", "home": "C:\\Users\\owner" },
+  "agents": {
+    "claude": "C:\\Users\\owner\\.local\\bin\\claude.exe",
+    "codex": "C:\\Users\\owner\\AppData\\Roaming\\npm\\codex.cmd"
+  },
+  "path": [
+    "C:\\Users\\owner\\.local\\bin",
+    "C:\\Users\\owner\\AppData\\Roaming\\npm",
+    "C:\\Program Files\\nodejs"
+  ],
+  "t3_port": 3783,
+  "relay_address": "192.0.2.10:7443",
+  "relay_key": "abababababababababababababababababababababababababababababababab",
+  "client_relay_address": "relay.example.com:7444",
+  "android_app": {
+    "package": "com.example.app",
+    "signing_certificate_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  }
+}

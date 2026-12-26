@@ -6,6 +6,7 @@ use node_testing::workshop::Workshop;
 const PRODUCT: Product = Product {
     name: "node-bundle",
     programs: &["node-admin", "hub-guard", "t3-adapter"],
+    server: "t3/t3",
     versions: "/opt/node/versions",
     incoming: "/var/lib/node/incoming",
 };

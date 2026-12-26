@@ -1,0 +1,201 @@
+use std::process::Child;
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+use node_release::root::Root;
+use node_release::system::remove_if_present;
+use tokio::time::{Instant, MissedTickBehavior, interval};
+
+use crate::config::NodeConfig;
+use crate::launch::{Part, launch, open_log, prepare, private_directory};
+use crate::layout::{CONFIG, SUPERVISOR_LOCK, TEMPORARY};
+use crate::process::find;
+use crate::record::{PartRecord, Record, hold_supervisor_lock};
+use crate::system::supervision::{Group, Host, end_all, explain, leave_the_terminal, look};
+
+const TICK: Duration = Duration::from_millis(500);
+const LOOK: Duration = Duration::from_secs(1);
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+const STEADY: Duration = Duration::from_secs(60);
+
+struct Kept {
+    part: Part,
+    running: Option<(Child, Group)>,
+    since: Instant,
+    next: Instant,
+    failures: u32,
+    record: PartRecord,
+}
+
+#[must_use]
+fn pause(failures: u32) -> Duration {
+    FIRST_PAUSE
+        .saturating_mul(2_u32.saturating_pow(failures))
+        .min(LONGEST_PAUSE)
+}
+
+impl Kept {
+    fn new(part: Part) -> Self {
+        let now = Instant::now();
+        Self {
+            part,
+            running: None,
+            since: now,
+            next: now,
+            failures: 0,
+            record: PartRecord::default(),
+        }
+    }
+
+    fn start(&mut self, root: &Root, config: &NodeConfig) -> anyhow::Result<()> {
+        prepare(self.part, root, config)?;
+        let log = open_log(root, self.part.name())?;
+        let mut command = launch(self.part, root, config)?.command();
+        command.stdout(log.try_clone()?).stderr(log);
+        let (child, group) = Group::start(&mut command)
+            .with_context(|| format!("cannot start {}", self.part.name()))?;
+        self.since = Instant::now();
+        self.record.starts += 1;
+        self.record.process = find(child.id())?;
+        self.running = Some((child, group));
+        Ok(())
+    }
+
+    fn ended(&mut self, reason: String) {
+        if self.since.elapsed() > STEADY {
+            self.failures = 0;
+        }
+        self.next = Instant::now() + pause(self.failures);
+        self.failures += 1;
+        println!("{} ended: {reason}", self.part.name());
+        self.record.last_end = Some(reason);
+        self.record.process = None;
+    }
+
+    async fn tend(&mut self, root: &Root, config: &NodeConfig) -> anyhow::Result<bool> {
+        if let Some((mut child, group)) = self.running.take() {
+            let Some(status) = child.try_wait()? else {
+                self.running = Some((child, group));
+                return Ok(false);
+            };
+            self.ended(explain(status));
+            group.end(root, self.part).await?;
+            return Ok(true);
+        }
+        if Instant::now() < self.next {
+            return Ok(false);
+        }
+        if let Err(error) = self.start(root, config) {
+            self.ended(format!("{error:#}"));
+        }
+        Ok(true)
+    }
+}
+
+struct Supervisor<'a> {
+    root: &'a Root,
+    config: NodeConfig,
+    host: Host,
+    parts: Vec<Kept>,
+    saved: Record,
+}
+
+impl Supervisor<'_> {
+    fn save(&mut self) -> anyhow::Result<()> {
+        let record = Record {
+            supervisor: self.host.own().cloned(),
+            parts: self
+                .parts
+                .iter()
+                .map(|kept| (kept.part, kept.record.clone()))
+                .collect(),
+            family: self
+                .parts
+                .iter()
+                .filter_map(|kept| kept.running.as_ref())
+                .flat_map(|(_, group)| group.members())
+                .collect(),
+        };
+        if record != self.saved {
+            record.save(self.root)?;
+            self.saved = record;
+        }
+        Ok(())
+    }
+
+    fn look(&mut self) -> anyhow::Result<()> {
+        let running = self.parts.iter_mut();
+        look(running.filter_map(|kept| Some(&mut kept.running.as_mut()?.1)))
+    }
+
+    async fn work(&mut self) -> anyhow::Result<()> {
+        let mut ticks = interval(TICK);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut looked = Instant::now();
+        loop {
+            tokio::select! {
+                () = self.host.asked_to_stop() => return Ok(()),
+                _ = ticks.tick() => {}
+            }
+            for index in 0..self.parts.len() {
+                if self.parts[index].tend(self.root, &self.config).await? {
+                    self.save()?;
+                }
+            }
+            #[cfg(unix)]
+            self.host.keep_watched(self.root)?;
+            if looked.elapsed() > LOOK {
+                ensure!(
+                    self.root.path(SUPERVISOR_LOCK).exists(),
+                    "the folder of the node is gone"
+                );
+                self.look()?;
+                self.save()?;
+                looked = Instant::now();
+            }
+        }
+    }
+
+    async fn end(&mut self) -> anyhow::Result<()> {
+        self.look()?;
+        let running = self.parts.iter_mut();
+        end_all(self.root, running.filter_map(|kept| kept.running.take())).await?;
+        Record::default().save(self.root)
+    }
+}
+
+pub async fn supervise(root: &Root) -> anyhow::Result<()> {
+    leave_the_terminal()?;
+    let Some(_lock) = hold_supervisor_lock(root)? else {
+        println!("another supervisor runs");
+        return Ok(());
+    };
+    let config = NodeConfig::load(&root.path(CONFIG))?;
+    remove_if_present(&root.path(TEMPORARY))?;
+    private_directory(&root.path(TEMPORARY))?;
+    let mut supervisor = Supervisor {
+        root,
+        config,
+        host: Host::new(root)?,
+        parts: Part::ALL.into_iter().map(Kept::new).collect(),
+        saved: Record::default(),
+    };
+    println!("the supervisor runs as process {}", std::process::id());
+    let worked = supervisor.work().await;
+    supervisor.end().await?;
+    println!("the supervisor stops");
+    worked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pause_grows_to_a_minute() {
+        let pauses: Vec<_> = (0..9).map(|failures| pause(failures).as_secs()).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(pause(u32::MAX), LONGEST_PAUSE);
+    }
+}

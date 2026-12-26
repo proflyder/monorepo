@@ -45,6 +45,7 @@ async fn a_repeated_lock_is_written_once_per_change() {
     }
     assert!(node.access.is_locked());
     assert!((1..=4).contains(&written()), "{}", written());
+    node.access.enforce();
     let before = written();
     node.command(Command::Unlock).await;
     guest.ask(Lock::default()).await;

@@ -42,3 +42,23 @@ fn a_nested_job_ends_without_its_neighbour() {
     assert_eq!(Lines::of(&mut neighbour).next(), "ready");
     assert!(Watched::new(neighbour.id()).is_running());
 }
+
+#[test]
+fn a_job_lists_its_programs_and_can_end_them() {
+    let job = Job::ending_with_its_handle(Breakaway::Refused).expect("job");
+    let mut parent = job.spawn(&mut probe(&["supervisor"])).expect("parent");
+    let mut lines = Lines::of(&mut parent);
+    let (first, second) = (lines.next(), lines.next());
+    let expected = [
+        parent.id(),
+        first.parse().expect("number"),
+        second.parse().expect("number"),
+    ];
+    let listed = job.processes().expect("list");
+    assert!(expected.iter().all(|process| listed.contains(process)));
+    let watched = expected.map(Watched::new);
+    job.end().expect("end");
+    assert!(watched.iter().all(|process| process.ends_within(SOON)));
+    parent.wait().expect("reaped");
+    assert_eq!(job.processes().expect("list"), []);
+}

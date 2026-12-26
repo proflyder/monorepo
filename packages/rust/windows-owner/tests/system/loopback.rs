@@ -1,4 +1,4 @@
-use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, TcpListener, TcpStream};
 
 use windows_owner::{process, socket};
 
@@ -30,4 +30,20 @@ fn an_address_in_use_is_not_shared() {
     assert!(socket::listen(address).is_err());
     let everywhere = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, address.port());
     assert!(socket::listen(everywhere).is_err());
+}
+
+#[test]
+fn every_listener_of_a_port_is_found_with_its_program() {
+    let listener = socket::listen(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).expect("listener");
+    let address = listener.local_addr().expect("address");
+    let second = TcpListener::bind((Ipv6Addr::LOCALHOST, address.port())).expect("second");
+    let mut found = socket::listening_on(address.port()).expect("table");
+    found.sort_by_key(|listening| listening.address);
+    let addresses: Vec<_> = found.iter().map(|listening| listening.address).collect();
+    assert_eq!(addresses, [address, second.local_addr().expect("address")]);
+    assert!(
+        found
+            .iter()
+            .all(|listening| listening.process == std::process::id())
+    );
 }
