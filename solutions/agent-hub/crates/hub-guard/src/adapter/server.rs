@@ -20,12 +20,14 @@ use crate::metrics::Metrics;
 use crate::platform::{self, Caller, LocalListener};
 
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+const FAREWELL: Duration = Duration::from_secs(5);
 
 type Socket = (AppId, AdapterMode);
 
 struct Running {
     caller: Caller,
-    _stop: DropGuard,
+    withdrawn: CancellationToken,
+    stop: DropGuard,
 }
 
 pub struct AdapterServers<K> {
@@ -85,8 +87,18 @@ impl<K: SignalSink> AdapterServers<K> {
     }
 
     fn stop(&mut self, socket: &Socket) {
-        self.running.remove(socket);
+        let running = self.running.remove(socket);
         if socket.1 == AdapterMode::Tasks {
+            if let Some(Running {
+                withdrawn, stop, ..
+            }) = running
+            {
+                withdrawn.cancel();
+                tokio::spawn(async move {
+                    sleep(FAREWELL).await;
+                    drop(stop);
+                });
+            }
             self.links.remove(&socket.0);
         }
         if let Err(error) = platform::remove(&self.path(socket)) {
@@ -105,21 +117,24 @@ impl<K: SignalSink> AdapterServers<K> {
         let app = socket.0.clone();
         let stop = CancellationToken::new();
         let stopping = stop.clone();
+        let withdrawn = CancellationToken::new();
         match socket.1 {
             AdapterMode::Signals => {
                 let signals = self.signals.clone();
                 let served = app.clone();
                 let serve = move |stream| signals::serve(signals.clone(), served.clone(), stream);
-                let listen = listen(listener, app, caller, serve);
+                let listen = listen(listener, app, caller, withdrawn.clone(), serve);
                 tokio::spawn(stopping.run_until_cancelled_owned(listen));
             }
             AdapterMode::Tasks => {
                 let link = self.links.add(app.clone());
-                let (served, grants) = (app.clone(), self.grants.clone());
-                let serve = move |stream| {
-                    tasks::serve(link.clone(), served.clone(), grants.clone(), stream)
+                let access = tasks::AccessNews {
+                    app: app.clone(),
+                    grants: self.grants.clone(),
+                    withdrawn: withdrawn.clone(),
                 };
-                let listen = listen(listener, app, caller, serve);
+                let serve = move |stream| tasks::serve(link.clone(), access.clone(), stream);
+                let listen = listen(listener, app, caller, withdrawn.clone(), serve);
                 tokio::spawn(stopping.run_until_cancelled_owned(listen));
             }
         }
@@ -127,7 +142,8 @@ impl<K: SignalSink> AdapterServers<K> {
             socket,
             Running {
                 caller,
-                _stop: stop.drop_guard(),
+                withdrawn,
+                stop: stop.drop_guard(),
             },
         );
         true
@@ -151,13 +167,14 @@ async fn listen<F>(
     listener: LocalListener,
     app: AppId,
     caller: Caller,
+    withdrawn: CancellationToken,
     serve: impl Fn(Box<dyn ByteStream>) -> F,
 ) where
     F: Future<Output = ()> + Send + 'static,
 {
     let mut connection = JoinSet::new();
-    loop {
-        match listener.accept().await {
+    while let Some(accepted) = withdrawn.run_until_cancelled(listener.accept()).await {
+        match accepted {
             Ok(local) if !caller.is(local.user) => {
                 tracing::warn!(%app, user = %local.user, "a foreign account called an adapter socket");
             }
@@ -175,4 +192,6 @@ async fn listen<F>(
             }
         }
     }
+    drop(listener);
+    while connection.join_next().await.is_some() {}
 }

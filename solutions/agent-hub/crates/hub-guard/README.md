@@ -146,6 +146,10 @@ The guard listens on `<adapters-dir>/<app>.<mode>.sock`, where the mode is
 - A task call waits 30 seconds for its answer.
 - On a tasks socket the guard first sends `TaskAccess` with the clients that have
   access, and again after every change. Task calls follow.
+- When the configuration takes the tasks socket away or can no longer be read, the
+  adapter gets an empty `TaskAccess` before the connection closes. A closed connection
+  alone means nothing to an adapter: its tasks go on. The guard waits 5 seconds for an
+  adapter that does not read, then cuts the connection. Open calls fail at once.
 
 Remaining risk: the adapter runs as the account of its app. A compromised app
 account can forge signals or task answers of its own instance, but not of another
