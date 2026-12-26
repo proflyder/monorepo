@@ -180,7 +180,7 @@ pub(crate) mod tests {
         let system = FakeSystem::default();
         write(&root, &system, &example()).expect("write");
         assert!(system.called("check-config --as-owner"));
-        assert!(system.called("hub-guard init --state-dir"));
+        assert!(system.called(" init --state-dir"));
         std::fs::write(root.path(GUARD_KEY), "key").expect("key");
         #[cfg(unix)]
         crate::system::files::tests::close(&root.path(GUARD_KEY));

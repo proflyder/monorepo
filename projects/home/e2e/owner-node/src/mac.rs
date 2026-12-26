@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 
 use node_testing::archive::archive;
 use owner_node::system::process::signal;
@@ -19,10 +19,6 @@ pub fn packed(files: &[(&str, &[u8])]) -> Vec<u8> {
             .map(|&(name, content)| (name, EntryType::Regular, content)),
     );
     archive(&entries)
-}
-
-pub fn from_a_terminal(command: &mut Command) -> std::io::Result<Child> {
-    command.spawn()
 }
 
 pub fn end(process: u32) {
