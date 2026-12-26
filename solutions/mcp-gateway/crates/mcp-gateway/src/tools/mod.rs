@@ -7,7 +7,7 @@ pub mod infra_report;
 pub mod phone;
 pub mod time;
 
-use agent_work::AgentWork;
+use agent_work::WorkList;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -314,7 +314,7 @@ pub struct Deps {
     pub bb_targets: Option<Arc<crate::bb::BbResolver>>,
     pub bb_pending: Arc<KeyedStore<crate::bb::SpawnAction>>,
     pub bb_mode: Arc<AgentMode>,
-    pub hub_work: Option<Arc<dyn AgentWork>>,
+    pub assistant_work: Option<Arc<dyn WorkList>>,
     pub currency: Option<Arc<dyn crate::currency::CurrencyApi>>,
 }
 
@@ -366,8 +366,8 @@ impl Deps {
     }
 
     #[must_use]
-    pub fn agent_work(&self) -> Option<Arc<dyn AgentWork>> {
-        if let Some(work) = &self.hub_work {
+    pub fn agent_work(&self) -> Option<Arc<dyn WorkList>> {
+        if let Some(work) = &self.assistant_work {
             return Some(Arc::clone(work));
         }
         let api = self.bb.clone().filter(|backend| backend.configured())?;

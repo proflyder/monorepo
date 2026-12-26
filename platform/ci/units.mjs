@@ -693,12 +693,6 @@ export const config = {
       paths: [
         "solutions/mcp-gateway/**",
         "solutions/agent-host/crates/agent-work/**",
-        "solutions/agent-host/crates/agent-work-hub/**",
-        "solutions/agent-hub/crates/hub-connector/**",
-        "solutions/agent-hub/crates/hub-identity/**",
-        "solutions/agent-hub/crates/hub-protocol/**",
-        "solutions/agent-hub/crates/hub-transport/**",
-        "packages/rust/android-attestation/**",
         "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",

@@ -1,9 +1,11 @@
+mod offer;
 mod spoken;
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+pub use offer::{Chosen, NotOffered, Offer, Wish};
 pub use spoken::{Match, best_match, normalize};
 
 pub const MAX_PROMPT_BYTES: usize = 12 * 1024;
@@ -12,6 +14,8 @@ pub const MAX_PROMPT_BYTES: usize = 12 * 1024;
 pub struct TargetEntry {
     #[serde(default)]
     pub project: String,
+    #[serde(default)]
+    pub hub_target: Option<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
     #[serde(default)]
@@ -64,6 +68,9 @@ pub struct Refusal {
 impl TargetEntry {
     #[must_use]
     pub fn names(&self, project: Project<'_>) -> bool {
+        if self.hub_target.as_deref() == Some(project.id) {
+            return true;
+        }
         if let Some(suffix) = self.project.strip_prefix('*') {
             return project
                 .name
@@ -85,6 +92,7 @@ impl BbTargets {
         file.prompt_rules = file.prompt_rules.trim().to_owned();
         for entry in &mut file.targets {
             entry.project = entry.project.trim().to_owned();
+            entry.hub_target = trimmed(entry.hub_target.take());
             entry.provider = trimmed(entry.provider.take());
             entry.model = trimmed(entry.model.take());
             entry.effort = trimmed(entry.effort.take());
@@ -291,6 +299,24 @@ efforts:
             let found = targets.project(&LIVE, spoken).map(|(index, _)| index);
             assert_eq!(found, Ok(index), "{spoken}");
         }
+    }
+
+    #[test]
+    fn a_target_of_the_hub_answers_to_the_spoken_names_of_its_project() {
+        let file = FILE.replace(
+            "project: proj_mono",
+            "project: proj_mono\n    hub_target: monorepo",
+        );
+        let targets = BbTargets::parse(file.as_bytes()).expect("targets");
+        let live = ["monorepo", "notes"].map(|alias| Project {
+            id: alias,
+            name: alias,
+        });
+        for spoken in ["в станции", "монорепа", "monorepo"] {
+            let found = targets.project(&live, spoken).map(|(index, _)| index);
+            assert_eq!(found, Ok(0), "{spoken}");
+        }
+        assert!(targets.project(&live, "сайт").is_err());
     }
 
     #[test]

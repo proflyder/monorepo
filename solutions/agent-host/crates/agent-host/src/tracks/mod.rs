@@ -364,7 +364,7 @@ pub struct Tracks {
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     syncing: Arc<AtomicBool>,
-    interrupted: Mutex<Vec<Worker>>,
+    interrupted: Mutex<Vec<Unsettled>>,
     resolving: tokio::sync::Mutex<()>,
     github_run: Mutex<Option<github::ResolverRun>>,
 }
@@ -408,7 +408,11 @@ impl Tracks {
             home_chat::model::SessionKind::Watch,
         )
         .map_err(|key| anyhow::anyhow!("tracks: {}", key.as_str()))?;
-        let interrupted = store.starting_workers()?;
+        let interrupted = store
+            .starting_workers()?
+            .into_iter()
+            .map(Unsettled::new)
+            .collect();
         Ok(Arc::new(Self {
             store,
             host,

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::Tracks;
 use super::store::{TrackStatus, Upsert};
-use crate::bb_tools::{PROTOCOL_VERSION, authorized, rpc_error};
+use crate::agents::{PROTOCOL_VERSION, authorized, rpc_error};
 use crate::watch::{Link, Reply};
 
 #[must_use]

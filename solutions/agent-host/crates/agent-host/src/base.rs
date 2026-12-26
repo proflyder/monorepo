@@ -1,9 +1,9 @@
 use crate::config::InstanceConfig;
-use crate::{bb_tools, runtime, tracks, watch};
+use crate::{agents, runtime, tracks, watch};
 
 #[derive(Clone, Default)]
 pub struct BuiltinTokens {
-    pub bb: Option<String>,
+    pub agents: Option<String>,
     pub tracks: Option<String>,
     pub watches: Option<String>,
 }
@@ -24,15 +24,15 @@ pub fn load_secrets(config: &mut InstanceConfig) -> Result<Vec<String>, String> 
 }
 
 fn token(wanted: bool, known: Option<String>) -> Option<String> {
-    wanted.then(|| known.unwrap_or_else(bb_tools::new_token))
+    wanted.then(|| known.unwrap_or_else(agents::new_token))
 }
 
 impl Base {
     pub fn load(mut config: InstanceConfig, known: BuiltinTokens) -> Result<Self, String> {
         let skipped_secrets = load_secrets(&mut config)?;
-        let bb = token(config.bb.is_some(), known.bb);
-        if let Some(token) = &bb {
-            bb_tools::register(&mut config, token);
+        let agent_tools = token(config.bb.is_some(), known.agents);
+        if let Some(token) = &agent_tools {
+            agents::register(&mut config, token);
         }
         let tracks = token(config.tracks.is_some(), known.tracks);
         if let Some(token) = &tracks {
@@ -46,7 +46,7 @@ impl Base {
         Ok(Self {
             config,
             tokens: BuiltinTokens {
-                bb,
+                agents: agent_tools,
                 tracks,
                 watches,
             },

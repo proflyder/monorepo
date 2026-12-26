@@ -569,11 +569,11 @@ fn keyed_store_keeps_keys_independent() {
     let clock = Arc::new(ManualClock::new(epoch()));
     let store: KeyedStore<String> =
         KeyedStore::new(std::time::Duration::from_secs(10), clock.clone());
-    store.put("bb.spawn", "one".to_owned());
+    store.put("agents.spawn", "one".to_owned());
     clock.advance(5);
     store.put("other", "two".to_owned());
     clock.advance(5);
-    assert!(store.peek("bb.spawn").is_none());
+    assert!(store.peek("agents.spawn").is_none());
     assert_eq!(store.take("other"), Some("two".to_owned()));
 }
 

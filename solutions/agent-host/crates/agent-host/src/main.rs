@@ -151,6 +151,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             )
         }
         Command::HubEnrol { state_dir } => {
+            restrict_file_mode();
             let state = agent_work_hub::HubState::open(&state_dir)?;
             let mut input = std::io::BufReader::new(std::io::stdin());
             agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;

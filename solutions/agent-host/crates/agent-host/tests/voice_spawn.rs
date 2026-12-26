@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agent_host::InstanceConfig;
+use agent_host::agents::Agents;
 use agent_host::bb_tools::{BbTools, Bridge};
 use agent_host::config::BbDefaults;
 use agent_host::runner::BoxFuture;
@@ -83,21 +84,23 @@ impl Bridge for LiveBridge {
     }
 }
 
-fn tools(bridge: &Arc<LiveBridge>) -> Arc<BbTools> {
+fn tools(bridge: &Arc<LiveBridge>) -> Agents {
     let config = personal();
     let bb = config.bb.expect("bb block");
-    BbTools::with_lock(
+    let threads = BbTools::with_lock(
         Arc::clone(bridge) as Arc<dyn Bridge>,
         bb.defaults,
         bb.locked,
-        "token".into(),
     )
-    .with_spawn(&config.bb_spawn)
+    .with_spawn(&config.bb_spawn);
+    Agents::new(threads, "token".into())
 }
 
 async fn start(args: Value) -> Result<Value, String> {
     let bridge = Arc::new(LiveBridge::default());
-    tools(&bridge).call_tool("bb_thread_start", &args).await?;
+    tools(&bridge)
+        .call_tool("agent_thread_start", &args)
+        .await?;
     let mut spawns = bridge.spawns.lock().expect("spawns");
     assert_eq!(spawns.len(), 1);
     Ok(spawns.remove(0))
@@ -124,7 +127,7 @@ async fn the_failed_voice_request_now_reaches_the_right_target() {
     assert_eq!(spawn["title"], "Проверить ридми");
     let prompt = spawn["prompt"].as_str().expect("prompt");
     assert!(prompt.starts_with("проверь ридми\n\nПравила:"), "{prompt}");
-    assert!(prompt.contains("bb thread spawn"), "{prompt}");
+    assert!(prompt.contains("запуск других агентов"), "{prompt}");
     assert_eq!(prompt.matches("Правила:").count(), 1, "{prompt}");
 }
 
@@ -133,18 +136,18 @@ async fn instance_rules_replace_the_shared_ones() {
     let mut spawn = personal().bb_spawn;
     spawn.prompt_rules = Some(" own rules\n".into());
     let bridge = Arc::new(LiveBridge::default());
-    BbTools::new(
+    let threads = BbTools::new(
         Arc::clone(&bridge) as Arc<dyn Bridge>,
         BbDefaults::default(),
-        "token".into(),
     )
-    .with_spawn(&spawn)
-    .call_tool(
-        "bb_thread_start",
-        &json!({ "project": "monorepo", "prompt": "x" }),
-    )
-    .await
-    .expect("spawn");
+    .with_spawn(&spawn);
+    Agents::new(threads, "token".into())
+        .call_tool(
+            "agent_thread_start",
+            &json!({ "project": "monorepo", "prompt": "x" }),
+        )
+        .await
+        .expect("spawn");
     let spawns = bridge.spawns.lock().expect("spawns");
     assert_eq!(spawns[0]["prompt"], "x\n\nown rules");
 }
@@ -229,7 +232,6 @@ async fn a_configured_project_is_never_matched_by_sound() {
             project: Some("монорепа".into()),
             ..BbDefaults::default()
         },
-        "token".into(),
     )
     .with_spawn(&personal().bb_spawn);
     let error = tools.pinned_target().await.expect_err("exact names only");
@@ -241,15 +243,15 @@ async fn a_missing_names_file_keeps_exact_names_working() {
     let mut spawn = personal().bb_spawn;
     spawn.targets_file = Some("/nonexistent/bb-targets.yaml".into());
     let bridge = Arc::new(LiveBridge::default());
-    let tools = BbTools::new(
+    let threads = BbTools::new(
         Arc::clone(&bridge) as Arc<dyn Bridge>,
         BbDefaults::default(),
-        "token".into(),
     )
     .with_spawn(&spawn);
+    let tools = Agents::new(threads, "token".into());
     tools
         .call_tool(
-            "bb_thread_start",
+            "agent_thread_start",
             &json!({ "project": "monorepo", "prompt": "x" }),
         )
         .await

@@ -1,3 +1,4 @@
+mod agents;
 mod cards;
 mod catalog;
 mod completions;
@@ -104,6 +105,7 @@ pub fn router(state: Shared) -> Router {
             "/v1/chat/messages/{id}/actions/{action}",
             post(cards::press),
         )
+        .route("/api/agents/call", post(agents::call))
         .route("/api/compaction/run", post(run_compaction))
         .route("/api/watches", get(watches::list))
         .route("/api/watches/{id}/run", post(watches::run))

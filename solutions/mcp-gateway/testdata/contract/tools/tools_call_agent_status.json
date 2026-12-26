@@ -1,6 +1,6 @@
 {
-  "name": "tools_call_bb_status",
-  "description": "bb_status: only personal-profile threads are listed; an empty state and a bridge error.",
+  "name": "tools_call_agent_status",
+  "description": "agent_status: only personal-profile threads are listed; an empty state and a bridge error.",
   "compare": "semantic",
   "steps": [
     {
@@ -93,7 +93,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_status"
+            "name": "agent_status"
           }
         }
       },
@@ -133,7 +133,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_status"
+            "name": "agent_status"
           }
         }
       },
@@ -173,7 +173,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_status"
+            "name": "agent_status"
           }
         }
       },

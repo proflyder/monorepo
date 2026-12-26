@@ -2,14 +2,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_host::agents::Agents;
 use agent_host::api::{ApiState, router};
+use agent_host::bb_tools::{BbTools, Bridge};
+use agent_host::config::{Backend, BbDefaults};
 use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
+use agent_host::runner::BoxFuture;
 use agent_host::store::Store;
 use agent_host::{InstanceConfig, Runner};
+use agent_work::{
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
+    WorkList, WorkResult, WorkState, WorkStatus,
+};
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
+use mcp_gateway::agents::AssistantWork;
+use mcp_gateway::assistants::Upstream;
 use mcp_gateway::panel::catalog::{CatalogApi, toolsets as gateway_toolsets};
 use mcp_gateway::panel::history::{Health, HistoryApi, RelayClient};
 use serde_json::{Value, json};
@@ -711,4 +721,139 @@ async fn non_stream_completion_reports_failure_kind() {
         reply["choices"][0]["message"]["content"],
         FailureKind::RateLimited.text()
     );
+}
+
+struct OneTask;
+
+impl AgentWork for OneTask {
+    fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+        let lab = Target {
+            id: "lab".to_owned(),
+            name: "lab".to_owned(),
+            ..Target::default()
+        };
+        Box::pin(async { Ok(vec![lab]) })
+    }
+
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        Box::pin(async move {
+            Ok(Started {
+                id: request.idempotency_key,
+                repeated: false,
+                detail: json!({ "text": request.text }),
+            })
+        })
+    }
+
+    fn status<'a>(&'a self, id: &'a str) -> WorkFuture<'a, WorkStatus> {
+        Box::pin(async move {
+            Ok(WorkStatus {
+                state: WorkState::WaitsForOwner,
+                detail: json!({ "threadId": id }),
+            })
+        })
+    }
+
+    fn result<'a>(&'a self, _: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
+        Box::pin(async move {
+            Ok(WorkResult {
+                state: WorkState::Finished,
+                cursor: Some(after + 1),
+                spoken: None,
+                text: "done".to_owned(),
+                detail: Value::Null,
+            })
+        })
+    }
+
+    fn send(&self, _: SendWork) -> WorkFuture<'_, Sent> {
+        Box::pin(async { Err(WorkError::new("no_grant", "access is closed")) })
+    }
+
+    fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
+        Box::pin(async move { Ok(json!({ "threadId": id })) })
+    }
+}
+
+impl WorkList for OneTask {
+    fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
+        Box::pin(async {
+            Ok(json!({ "threads": [
+                { "threadId": "k1", "project": "lab", "status": "running", "updatedAt": 7 },
+            ] }))
+        })
+    }
+}
+
+struct NoBridge;
+
+impl Bridge for NoBridge {
+    fn call(&self, _: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { panic!("bb is not asked while the hub is chosen") })
+    }
+}
+
+async fn gateway_client(key: &str, agents: bool) -> AssistantWork {
+    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    let config = Arc::new(config());
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let api = config.api.clone().expect("api");
+    let host = Host::new(config, FakeRunner::new(), Arc::clone(&store));
+    if agents {
+        let threads = BbTools::new(Arc::new(NoBridge), BbDefaults::default());
+        let tools = Agents::new(threads, "token".to_owned())
+            .with_hub(Some(Arc::new(OneTask)), None)
+            .starting_in(Backend::Hub)
+            .with_titles(store);
+        let _first = host.agents.set(Arc::new(tools));
+    }
+    let state = ApiState::new(host, api, KEY.to_owned());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, router(state)).await });
+    AssistantWork::new(&Upstream {
+        url,
+        token: key.to_owned(),
+    })
+    .expect("client")
+}
+
+#[tokio::test]
+async fn the_gateway_works_with_agents_through_the_assistant() {
+    let work = gateway_client(KEY, true).await;
+    assert_eq!(work.targets().await.expect("targets")[0].id, "lab");
+    let order = StartWork {
+        target: Some("lab".to_owned()),
+        title: Some("Fix the alarm".to_owned()),
+        text: "fix".to_owned(),
+        idempotency_key: "k1".to_owned(),
+        ..StartWork::default()
+    };
+    let started = work.start(order).await.expect("start");
+    assert_eq!((started.id.as_str(), started.repeated), ("k1", false));
+    let status = work.status("k1").await.expect("status");
+    assert_eq!(status.state, WorkState::WaitsForOwner);
+    let result = work.result("k1", 4).await.expect("result");
+    assert_eq!((result.cursor, result.text.as_str()), (Some(5), "done"));
+    let closed = work.send(SendWork::default()).await.expect_err("closed");
+    assert_eq!(closed, WorkError::new("no_grant", "access is closed"));
+    work.stop("k1").await.expect("stop");
+    let listed = mcp_gateway::agents::threads(&work, ListWork::default())
+        .await
+        .expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Fix the alarm");
+    assert_eq!(listed[0].updated_at, Some(7));
+}
+
+#[tokio::test]
+async fn agent_calls_need_the_key_and_an_instance_with_agents() {
+    let stranger = gateway_client("wrong-key", true).await;
+    let refused = stranger.targets().await.expect_err("wrong key");
+    assert_eq!(refused.code, "assistant_unavailable");
+    let empty = gateway_client(KEY, false).await;
+    let refused = empty.targets().await.expect_err("no agents");
+    assert_eq!(refused.code, "not_enrolled");
 }

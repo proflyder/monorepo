@@ -4,8 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_work::{AgentChoice, StartWork};
-use agent_work_hub::Failure;
-use bb_targets::{BbTargets, Project, PromptTooLong};
+use bb_targets::{BbTargets, NotOffered, Offer, Project, PromptTooLong, Wish};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -429,12 +428,6 @@ impl StatusQuery {
             recent_hours: None,
         }
     }
-
-    #[must_use]
-    pub fn recent(mut self, hours: u32) -> Self {
-        self.recent_hours = Some(hours);
-        self
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,26 +546,6 @@ fn unresolved(refusal: &bb_targets::Refusal) -> ResolveError {
     }
 }
 
-#[must_use]
-pub const fn hub_speech(failure: Failure) -> &'static str {
-    match failure {
-        Failure::NodeAway => "Узел с агентами не отвечает.",
-        Failure::NoGrant => "Доступ к задачам на узле закрыт. Откройте его на своём устройстве.",
-        Failure::Locked => "Узел заблокирован. Разблокируйте его на самом узле.",
-        Failure::NotEnrolled => "Помощник не зарегистрирован на узле.",
-        Failure::TargetNeeded => "Не указан проект.",
-        Failure::TargetUnknown => "На узле нет такого проекта.",
-        Failure::TaskUnknown => "Такая задача не найдена.",
-        Failure::WaitsForOwner => "Агент ждёт вашего решения. Ответьте ему на своём устройстве.",
-        Failure::Busy => "На узле слишком много задач. Попробуйте позже.",
-        Failure::Unavailable => "Узел не ответил. Задача могла запуститься, проверьте её.",
-        Failure::TextSize => "Задача пустая или слишком длинная.",
-        Failure::AgentChosenByNode => "Модель и усилие выбирает узел.",
-        Failure::Refused => "Узел отклонил запрос.",
-        Failure::Protocol => "Узел ответил непонятно.",
-    }
-}
-
 impl BbResolver {
     pub fn load(path: &str) -> Result<Self, String> {
         let data = std::fs::read(path).map_err(|error| format!("bb targets: {error}"))?;
@@ -612,6 +585,44 @@ impl BbResolver {
             .project(&live, spoken)
             .map_err(|refusal| unresolved(&refusal))?;
         targets.get(index).ok_or(ResolveError::TargetNotFound)
+    }
+
+    pub fn task_agent(
+        &self,
+        target: &agent_work::Target,
+        model: &str,
+        effort: &str,
+    ) -> Result<AgentChoice, ResolveError> {
+        let said = |word: &'_ str| !word.trim().is_empty();
+        let wish = Wish {
+            provider: None,
+            model: Some(model).filter(|word| said(word)),
+            effort: Some(effort).filter(|word| said(word)),
+        };
+        let offers: Vec<Offer<'_>> = target
+            .agents
+            .iter()
+            .map(|agent| Offer {
+                provider: &agent.provider,
+                model: &agent.model,
+                efforts: &agent.efforts,
+            })
+            .collect();
+        let chosen = self
+            .names
+            .choice(&offers, wish)
+            .map_err(|error| match error {
+                NotOffered::Agent => ResolveError::ModelNotFound,
+                NotOffered::Effort => ResolveError::EffortNotSupported,
+            })?;
+        Ok(
+            chosen.map_or_else(AgentChoice::default, |chosen| AgentChoice {
+                provider: Some(chosen.provider),
+                model: Some(chosen.model),
+                effort: chosen.effort,
+                machine: None,
+            }),
+        )
     }
 
     pub fn resolve(

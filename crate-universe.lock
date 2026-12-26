@@ -1,5 +1,5 @@
 {
-  "checksum": "310cb99c0e4ff89dc53d37c9f53e387b9741b15b973403243140a3f983b3ae1e",
+  "checksum": "e1b135c082376f876040bab318ce3bde45ba4c4fb97318dc001a7d88e3b97847",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -741,6 +741,10 @@
     "agent-work 0.1.0": {
       "common_attrs": {
         "deps": [
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
           {
             "id": "serde_json 1.0.154",
             "target": "serde_json"

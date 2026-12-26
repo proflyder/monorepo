@@ -1,11 +1,13 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use agent_work::StartWork;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::keys;
+use crate::config::Backend;
 use crate::watch::{Link, Reply};
 
 const SCHEMA: &str = "
@@ -38,6 +40,11 @@ CREATE TABLE IF NOT EXISTS track_worker_prompts (
     action TEXT NOT NULL
 );
 ";
+const WORKER_COLUMNS: &str = "press, track, state, thread, cursor, handled, backend, launch";
+const ADDED_WORKER_COLUMNS: [(&str, &str); 2] = [
+    ("backend", "TEXT NOT NULL DEFAULT 'bb'"),
+    ("launch", "TEXT"),
+];
 const MAX_HISTORY: usize = 50;
 const MAX_SOURCES: usize = 50;
 const MAX_LINKS: usize = 20;
@@ -257,6 +264,8 @@ pub struct Worker {
     pub thread: String,
     pub cursor: i64,
     pub handled: i64,
+    pub backend: Backend,
+    pub launch: Option<StartWork>,
 }
 
 pub struct TrackStore {
@@ -277,10 +286,27 @@ impl TrackStore {
 
     fn with(connection: Connection) -> Result<Self, TrackError> {
         connection.execute_batch(SCHEMA)?;
+        Self::add_worker_columns(&connection)?;
         Self::backfill_keys(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    fn add_worker_columns(connection: &Connection) -> Result<(), TrackError> {
+        for (column, kind) in ADDED_WORKER_COLUMNS {
+            let known: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('track_workers') WHERE name = ?1)",
+                params![column],
+                |row| row.get(0),
+            )?;
+            if !known {
+                connection.execute_batch(&format!(
+                    "ALTER TABLE track_workers ADD COLUMN {column} {kind}"
+                ))?;
+            }
+        }
+        Ok(())
     }
 
     fn backfill_keys(connection: &Connection) -> Result<(), TrackError> {
@@ -686,10 +712,26 @@ impl TrackStore {
         })
     }
 
+    pub fn note_launch(
+        &self,
+        press: &str,
+        backend: Backend,
+        launch: Option<&StartWork>,
+    ) -> Result<(), TrackError> {
+        let launch = launch.map(serde_json::to_string).transpose()?;
+        self.locked(|connection| {
+            connection.execute(
+                "UPDATE track_workers SET backend = ?2, launch = ?3 WHERE press = ?1",
+                params![press, backend.as_str(), launch],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn finish_worker(&self, press: &str, thread: Option<&str>) -> Result<(), TrackError> {
         self.locked(|connection| {
             connection.execute(
-                "UPDATE track_workers SET state = ?2, thread = ?3 WHERE press = ?1",
+                "UPDATE track_workers SET state = ?2, thread = ?3, launch = NULL WHERE press = ?1",
                 params![
                     press,
                     if thread.is_some() {
@@ -728,15 +770,24 @@ impl TrackStore {
             thread: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
             cursor: row.get(4)?,
             handled: row.get(5)?,
+            backend: match row.get::<_, String>(6)?.as_str() {
+                "hub" => Backend::Hub,
+                _ => Backend::Bb,
+            },
+            launch: row
+                .get::<_, Option<String>>(7)?
+                .and_then(|launch| serde_json::from_str(&launch).ok()),
         })
     }
 
     fn active_in(connection: &Connection, track: &str) -> Result<Option<Worker>, TrackError> {
         Ok(connection
             .query_row(
-                "SELECT press, track, state, thread, cursor, handled FROM track_workers
-                 WHERE track = ?1 AND state IN ('starting', 'running', 'asking', 'blocked')
-                 ORDER BY rowid DESC LIMIT 1",
+                &format!(
+                    "SELECT {WORKER_COLUMNS} FROM track_workers
+                     WHERE track = ?1 AND state IN ('starting', 'running', 'asking', 'blocked')
+                     ORDER BY rowid DESC LIMIT 1"
+                ),
                 params![track],
                 Self::worker_of,
             )
@@ -759,7 +810,7 @@ impl TrackStore {
     fn workers_where(&self, condition: &str) -> Result<Vec<Worker>, TrackError> {
         self.locked(|connection| {
             let mut statement = connection.prepare(&format!(
-                "SELECT press, track, state, thread, cursor, handled FROM track_workers
+                "SELECT {WORKER_COLUMNS} FROM track_workers
                  WHERE {condition}"
             ))?;
             let rows = statement.query_map([], Self::worker_of)?;

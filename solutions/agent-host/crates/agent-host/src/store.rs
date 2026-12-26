@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS queued_turns (
     channel TEXT,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    started_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bot_messages (
     message INTEGER PRIMARY KEY,
     session TEXT NOT NULL,
@@ -47,6 +52,7 @@ CREATE TABLE IF NOT EXISTS bot_messages (
 ";
 const PREVIEW_CHARS: usize = 80;
 const QUEUED_TURN_SECONDS: f64 = 30.0 * 24.0 * 3600.0;
+const AGENT_TASK_SECONDS: f64 = 90.0 * 24.0 * 3600.0;
 const BOT_MESSAGE_SECONDS: f64 = 90.0 * 24.0 * 3600.0;
 
 #[derive(Debug, thiserror::Error)]
@@ -354,6 +360,34 @@ impl Store {
         )?;
         drop(connection);
         Ok(())
+    }
+
+    pub fn remember_task(&self, id: &str, title: &str) -> Result<(), StoreError> {
+        let stamp = now();
+        let connection = self.lock();
+        connection.execute(
+            "DELETE FROM agent_tasks WHERE started_at < ?1",
+            params![stamp - AGENT_TASK_SECONDS],
+        )?;
+        connection.execute(
+            "INSERT OR REPLACE INTO agent_tasks (id, title, started_at) VALUES (?1, ?2, ?3)",
+            params![id, title, stamp],
+        )?;
+        drop(connection);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn task_title(&self, id: &str) -> Option<String> {
+        self.lock()
+            .query_row(
+                "SELECT title FROM agent_tasks WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
     }
 
     pub fn message_session(&self, message: i64) -> Result<Option<String>, StoreError> {

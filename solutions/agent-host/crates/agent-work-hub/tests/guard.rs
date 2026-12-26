@@ -27,8 +27,8 @@ use hub_protocol::adapter::{AdapterToGuard, GuardToAdapter};
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::{
-    Attestation, ChallengeRequest, Denied, DenyCode, GrantAction, TargetList, TaskList,
-    TaskResponse, TaskResult, TaskState, TaskStatus,
+    AgentOption, Attestation, ChallengeRequest, Denied, DenyCode, GrantAction, Target, TargetList,
+    TaskList, TaskResponse, TaskResult, TaskState, TaskStatus,
 };
 use hub_protocol::common::VersionRange;
 use hub_protocol::contract::{ADAPTER_VERSIONS, GRANT_PAYLOAD_TYPE};
@@ -284,8 +284,23 @@ fn task(state: TaskState) -> TaskStatus {
 fn adapter_answer(request: &Request) -> TaskResponse {
     let response = match request {
         Request::Targets(_) => TargetList {
-            aliases: vec!["lab".to_owned()],
+            aliases: vec!["lab".to_owned(), "old".to_owned()],
+            targets: vec![Target {
+                alias: "lab".to_owned(),
+                agents: vec![AgentOption {
+                    provider: "runner".to_owned(),
+                    model: "model-x".to_owned(),
+                    efforts: vec!["low".to_owned()],
+                    ..AgentOption::default()
+                }],
+                ..Target::default()
+            }],
             ..TargetList::default()
+        }
+        .into(),
+        Request::Start(start) if start.title == "not today" => Denied {
+            code: DenyCode::DENY_CODE_AGENT_NOT_ALLOWED.into(),
+            ..Denied::default()
         }
         .into(),
         Request::Start(start) if start.alias == "lab" => task(TaskState::TASK_STATE_RUNNING).into(),
@@ -377,7 +392,7 @@ async fn an_assistant_enrols_and_works_only_while_the_owner_allows_it() {
     assert_eq!(mode & 0o777, 0o600);
 
     let calls = start_adapter(&node).await;
-    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
+    let work = HubWork::open(&node.hub()).expect("work");
     let closed = work.targets().await.expect_err("no grant");
     assert_eq!(closed.code, Failure::NoGrant.code());
     assert!(calls.lock().expect("calls").is_empty());
@@ -430,7 +445,7 @@ async fn the_cursor_of_a_message_waits_for_its_own_turn() {
     node.enrol_hub().await;
     node.open_tasks().await;
     let calls = start_adapter(&node).await;
-    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
+    let work = HubWork::open(&node.hub()).expect("work");
     let message = SendWork {
         id: "task-1".to_owned(),
         text: "go on".to_owned(),
@@ -465,7 +480,7 @@ async fn the_list_keeps_the_order_of_the_node_and_its_limits() {
     node.enrol_hub().await;
     node.open_tasks().await;
     let _calls = start_adapter(&node).await;
-    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
+    let work = HubWork::open(&node.hub()).expect("work");
     let list = |limit, recent_hours| {
         work.list(ListWork {
             limit,
@@ -491,7 +506,7 @@ async fn the_guard_enrols_no_other_role_without_an_approval_key() {
         let refused = enrol_with(&node.hub(), &invite).await;
         let expected = CallError::Denied(DenyCode::DENY_CODE_ENROLMENT_REFUSED);
         assert!(matches!(refused, Err(EnrolError::Call(error)) if error == expected));
-        let opened = HubWork::open(&node.hub(), Failure::text).err();
+        let opened = HubWork::open(&node.hub()).err();
         assert!(matches!(opened, Some(StateError::NotEnrolled)));
     }
     node.enrol_hub().await;
@@ -506,14 +521,7 @@ async fn unsuitable_calls_never_reach_the_node() {
     node.enrol_hub().await;
     node.open_tasks().await;
     let calls = start_adapter(&node).await;
-    let work = HubWork::open(&node.hub(), Failure::text).expect("work");
-    let chosen = StartWork {
-        agent: AgentChoice {
-            model: Some("model-x".to_owned()),
-            ..AgentChoice::default()
-        },
-        ..start("lab")
-    };
+    let work = HubWork::open(&node.hub()).expect("work");
     let nowhere = StartWork {
         target: None,
         ..start("lab")
@@ -522,11 +530,7 @@ async fn unsuitable_calls_never_reach_the_node() {
         text: "x".repeat(12 * 1024 + 1),
         ..start("lab")
     };
-    for (request, failure) in [
-        (chosen, Failure::AgentChosenByNode),
-        (nowhere, Failure::TargetNeeded),
-        (long, Failure::TextSize),
-    ] {
+    for (request, failure) in [(nowhere, Failure::TargetNeeded), (long, Failure::TextSize)] {
         let refused = work.start(request).await.expect_err("refused");
         assert_eq!(refused.code, failure.code());
     }
@@ -537,6 +541,71 @@ async fn unsuitable_calls_never_reach_the_node() {
     assert!(calls.lock().expect("calls").is_empty());
     let foreign = work.status("task-2").await.expect_err("another task");
     assert_eq!(foreign.code, Failure::Protocol.code());
+}
+
+fn wish(target: &str, model: &str, effort: Option<&str>) -> StartWork {
+    StartWork {
+        agent: AgentChoice {
+            model: Some(model.to_owned()),
+            effort: effort.map(str::to_owned),
+            ..AgentChoice::default()
+        },
+        title: Some("\u{e9}".repeat(300)),
+        ..start(target)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_is_sent_only_when_the_node_offers_it() {
+    let node = Node::start().await;
+    node.enrol_hub().await;
+    node.open_tasks().await;
+    let calls = start_adapter(&node).await;
+    let work = HubWork::open(&node.hub()).expect("work");
+    let on_a_machine = StartWork {
+        agent: AgentChoice {
+            machine: Some("other".to_owned()),
+            ..AgentChoice::default()
+        },
+        ..start("lab")
+    };
+    for (request, failure) in [
+        (wish("old", "model-x", None), Failure::AgentChosenByNode),
+        (wish("lab", "model-y", None), Failure::AgentNotAllowed),
+        (
+            wish("lab", "model-x", Some("max")),
+            Failure::AgentNotAllowed,
+        ),
+        (wish("away", "model-x", None), Failure::TargetUnknown),
+        (on_a_machine, Failure::AgentNotAllowed),
+    ] {
+        let refused = work.start(request).await.expect_err("refused");
+        assert_eq!(refused.code, failure.code());
+    }
+    let is_start = |call: &&Request| matches!(call, Request::Start(_));
+    assert_eq!(
+        calls.lock().expect("calls").iter().filter(is_start).count(),
+        0
+    );
+
+    let allowed = wish("lab", "model-x", Some("low"));
+    work.start(allowed).await.expect("started");
+    let sent = calls.lock().expect("calls").pop();
+    let Some(Request::Start(sent)) = sent else {
+        panic!("no start");
+    };
+    assert_eq!(sent.title.chars().count(), 200);
+    let agent = sent.agent.as_option().expect("agent");
+    assert_eq!(
+        [&agent.provider, &agent.model, &agent.effort],
+        ["", "model-x", "low"]
+    );
+    let changed = StartWork {
+        title: Some("not today".to_owned()),
+        ..start("lab")
+    };
+    let refused = work.start(changed).await.expect_err("refused by the node");
+    assert_eq!(refused.code, Failure::AgentNotAllowed.code());
 }
 
 struct Closed;

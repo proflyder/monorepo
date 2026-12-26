@@ -644,9 +644,11 @@ fn example_configs_are_valid() {
         assert_eq!(config.instance, instance);
         assert!(config.channels.contains_key(channel), "{name}");
         if config.bb.is_some() {
-            agent_host::bb_tools::register(&mut config, "token");
-            config.validate().expect("instance with built-in bb tools");
-            assert!(config.mcp_servers["bb"].builtin, "{name}");
+            agent_host::agents::register(&mut config, "token");
+            config
+                .validate()
+                .expect("instance with built-in agent tools");
+            assert!(config.mcp_servers["agents"].builtin, "{name}");
         }
         if config.tracks.is_some() {
             agent_host::tracks::register(&mut config, "token");
@@ -679,18 +681,18 @@ fn example_configs_are_valid() {
         }
         if variable == "PERSONAL_INSTANCE_CONFIG" {
             let voice = &config.channels["voice"];
-            assert!(voice.toolsets.iter().any(|name| name == "bb-threads"));
+            assert!(voice.toolsets.iter().any(|name| name == "agent-threads"));
             let deny = config
                 .process()
                 .map(|process| process.default_deny_tools.clone())
                 .unwrap_or_default();
             let policies = agent_host::policy::resolve(&config, &deny).expect("policies");
             let voice_policy = &policies["voice"];
-            assert!(voice_policy.allows("mcp__bb__bb_thread_start"));
+            assert!(voice_policy.allows("mcp__agents__agent_thread_start"));
             for card_tool in [
-                "mcp__infra__bb_prepare_spawn",
-                "mcp__infra__bb_confirm",
-                "mcp__infra__bb_cancel",
+                "mcp__infra__agent_prepare_spawn",
+                "mcp__infra__agent_confirm",
+                "mcp__infra__agent_cancel",
             ] {
                 assert!(!voice_policy.allows(card_tool), "voice: {card_tool}");
                 for channel in ["app", "telegram"] {

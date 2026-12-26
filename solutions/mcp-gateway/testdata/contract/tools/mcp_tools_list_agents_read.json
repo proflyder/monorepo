@@ -1,6 +1,6 @@
 {
-  "name": "mcp_tools_list_bb_read",
-  "description": "MCP tools/list with only bb.read: a single read-only bb_status tool.",
+  "name": "mcp_tools_list_agents_read",
+  "description": "MCP tools/list with only agents.read: a single read-only agent_status tool.",
   "compare": "semantic",
   "steps": [
     {
@@ -112,7 +112,7 @@
                   "additionalProperties": false,
                   "type": "object"
                 },
-                "name": "bb_status"
+                "name": "agent_status"
               }
             ]
           }

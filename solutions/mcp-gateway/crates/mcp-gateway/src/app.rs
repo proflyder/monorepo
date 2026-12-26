@@ -7,9 +7,9 @@ use home_runtime::{Supervisor, shutdown_signal};
 use home_telemetry::TelemetryBuilder;
 use tokio::net::TcpListener;
 
-use agent_work::AgentWork;
-use agent_work_hub::{HubState, HubWork};
+use agent_work::WorkList;
 
+use crate::agents::AssistantWork;
 use crate::bb::{self, BbApi, BbResolver, Dispatcher};
 use crate::checks;
 use crate::config::Config;
@@ -33,15 +33,6 @@ use crate::voice;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-
-pub async fn enrol_at_hub() -> anyhow::Result<()> {
-    let directory = std::env::var("MCP_HUB_STATE_DIR")
-        .unwrap_or_else(|_| crate::config::DEFAULT_HUB_STATE_DIR.to_owned());
-    let state = HubState::open(std::path::Path::new(&directory))?;
-    let mut input = std::io::BufReader::new(std::io::stdin());
-    agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;
-    Ok(())
-}
 
 pub async fn run() -> anyhow::Result<()> {
     let config = Config::load()
@@ -166,14 +157,10 @@ pub async fn run() -> anyhow::Result<()> {
         )))
     };
 
-    let hub_work: Option<Arc<dyn AgentWork>> = match &config.hub_state_dir {
-        Some(directory) => {
-            let state = HubState::open(directory).context("agent hub state")?;
-            let work = HubWork::open(&state, bb::hub_speech).context("agent hub")?;
-            Some(Arc::new(work))
-        }
-        None => None,
-    };
+    let assistant_work = config
+        .agents_by_assistant
+        .then(|| assistant_work(&config))
+        .transpose()?;
 
     let deps = Arc::new(Deps {
         catalog,
@@ -215,7 +202,7 @@ pub async fn run() -> anyhow::Result<()> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
-        hub_work,
+        assistant_work,
         currency,
     });
 
@@ -224,7 +211,7 @@ pub async fn run() -> anyhow::Result<()> {
     } else {
         let work = deps
             .agent_work()
-            .expect("the voice route configuration requires the bb bridge");
+            .expect("the voice route configuration requires agent work");
         Some(voice::router(voice::Options {
             work,
             routes: config.voice_routes.clone(),
@@ -355,6 +342,17 @@ pub async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn assistant_work(config: &Config) -> anyhow::Result<Arc<dyn WorkList>> {
+    let entry = config
+        .assistants
+        .iter()
+        .flat_map(|directory| &directory.entries)
+        .find(|entry| entry.agents)
+        .context("MCP_AGENT_WORK=assistant needs MCP_APP_API and an assistant with agents: true")?;
+    let work = AssistantWork::new(&entry.upstream).map_err(anyhow::Error::msg)?;
+    Ok(Arc::new(work))
+}
+
 fn non_empty(value: &str) -> Option<String> {
     (!value.trim().is_empty()).then(|| value.trim().to_owned())
 }
@@ -384,7 +382,7 @@ fn start_panel(
         .map_err(anyhow::Error::msg)?;
     let relay = Arc::new(relay);
     Ok(Arc::new(crate::panel::Panel::new(crate::panel::Sources {
-        bb: deps.bb.clone().filter(|_| agents),
+        agents: deps.agent_work().filter(|_| agents),
         history: Some(Arc::clone(&relay) as Arc<dyn crate::panel::history::HistoryApi>),
         catalog: Some(relay as Arc<dyn crate::panel::catalog::CatalogApi>),
         mode: Arc::clone(&deps.bb_mode),

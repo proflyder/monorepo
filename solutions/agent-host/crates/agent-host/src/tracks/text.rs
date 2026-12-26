@@ -28,19 +28,26 @@ pub const WORKER_COMMENT_LABEL: &str = "С комментарием";
 pub const WORKER_CANCEL_LABEL: &str = "Отмена";
 pub const WORKER_ANSWER_LABEL: &str = "Ответить";
 pub const WORKER_STOP_LABEL: &str = "Остановить";
-pub const WORKER_STOP_CONFIRM_TEXT: &str = "Остановить воркера и его дочерние треды?";
+pub const WORKER_STOP_CONFIRM_TEXT: &str = "Остановить воркера и всё, что он запустил?";
 pub const WORKER_COMMENT_PROMPT_TEXT: &str =
     "Напишите комментарий для воркера ответом на это сообщение.";
 pub const WORKER_ANSWER_PROMPT_TEXT: &str = "Напишите ответ воркеру ответом на это сообщение.";
 pub const WORKER_STARTED_TEXT: &str = "Воркер запущен: {thread}";
 pub const WORKER_FAILED_TEXT: &str = "Воркер не запущен: {reason}";
 pub const WORKER_INTERRUPTED_TEXT: &str =
-    "Запуск воркера прервал перезапуск. Проверьте в bb, не создан ли тред, и запустите снова.";
+    "Запуск воркера прервал перезапуск. Проверьте в {place}, не создан ли тред, и запустите снова.";
+pub const WORKER_UNSURE_TEXT: &str =
+    "Узел не ответил на запуск воркера. Проверяю, запустился ли он.";
+pub const WORKER_NOT_SENT_TEXT: &str =
+    "Запуск воркера прервал перезапуск, задача не отправлена. Запустите снова.";
+pub const BB_PLACE: &str = "bb";
+pub const HUB_PLACE: &str = "T3 Code";
+pub const HUB_THREAD: &str = "{id} (T3 Code)";
 pub const WORKER_BUSY_TEXT: &str = "У трека уже работает воркер.";
-pub const WORKER_UNAVAILABLE_TEXT: &str = "bb не настроен для этого экземпляра.";
+pub const WORKER_UNAVAILABLE_TEXT: &str = "Агенты не настроены для этого экземпляра.";
 pub const WORKER_RUNNING_LINE: &str = "Воркер работает: {thread}";
 pub const WORKER_ASKING_LINE: &str = "Воркер ждёт ответа: {thread}";
-pub const WORKER_BLOCKED_LINE: &str = "Воркер ждёт подтверждения в bb: {thread}";
+pub const WORKER_BLOCKED_LINE: &str = "Воркер ждёт решения в {place}: {thread}";
 pub const WORKER_ANSWERED_TEXT: &str = "Ответ отправлен воркеру.";
 pub const WORKER_ANSWER_FAILED_TEXT: &str = "Ответ не отправлен: {reason}";
 pub const WORKER_NOT_ASKING_TEXT: &str = "Воркер сейчас ничего не спрашивает.";
@@ -51,8 +58,11 @@ pub const WORKER_ANSWER_NOTE: &str = "Ответ воркеру: {text}";
 pub const WORKER_REVIEW_NOTE: &str = "Воркер закончил, нужна проверка: {text}";
 pub const WORKER_DONE_NOTE: &str = "Воркер закончил: {text}";
 pub const WORKER_FAILED_NOTE: &str = "Воркер упал: {text}";
-pub const WORKER_GONE_NOTE: &str = "Тред воркера {thread} удалён.";
-pub const WORKER_BLOCKED_NEXT: &str = "Подтвердить действие воркера в bb";
+pub const WORKER_GONE_NOTE: &str = "Тред воркера {thread} удалён или больше не виден.";
+pub const WORKER_BLOCKED_NEXT: &str = "Открыть тред воркера в {place} и ответить ему";
+pub const WORKER_ENDED_NEXT: &str = "Воркер остановлен на узле, проверьте его тред в T3 Code";
+pub const WORKER_CUT_NEXT: &str = "Воркер закончил, отчёт обрезан: прочитайте его тред в T3 Code";
+pub const WORKER_LOST_NEXT: &str = "За воркером больше не слежу: {reason}";
 pub const WORKER_DONE_NEXT: &str = "Проверить итог воркера и закрыть трек: {text}";
 pub const WORKER_SILENT_NEXT: &str = "Воркер закончил без отчёта, проверьте его тред";
 pub const WORKER_SILENT_NOTE: &str = "Воркер закончил без отчёта";
@@ -71,7 +81,10 @@ pub const PROPOSE_PROMPT: &str = "Draft the reply the owner should send for this
 pub const REPLY_CONTEXT: &str = "The owner replied to this track's card. Continue the track; save changes with the track tools.";
 
 pub const WORKER_PROMPT: &str = "You are the root worker for one of the owner's tracks. Work on the track below.\n\nFollow the workspace AGENTS.md rules. Never post to Slack, Jira, a pull request or any other outside place without the owner's explicit approval: ask first.";
-pub const WORKER_REPORT_RULES: &str = "Reporting: end every answer with exactly one marker line, it is copied to the owner's track card.\n- TRACK-ASK: <one-line question> when you need the owner (a question, a decision, approval to post). Then stop; the owner's answer arrives as your next message.\n- TRACK-REVIEW: <one line, with the PR or result link> when you finished and the owner must review or merge.\n- TRACK-DONE: <one line, with the result link> when you finished and nothing is left for the owner.\n- TRACK-FAILED: <one line> when you cannot continue.";
+pub const WORKER_REPORT_RULES: &str = "Reporting: {edge} every answer with exactly one marker line, it is copied to the owner's track card.\n- TRACK-ASK: <one-line question> when you need the owner (a question, a decision, approval to post). Then stop; the owner's answer arrives as your next message.\n- TRACK-REVIEW: <one line, with the PR or result link> when you finished and the owner must review or merge.\n- TRACK-DONE: <one line, with the result link> when you finished and nothing is left for the owner.\n- TRACK-FAILED: <one line> when you cannot continue.";
+pub const WORKER_SHORT_REPORT_RULES: &str =
+    "Keep every answer under 1500 characters: a longer one is cut at its end.";
+pub const WORKER_ALONE_RULES: &str = "Work alone: do not start other agent threads.";
 pub const WORKER_CHILD_RULES: &str = "Child workers: only for a very large task, split it into child threads set up exactly like you, started as your children with this command (prompt on stdin):\n{command}\nChild title: your own title's reference (the part before the first \" · \", for example ABC-42 or PR repo#17) then \" · \" and the subtask in a few words, at most 60 characters. Start every child prompt with: \"You are a child worker: never start other threads.\" Child workers never start threads. After a child finishes and you collected its result, delete it: bb thread delete <child id> --yes. Before TRACK-REVIEW or TRACK-DONE, run bb thread list --json and make sure no thread with your id as parentThreadId remains.";
 pub const WORKER_NO_CHILD_RULES: &str = "Do not start other bb threads.";
 pub const WORKER_TRACK_HEADER: &str = "Track";

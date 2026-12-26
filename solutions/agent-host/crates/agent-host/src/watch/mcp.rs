@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::{RunError, Watches, text};
-use crate::bb_tools::{PROTOCOL_VERSION, authorized, rpc_error};
+use crate::agents::{PROTOCOL_VERSION, authorized, rpc_error};
 use crate::config::{InstanceConfig, McpServer};
 
 pub const SERVER: &str = "watches";

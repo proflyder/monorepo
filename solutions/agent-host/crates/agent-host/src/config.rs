@@ -64,6 +64,8 @@ pub struct InstanceConfig {
     #[serde(default)]
     pub bb_spawn: BbSpawnConfig,
     #[serde(default)]
+    pub agents: AgentsConfig,
+    #[serde(default)]
     pub tool_hints: Option<crate::tool_hints::ToolHintsConfig>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
@@ -176,6 +178,35 @@ pub struct BbDefaults {
     pub machine: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    #[default]
+    Bb,
+    Hub,
+}
+
+impl Backend {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bb => "bb",
+            Self::Hub => "hub",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsConfig {
+    #[serde(default)]
+    pub backend: Backend,
+    #[serde(default)]
+    pub hub_state_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BbSpawnConfig {
@@ -200,8 +231,6 @@ pub struct BbConfig {
     pub defaults: BbDefaults,
     #[serde(default)]
     pub locked: bool,
-    #[serde(default)]
-    pub hub_state_dir: Option<PathBuf>,
     #[serde(default)]
     pub thread_url: Option<String>,
     #[serde(default = "default_child_reasoning")]
@@ -246,8 +275,8 @@ const fn default_monitor_interval() -> u64 {
     60
 }
 
-pub const BB_SERVER: &str = "bb";
-pub const BB_TOKEN_ENV: &str = "AGENT_HOST_BB_MCP_TOKEN";
+pub const AGENTS_SERVER: &str = "agents";
+pub const AGENTS_TOKEN_ENV: &str = "AGENT_HOST_AGENTS_MCP_TOKEN";
 pub const WORKSPACE_DIR: &str = "workspace";
 
 fn default_workspace_branch() -> String {
@@ -690,7 +719,7 @@ impl InstanceConfig {
         if let Some(dir) = &mut self.skills.dir {
             join(dir);
         }
-        if let Some(dir) = self.bb.as_mut().and_then(|bb| bb.hub_state_dir.as_mut()) {
+        if let Some(dir) = &mut self.agents.hub_state_dir {
             join(dir);
         }
         if let Some(file) = &mut self.bb_spawn.targets_file {
@@ -727,11 +756,15 @@ impl InstanceConfig {
     }
 
     #[must_use]
-    pub fn bb_lock_problem(&self) -> Option<String> {
-        self.bb
-            .as_ref()
-            .filter(|bb| bb.locked && bb.defaults.project.is_none())
-            .map(|_| "bb.locked needs bb.defaults.project".to_owned())
+    pub fn lock_problem(&self) -> Option<String> {
+        let locked = self.bb.as_ref().filter(|bb| bb.locked)?;
+        let (project, field) = match self.agents.backend {
+            Backend::Bb => (&locked.defaults.project, "bb.defaults.project"),
+            Backend::Hub => (&self.agents.target, "agents.target"),
+        };
+        project
+            .is_none()
+            .then(|| format!("bb.locked needs {field}"))
     }
 
     pub fn validate(&self) -> Result<(), RunnerError> {
@@ -842,12 +875,22 @@ impl InstanceConfig {
         if let Some(workspace) = &self.workspace {
             workspace.check().map_err(RunnerError::Config)?;
         }
+        if self.agents.backend == Backend::Hub
+            && (self.agents.hub_state_dir.is_none() || self.bb.is_none())
+        {
+            return invalid("agents.backend hub needs agents.hub_state_dir and a bb block".into());
+        }
+        if self
+            .agents
+            .target
+            .as_deref()
+            .is_some_and(|target| target.trim().is_empty())
+        {
+            return invalid("agents.target must not be empty".into());
+        }
         if let Some(bb) = &self.bb {
             if !is_loopback(&bb.listen) {
                 return invalid("bb.listen must be a loopback address".into());
-            }
-            if bb.locked && bb.hub_state_dir.is_some() {
-                return invalid("bb.hub_state_dir is not for a locked instance".into());
             }
             if bb.address_env.is_empty() {
                 return invalid("bb.address_env must name the SSH address variable".into());
@@ -859,7 +902,7 @@ impl InstanceConfig {
                 return invalid("bb.worker_compaction.context_percent must be 1-100".into());
             }
             if self.workspace.is_none()
-                && let Some(problem) = self.bb_lock_problem()
+                && let Some(problem) = self.lock_problem()
             {
                 return invalid(problem);
             }
@@ -872,11 +915,11 @@ impl InstanceConfig {
             }
             if self
                 .mcp_servers
-                .get(BB_SERVER)
+                .get(AGENTS_SERVER)
                 .is_some_and(|server| !server.builtin)
             {
                 return invalid(format!(
-                    "mcp_servers.{BB_SERVER} is reserved for the built-in bb tools"
+                    "mcp_servers.{AGENTS_SERVER} is reserved for the built-in agent tools"
                 ));
             }
         }

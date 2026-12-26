@@ -12,6 +12,7 @@ rust_library(
     name = "bb_targets",
     srcs = [
         "src/lib.rs",
+        "src/offer.rs",
         "src/spoken.rs",
     ],
     edition = "2024",
