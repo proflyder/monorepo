@@ -1,5 +1,6 @@
 pub mod acceptance;
 pub mod activation;
+pub mod agent;
 pub mod agents;
 pub mod bundle;
 pub mod config;

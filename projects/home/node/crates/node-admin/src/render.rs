@@ -1,6 +1,7 @@
 use node_egress::address::special_v4_networks;
 use serde_json::{Map, Value, json};
 
+use crate::agent::Agent;
 use crate::config::NodeConfig;
 use crate::instance::Instance;
 use crate::layout::{FIREWALL, GUARD_CONFIG, GUARD_GROUP, SYSUSERS, TMPFILES, UNITS};
@@ -59,10 +60,6 @@ const PLAIN: &[(&str, &str)] = &[
         include_str!("../templates/gitconfig"),
     ),
     (
-        "/etc/codex/config.toml",
-        include_str!("../templates/codex.toml"),
-    ),
-    (
         "/etc/sysctl.d/90-node.conf",
         include_str!("../templates/sysctl.conf"),
     ),
@@ -81,12 +78,13 @@ pub const FIXED_PATHS: &[&str] = &[
     TMPFILES,
     CLAUDE_SETTINGS,
     T3_POLICY,
-    "/etc/codex/config.toml",
+    CODEX_SETTINGS,
     "/etc/sysctl.d/90-node.conf",
     "/etc/systemd/journald.conf.d/node.conf",
     "/etc/systemd/journald@node-apps.conf",
 ];
-const CLAUDE_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
+const CODEX_SETTINGS: &str = "/etc/codex/config.toml";
+pub const CLAUDE_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 const T3_POLICY: &str = "/etc/t3code/policy.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,15 +188,15 @@ pub fn files(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> Vec<
     );
     files.extend(shared_units(config));
     files.push(Rendered::text(FIREWALL, Access::Root, firewall(config)));
-    files.push(Rendered::text(
-        CLAUDE_SETTINGS,
-        Access::Public,
-        pretty(&claude_settings()),
-    ));
+    files.extend(config.agents.iter().map(|&agent| agent_settings(agent)));
     files.push(Rendered::text(
         T3_POLICY,
         Access::Public,
-        pretty(&t3_policy(&config.node, Instance::Assistant)),
+        pretty(&t3_policy(
+            &config.node,
+            Instance::Assistant,
+            &host_agents(config),
+        )),
     ));
     if let Some(app) = &config.github_app {
         let accounts: Vec<_> = Instance::ALL
@@ -287,11 +285,14 @@ fn instance_files(config: &NodeConfig, instance: Instance, users: Accounts) -> V
             pretty(&json!({"targets": config.assistant.targets})),
         ));
     }
-    files.push(Rendered::text(
-        format!("/etc/node/t3/{instance}.json"),
-        Access::Public,
-        pretty(&t3_policy(&config.node, instance)),
-    ));
+    let agents = config.agents_of(instance);
+    if !agents.is_empty() {
+        files.push(Rendered::text(
+            format!("/etc/node/t3/{instance}.json"),
+            Access::Public,
+            pretty(&t3_policy(&config.node, instance, &agents)),
+        ));
+    }
     files.push(Rendered {
         path: format!("{UNITS}/user@{}.service", users.of(instance).uid),
         access: Access::Public,
@@ -347,6 +348,27 @@ fn guard_config(config: &NodeConfig, users: Accounts, enabled: &[Instance]) -> V
     guard
 }
 
+fn agent_settings(agent: Agent) -> Rendered {
+    match agent {
+        Agent::Claude => {
+            Rendered::text(CLAUDE_SETTINGS, Access::Public, pretty(&claude_settings()))
+        }
+        Agent::Codex => Rendered::text(
+            CODEX_SETTINGS,
+            Access::Public,
+            include_str!("../templates/codex.toml"),
+        ),
+    }
+}
+
+fn host_agents(config: &NodeConfig) -> Vec<Agent> {
+    let agents = config.agents_of(Instance::Assistant);
+    if agents.is_empty() {
+        return config.agents.clone();
+    }
+    agents
+}
+
 fn claude_settings() -> Value {
     json!({
         "permissions": {"disableBypassPermissionsMode": "disable"},
@@ -361,15 +383,17 @@ fn claude_settings() -> Value {
     })
 }
 
-fn t3_policy(node: &str, instance: Instance) -> Value {
+fn t3_policy(node: &str, instance: Instance, agents: &[Agent]) -> Value {
     let locked = |value: Value| json!({"value": value, "locked": true});
-    let drivers: Vec<_> = instance.drivers().iter().map(|&(name, _)| name).collect();
-    let instances: Map<String, Value> = instance
-        .drivers()
+    let drivers: Vec<_> = agents.iter().map(|agent| agent.driver()).collect();
+    let instances: Map<String, Value> = agents
         .iter()
-        .map(|&(name, program)| {
-            let path = format!("/opt/node/current/bin/{program}");
-            (name.to_owned(), json!({"locked": true, "binaryPath": path}))
+        .map(|agent| {
+            let path = format!("/opt/node/current/{}", agent.program());
+            (
+                agent.driver().to_owned(),
+                json!({"locked": true, "binaryPath": path}),
+            )
         })
         .collect();
     json!({
@@ -603,6 +627,45 @@ pub(crate) mod tests {
         };
         assert_eq!(drivers("owner"), json!(["claudeAgent", "codex"]));
         assert_eq!(drivers("assistant"), json!(["claudeAgent"]));
+    }
+
+    #[test]
+    fn only_chosen_agents_get_a_driver_and_settings() {
+        for (agent, driver, own, foreign) in [
+            (
+                Agent::Claude,
+                "claudeAgent",
+                CLAUDE_SETTINGS,
+                CODEX_SETTINGS,
+            ),
+            (Agent::Codex, "codex", CODEX_SETTINGS, CLAUDE_SETTINGS),
+        ] {
+            let mut config = example();
+            config.agents = vec![agent];
+            let rendered = files(&config, USERS, &[Instance::Owner]);
+            let has = |path: &str| rendered.iter().any(|file| file.path == path);
+            assert!(has(own) && !has(foreign), "{agent}");
+            assert_eq!(
+                has("/etc/node/t3/assistant.json"),
+                agent == Agent::Claude,
+                "{agent}"
+            );
+            for file in &rendered {
+                let Content::Text(text) = &file.content else {
+                    continue;
+                };
+                if file.path == T3_POLICY || file.path.starts_with("/etc/node/t3/") {
+                    let policy: Value = serde_json::from_str(text).expect("policy");
+                    let providers = &policy["limits"]["providers"];
+                    assert_eq!(providers["allowedDrivers"], json!([driver]));
+                    let pinned = providers["instances"].as_object().expect("instances");
+                    assert_eq!(pinned.keys().collect::<Vec<_>>(), [driver]);
+                }
+                if file.path == T3_POLICY {
+                    assert!(text.contains("\"maxRuntimeMode\": \"auto-accept-edits\""));
+                }
+            }
+        }
     }
 
     #[test]

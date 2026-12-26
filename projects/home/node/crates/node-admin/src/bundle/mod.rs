@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod components;
+pub mod contents;
 pub mod pack;
 pub mod stage;
 pub mod supply;

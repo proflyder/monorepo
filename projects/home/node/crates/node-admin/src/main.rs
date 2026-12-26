@@ -9,8 +9,9 @@ use anyhow::{Context, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use node_admin::acceptance::{Acceptance, failed};
 use node_admin::activation::activate;
+use node_admin::agent::Agent;
 use node_admin::agents::ProcessAgents;
-use node_admin::bundle::components;
+use node_admin::bundle::components::{self, chosen};
 use node_admin::bundle::pack::{Inputs, pack};
 use node_admin::bundle::stage::{Source, listed, verify};
 use node_admin::config::NodeConfig;
@@ -86,7 +87,7 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
-    #[command(about = "List the files that an installation of a bundle needs: name and URL")]
+    #[command(about = "List the files that this node needs from a bundle: name and URL")]
     Downloads {
         #[arg(long)]
         bundle: PathBuf,
@@ -161,6 +162,8 @@ enum Command {
         position: Position,
         #[arg(long)]
         instance: Instance,
+        #[arg(long = "agent")]
+        agents: Vec<Agent>,
         #[arg(long)]
         private_host: Option<String>,
         #[arg(long)]
@@ -301,7 +304,8 @@ fn run(command: Command) -> anyhow::Result<bool> {
             Ok(true)
         }
         Command::Downloads { bundle } => {
-            for component in listed(&bundle)? {
+            let agents = NodeConfig::load(&Root::system().path(CONFIG))?.agents;
+            for component in chosen(&listed(&bundle)?, &agents) {
                 println!("{} {}", component.name, component.url);
             }
             Ok(true)
@@ -389,10 +393,12 @@ fn run(command: Command) -> anyhow::Result<bool> {
         Command::Probe {
             position,
             instance,
+            agents,
             private_host,
             repository,
         } => {
             let targets = Targets {
+                agents: &agents,
                 private_host: private_host.as_deref(),
                 repository: repository.as_deref(),
             };

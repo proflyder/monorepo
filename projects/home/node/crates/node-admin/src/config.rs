@@ -7,6 +7,7 @@ use node_gitcred::repository::Repository;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::agent::{Agent, names};
 use crate::instance::Instance;
 
 const MAX_NAME: usize = 40;
@@ -17,6 +18,8 @@ const KEY_DIGITS: usize = 64;
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
     pub node: String,
+    #[serde(default = "Agent::every")]
+    pub agents: Vec<Agent>,
     pub relay_address: SocketAddrV4,
     pub relay_key: String,
     pub client_relay_address: String,
@@ -86,7 +89,22 @@ impl NodeConfig {
         }
     }
 
+    #[must_use]
+    pub fn agents_of(&self, instance: Instance) -> Vec<Agent> {
+        instance
+            .agents()
+            .iter()
+            .copied()
+            .filter(|agent| self.agents.contains(agent))
+            .collect()
+    }
+
     pub fn allow_assistant(&self) -> anyhow::Result<()> {
+        ensure!(
+            !self.agents_of(Instance::Assistant).is_empty(),
+            "the assistant may run only {}, and `agents` in node.json does not list it: add it, or keep the assistant off with `node-admin assistant disable`",
+            names(Instance::Assistant.agents())
+        );
         ensure!(
             !self.assistant.targets.is_empty(),
             "the assistant has no targets: add at least one to assistant.targets in node.json"
@@ -102,6 +120,20 @@ impl NodeConfig {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
             "node must be a short lower-case name"
+        );
+        ensure!(
+            !self.agents.is_empty(),
+            "agents is empty: list at least one of {}",
+            names(&Agent::ALL)
+        );
+        ensure!(
+            Agent::ALL.iter().all(|agent| self
+                .agents
+                .iter()
+                .filter(|&other| other == agent)
+                .count()
+                <= 1),
+            "agents names one agent twice"
         );
         let relay = self.relay_address.ip();
         ensure!(
@@ -200,9 +232,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn without_a_choice_a_node_has_every_agent() {
+        let config = edited(|value| {
+            value.as_object_mut().expect("object").remove("agents");
+        });
+        assert_eq!(config.expect("config").agents, Agent::ALL);
+    }
+
+    #[test]
+    fn the_assistant_needs_an_agent_it_may_run() {
+        let config = |agents: &[&str]| {
+            edited(|value| {
+                value["agents"] = agents.into();
+                value["assistant"]["targets"] = serde_json::json!({"home": {}});
+            })
+            .expect("config")
+        };
+        assert!(config(&["claude"]).allow_assistant().is_ok());
+        let error = config(&["codex"])
+            .allow_assistant()
+            .expect_err("codex only");
+        assert!(error.to_string().contains("only claude"), "{error}");
+    }
+
+    #[test]
     fn values_that_could_widen_access_are_refused() {
-        let edits: [fn(&mut Value); 23] = [
+        let edits: [fn(&mut Value); 28] = [
             |value| value["extra"] = 1.into(),
+            |value| value["agents"] = serde_json::json!([]),
+            |value| value["agents"] = serde_json::json!(["codex", "codex"]),
+            |value| value["agents"] = serde_json::json!(["cursor"]),
+            |value| value["agents"] = "codex".into(),
+            |value| value["agents"] = Value::Null,
             |value| value["node"] = "Node A".into(),
             |value| value["relay_address"] = "192.0.2.10:0".into(),
             |value| value["relay_address"] = "192.0.2.10".into(),

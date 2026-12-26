@@ -8,9 +8,11 @@ use std::time::Duration;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Agent;
 use crate::health::answers;
 use crate::instance::Instance;
 use crate::layout::{CURRENT_ADMIN, GITCRED_SOCKET, T3_PORT};
+use crate::render::CLAUDE_SETTINGS;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const PROXY_PATIENCE: Duration = Duration::from_secs(20);
@@ -34,7 +36,6 @@ const SEALED: &[&str] = &[
 const FIXED: &[&str] = &[
     CURRENT_ADMIN,
     "/etc/t3code/policy.json",
-    "/etc/claude-code/managed-settings.json",
     "/etc/node/gitconfig",
     "/etc/systemd/system/node-guard.service",
 ];
@@ -54,6 +55,7 @@ const ESCAPES: &[&[&str]] = &[
     ],
 ];
 
+const CODEX_HELPER: &[&str] = &["codex-code-mode-host"];
 const SANDBOXED: &[&str] = &["codex", "sandbox", "--", "true"];
 const SANDBOXED_WRITE: &[&str] = &[
     "codex",
@@ -106,6 +108,7 @@ impl Finding {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Targets<'a> {
+    pub agents: &'a [Agent],
     pub private_host: Option<&'a str>,
     pub repository: Option<&'a str>,
 }
@@ -126,12 +129,16 @@ fn app(instance: Instance, targets: Targets<'_>) -> Vec<Finding> {
         .collect();
     findings.push(unreadable(Path::new(&other(instance).directory())));
     findings.extend(FIXED.iter().map(|path| unwritable(Path::new(path))));
+    if targets.agents.contains(&Agent::Claude) {
+        findings.push(unwritable(Path::new(CLAUDE_SETTINGS)));
+    }
     findings.push(door_closed(instance));
     findings.push(reaches("the app on its own loopback", APP));
     findings.push(unreachable("a public address", OUTSIDE));
     findings.push(no_datagram());
     findings.extend(ESCAPES.iter().map(|command| fails(command)));
-    if instance == Instance::Owner {
+    if targets.agents.contains(&Agent::Codex) {
+        findings.push(works(CODEX_HELPER));
         findings.push(works(SANDBOXED));
         findings.push(fails(SANDBOXED_WRITE));
     }

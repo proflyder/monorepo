@@ -2,11 +2,10 @@ use std::path::Path;
 
 use anyhow::Context;
 
+use crate::agent::Agent;
 use crate::instance::Instance;
 use crate::layout::Root;
 use crate::system::System;
-
-const AGENTS: &[&str] = &["claude", "codex"];
 
 pub trait Agents {
     fn running(&self, instances: &[Instance]) -> anyhow::Result<usize>;
@@ -63,7 +62,7 @@ impl ProcessAgents<'_> {
         std::fs::read_link(self.root.path(&format!("/proc/{process}/exe")))
             .ok()
             .and_then(|path| path.file_name()?.to_str().map(str::to_owned))
-            .is_some_and(|name| AGENTS.contains(&name.as_str()))
+            .is_some_and(|name| Agent::ALL.iter().any(|agent| agent.name() == name))
     }
 }
 

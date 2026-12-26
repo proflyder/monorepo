@@ -3,6 +3,8 @@ use std::fmt;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Agent;
+
 const HOUR: u64 = 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -62,10 +64,10 @@ impl Instance {
     }
 
     #[must_use]
-    pub const fn drivers(self) -> &'static [(&'static str, &'static str)] {
+    pub const fn agents(self) -> &'static [Agent] {
         match self {
-            Self::Owner => &[("claudeAgent", "claude"), ("codex", "codex")],
-            Self::Assistant => &[("claudeAgent", "claude")],
+            Self::Owner => &[Agent::Claude, Agent::Codex],
+            Self::Assistant => &[Agent::Claude],
         }
     }
 

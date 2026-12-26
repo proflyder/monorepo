@@ -278,7 +278,12 @@ Each stage is its own PR with its own checks; software facts are in
       `projects/home/e2e/agent-hub/README.md`.
 - [ ] **First agent node.** CT 104 is installed; self-check, reboot, failed update,
       removal and a new installation passed. Next: join the relay, provider
-      sign-in, clients. Not tried yet: Chromium inside the T3 unit, T3 with only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
+      sign-in, clients; then update it to the version with `agents`, set
+      `["codex"]` and run a Codex command through T3. Not tried yet: Chromium inside the T3 unit, T3 with only `CLAUDE_CODE_OAUTH_TOKEN`, a real GitHub App.
+- [ ] **Assistant on a node without Claude.** The assistant instance may run only
+      Claude, so on a Codex-only node it cannot be enabled. The Codex sandbox needs
+      user namespaces, which this instance forbids. Decide: allow them there, run
+      Codex without its own sandbox, or keep the assistant on nodes with Claude.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation

@@ -105,6 +105,9 @@ impl Acceptance<'_> {
         ]
         .map(str::to_owned)
         .to_vec();
+        for agent in self.config.agents_of(instance) {
+            command.extend(["--agent".to_owned(), agent.to_string()]);
+        }
         if let Some(host) = &self.config.private_probe_host {
             command.extend(["--private-host".to_owned(), host.clone()]);
         }
@@ -272,6 +275,7 @@ pub fn failed(findings: &[Finding]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::Agent;
     use crate::bundle::pack::tests::Workshop;
     use crate::bundle::stage::tests::{FakeProvenance, signed};
     use crate::config::tests::example;
@@ -368,6 +372,30 @@ mod tests {
             );
         }
         assert!(failed(&[]));
+    }
+
+    #[test]
+    fn a_probe_knows_the_agents_of_its_instance() {
+        let mut config = example();
+        let mut agents = |chosen: &[Agent], instance| {
+            config.agents = chosen.to_vec();
+            let command = Acceptance {
+                root: &Root::system(),
+                system: &GOOD,
+                provenance: &FakeProvenance { accepts: true },
+                config: &config,
+                bundle: None,
+            }
+            .probe_command(instance, "app")
+            .join(" ");
+            (
+                command.contains("--agent claude"),
+                command.contains("--agent codex"),
+            )
+        };
+        assert_eq!(agents(&Agent::ALL, Instance::Owner), (true, true));
+        assert_eq!(agents(&Agent::ALL, Instance::Assistant), (true, false));
+        assert_eq!(agents(&[Agent::Codex], Instance::Owner), (false, true));
     }
 
     #[test]

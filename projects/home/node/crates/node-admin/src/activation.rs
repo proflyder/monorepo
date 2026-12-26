@@ -3,10 +3,11 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 
+use crate::bundle::contents;
 use crate::config::NodeConfig;
 use crate::instance::Instance;
 use crate::layout::{
-    CONFIG, CREDENTIALS, FILES, GROUP, GUARD_BINARY, GUARD_CONFIG, GUARD_GROUP, GUARD_KEY,
+    CONFIG, CREDENTIALS, CURRENT, FILES, GROUP, GUARD_BINARY, GUARD_CONFIG, GUARD_GROUP, GUARD_KEY,
     GUARD_STATE, GUARD_USER, PASSWD, Root, SYSUSERS, TMPFILES,
 };
 use crate::render::{Access, Account, Accounts, Content, Rendered, accounts, files};
@@ -15,6 +16,7 @@ use crate::system::{System, remove_if_present, replace_file, replace_link};
 
 pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<String> {
     let config = NodeConfig::load(&root.path(CONFIG))?;
+    contents::require_installed(&root.path(CURRENT), &config.agents)?;
     let state = State::load(root)?;
     if state.assistant_enabled {
         config.allow_assistant()?;
@@ -184,6 +186,14 @@ pub(crate) mod tests {
     use crate::layout::ACCOUNTS;
     use crate::system::tests::FakeSystem;
 
+    const COMPONENTS: &[u8] = include_bytes!("../../../components.json");
+
+    pub fn choose(root: &Root, agents: &[&str]) {
+        let mut value: serde_json::Value = serde_json::from_slice(EXAMPLE).expect("example");
+        value["agents"] = agents.into();
+        std::fs::write(root.path(CONFIG), value.to_string()).expect("config");
+    }
+
     pub fn prepare(root: &Root) {
         for directory in ["/etc/node", "/var/lib/node", "/opt/node/versions/0.1.0/bin"] {
             std::fs::create_dir_all(root.path(directory)).expect("create");
@@ -197,7 +207,14 @@ pub(crate) mod tests {
                 .collect();
             std::fs::write(root.path(database), text).expect("database");
         }
-        std::fs::write(root.path("/opt/node/versions/0.1.0/bin/hub-guard"), "").expect("guard");
+        let version = root.path("/opt/node/versions/0.1.0");
+        for program in ["hub-guard", "claude", "codex", "codex-code-mode-host"] {
+            std::fs::write(version.join("bin").join(program), "").expect("program");
+        }
+        std::fs::create_dir(version.join("t3")).expect("t3");
+        let components = crate::bundle::components::parse(COMPONENTS).expect("components");
+        let manifest = serde_json::json!({"version": "0.1.0", "components": components});
+        std::fs::write(version.join("manifest.json"), manifest.to_string()).expect("manifest");
         replace_link(
             &root.path("/opt/node/current"),
             root.path("/opt/node/versions/0.1.0")
@@ -229,6 +246,42 @@ pub(crate) mod tests {
         assert!(system.called("enable --quiet node-firewall.service node-guard.service node-gitcred.socket node-owner.target"));
         assert!(!system.called("node-assistant.target"));
         assert!(system.position("systemd-sysusers") < system.position("daemon-reload"));
+    }
+
+    #[test]
+    fn settings_follow_the_chosen_agents() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = Root::at(directory.path());
+        prepare(&root);
+        let claude = root.path("/etc/claude-code/managed-settings.json");
+        let codex = root.path("/etc/codex/config.toml");
+        activate(&root, &FakeSystem::default()).expect("both");
+        assert!(claude.exists() && codex.exists());
+        choose(&root, &["codex"]);
+        activate(&root, &FakeSystem::default()).expect("codex");
+        assert!(!claude.exists() && codex.exists());
+        choose(&root, &["claude"]);
+        activate(&root, &FakeSystem::default()).expect("claude");
+        assert!(claude.exists() && !codex.exists());
+    }
+
+    #[test]
+    fn a_chosen_agent_without_its_programs_is_not_applied() {
+        for (program, agent) in [("claude", "claude"), ("codex-code-mode-host", "codex")] {
+            let directory = tempfile::tempdir().expect("directory");
+            let root = Root::at(directory.path());
+            prepare(&root);
+            let path = format!("/opt/node/current/bin/{program}");
+            std::fs::remove_file(root.path(&path)).expect("remove");
+            choose(&root, &[agent]);
+            let system = FakeSystem::default();
+            let error = activate(&root, &system)
+                .expect_err("incomplete")
+                .to_string();
+            assert!(error.contains(&format!("bin/{program}")), "{error}");
+            assert!(error.contains("node-admin update"), "{error}");
+            assert!(system.calls.borrow().is_empty());
+        }
     }
 
     #[test]
