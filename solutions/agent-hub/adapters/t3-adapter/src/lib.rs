@@ -6,7 +6,7 @@ pub mod config;
 pub mod guard;
 pub mod metrics;
 mod peer;
-mod private_file;
+pub mod private_file;
 mod random;
 mod retry;
 pub mod signals;

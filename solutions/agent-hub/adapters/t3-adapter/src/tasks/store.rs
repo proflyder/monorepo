@@ -214,14 +214,18 @@ impl TaskStore {
         .await
     }
 
-    pub async fn usage(&self, now: i64) -> Result<Usage, SqliteError> {
+    pub async fn usage(&self, client: &str, now: i64) -> Result<Usage, SqliteError> {
+        let client = client.to_owned();
         self.write(move |tx| {
-            let active = tx.query_row("SELECT COUNT(*) FROM tasks WHERE phase < 3", [], |row| {
-                row.get::<_, u32>(0)
-            })?;
+            let active = tx.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE phase < 3 AND client = ?1",
+                [&client],
+                |row| row.get::<_, u32>(0),
+            )?;
             let (starts, oldest_start_ms) = tx.query_row(
-                "SELECT COUNT(*), MIN(at) FROM starts WHERE at > ?1",
-                [now.saturating_sub(millis(DAY))],
+                "SELECT COUNT(*), MIN(at) FROM starts JOIN calls USING (request)
+                 WHERE client = ?1 AND at > ?2",
+                params![client, now.saturating_sub(millis(DAY))],
                 |row| Ok((row.get::<_, u32>(0)?, row.get(1)?)),
             )?;
             Ok(Usage {
@@ -351,13 +355,35 @@ impl TaskStore {
         .await
     }
 
+    pub async fn launch_session(&self, id: &str) -> Result<Option<i64>, SqliteError> {
+        let id = id.to_owned();
+        self.write(move |tx| {
+            tx.query_row(
+                "SELECT session FROM calls WHERE request = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+        .await
+    }
+
     pub async fn stopped(&self, id: &str, now: i64) -> Result<Task, SqliteError> {
+        self.close(id, Phase::Stopped, now).await
+    }
+
+    pub async fn lost(&self, id: &str, now: i64) -> Result<Task, SqliteError> {
+        self.close(id, Phase::Failed, now).await
+    }
+
+    async fn close(&self, id: &str, phase: Phase, now: i64) -> Result<Task, SqliteError> {
         let id = id.to_owned();
         self.write(move |tx| {
             tx.execute(
                 "UPDATE tasks SET phase = ?2, updated_at = ?3, revision = revision + 1
                  WHERE id = ?1",
-                params![id, Phase::Stopped, now],
+                params![id, phase, now],
             )?;
             tx.query_row("SELECT * FROM tasks WHERE id = ?1", [&id], task)
         })

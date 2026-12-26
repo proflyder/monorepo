@@ -26,6 +26,10 @@ pub fn open_owned_by(path: &Path, folder: &Path, owner: Account) -> io::Result<F
     file::open_private(path, owner).map_err(refused)
 }
 
+pub fn open_private_of(path: &Path, folder: &Path, owner: Account) -> io::Result<File> {
+    open_owned_by(path, folder, owner)
+}
+
 fn refused(error: AccessError) -> io::Error {
     match error {
         AccessError::Insecure(reason) => denied(reason),

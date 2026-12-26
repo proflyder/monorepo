@@ -478,7 +478,8 @@ mod tests {
 
         fn allow_assistant(&self) {
             let mut config: serde_json::Value = serde_json::from_slice(EXAMPLE).expect("config");
-            config["assistant"]["targets"] = serde_json::json!({"home": {}});
+            config["assistant"]["targets"] =
+                serde_json::json!({"client": {"targets": {"home": {}}}});
             std::fs::write(self.root.path(CONFIG), config.to_string()).expect("write");
         }
 
