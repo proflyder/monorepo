@@ -233,8 +233,14 @@ fn check_description(
     }
     if !requirement
         .user_authentication
-        .accepts(enforced.user_authentication)
+        .accepts(enforced.authentication.authenticator())
     {
+        tracing::warn!(
+            required = ?requirement.user_authentication,
+            hardware = ?enforced.authentication,
+            software = ?description.software_authentication,
+            "key attestation rejected the user authentication"
+        );
         return Err(Error::UserAuthentication);
     }
     if enforced.generated {

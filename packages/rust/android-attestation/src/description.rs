@@ -20,18 +20,49 @@ pub enum UserAuthenticator {
     BiometricEachUse,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuthenticationTags {
+    pub waived: bool,
+    pub authenticators: Option<u32>,
+    pub timeout: Option<u32>,
+}
+
+impl AuthenticationTags {
+    pub fn authenticator(self) -> UserAuthenticator {
+        match self.authenticators {
+            _ if self.waived => UserAuthenticator::None,
+            None | Some(0) => UserAuthenticator::None,
+            Some(BIOMETRIC_AUTHENTICATOR) if self.timeout.is_none() => {
+                UserAuthenticator::BiometricEachUse
+            }
+            Some(_) => UserAuthenticator::Any,
+        }
+    }
+
+    fn read(&mut self, item: &Any<'_>) -> Result<(), Error> {
+        match item.tag() {
+            Tag(NO_AUTH_REQUIRED_TAG) => self.waived = true,
+            Tag(USER_AUTH_TYPE_TAG) => self.authenticators = Some(tagged_integer(item)?),
+            Tag(AUTH_TIMEOUT_TAG) => self.timeout = Some(tagged_integer(item)?),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 pub struct KeyDescription {
     pub security_level: u32,
     pub keymint_security_level: u32,
     pub challenge: Vec<u8>,
     pub enforced: Enforced,
     pub application: Option<ApplicationId>,
+    pub software_authentication: Option<AuthenticationTags>,
 }
 
 pub struct Enforced {
     pub verified_boot: &'static str,
     pub device_locked: bool,
-    pub user_authentication: UserAuthenticator,
+    pub authentication: AuthenticationTags,
     pub generated: bool,
 }
 
@@ -95,7 +126,17 @@ pub fn key_description(value: &[u8]) -> Result<KeyDescription, Error> {
         challenge,
         enforced: hardware_enforced(&hardware)?,
         application: application(&software),
+        software_authentication: authentication(&software).ok(),
     })
+}
+
+fn authentication(list: &Any<'_>) -> Result<AuthenticationTags, Error> {
+    let list = list.as_sequence().map_err(|_| Error::Extension)?;
+    let mut tags = AuthenticationTags::default();
+    for item in children(&list)? {
+        tags.read(&item)?;
+    }
+    Ok(tags)
 }
 
 fn application(software: &Any<'_>) -> Option<ApplicationId> {
@@ -113,21 +154,15 @@ fn application(software: &Any<'_>) -> Option<ApplicationId> {
 }
 
 fn hardware_enforced(list: &Any<'_>) -> Result<Enforced, Error> {
-    let list = list.as_sequence().map_err(|_| Error::Extension)?;
+    let sequence = list.as_sequence().map_err(|_| Error::Extension)?;
     let mut enforced = Enforced {
         verified_boot: "unknown",
         device_locked: false,
-        user_authentication: UserAuthenticator::None,
+        authentication: authentication(list)?,
         generated: false,
     };
-    let mut authentication_waived = false;
-    let mut valid_for_a_time = false;
-    let mut authenticators = 0;
-    for item in children(&list)? {
+    for item in children(&sequence)? {
         match item.tag() {
-            Tag(NO_AUTH_REQUIRED_TAG) => authentication_waived = true,
-            Tag(USER_AUTH_TYPE_TAG) => authenticators = tagged_integer(&item)?,
-            Tag(AUTH_TIMEOUT_TAG) => valid_for_a_time = true,
             Tag(ORIGIN_TAG) => enforced.generated = tagged_integer(&item)? == ORIGIN_GENERATED,
             Tag(ROOT_OF_TRUST_TAG) => {
                 (enforced.device_locked, enforced.verified_boot) = root_of_trust(&item)?;
@@ -135,12 +170,6 @@ fn hardware_enforced(list: &Any<'_>) -> Result<Enforced, Error> {
             _ => {}
         }
     }
-    enforced.user_authentication = match authenticators {
-        _ if authentication_waived => UserAuthenticator::None,
-        0 => UserAuthenticator::None,
-        BIOMETRIC_AUTHENTICATOR if !valid_for_a_time => UserAuthenticator::BiometricEachUse,
-        _ => UserAuthenticator::Any,
-    };
     Ok(enforced)
 }
 
