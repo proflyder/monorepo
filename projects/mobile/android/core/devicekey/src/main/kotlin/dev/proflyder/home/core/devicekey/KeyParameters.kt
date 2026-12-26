@@ -6,22 +6,16 @@ import android.security.keystore.KeyProperties
 import androidx.annotation.RequiresApi
 import java.security.spec.ECGenParameterSpec
 
-internal data class KeyHardware(val strongBox: Boolean, val unlockedDevice: Boolean)
-
-internal fun hardwareChoices(request: KeyRequest): List<KeyHardware> {
-    val strongBox = if (request.prefersStrongBox) listOf(true, false) else listOf(false)
-    val unlocked = if (request.authentication == KeyAuthentication.NONE) listOf(false) else listOf(true, false)
-    return unlocked.flatMap { required -> strongBox.map { KeyHardware(it, required) } }
-}
+internal fun unlockedDeviceChoices(request: KeyRequest): List<Boolean> =
+    if (request.authentication == KeyAuthentication.NONE) listOf(false) else listOf(true, false)
 
 @RequiresApi(Build.VERSION_CODES.P)
-internal fun keyParameters(request: KeyRequest, hardware: KeyHardware): KeyGenParameterSpec {
+internal fun keyParameters(request: KeyRequest, unlockedDevice: Boolean): KeyGenParameterSpec {
     val builder = KeyGenParameterSpec.Builder(request.alias, KeyProperties.PURPOSE_SIGN)
         .setAlgorithmParameterSpec(ECGenParameterSpec(CURVE))
         .setDigests(*digestsOf(request))
         .setAttestationChallenge(request.attestationChallenge)
-        .setUnlockedDeviceRequired(hardware.unlockedDevice)
-        .setIsStrongBoxBacked(hardware.strongBox)
+        .setUnlockedDeviceRequired(unlockedDevice)
     if (request.authentication != KeyAuthentication.NONE) builder.requireEveryUse(request.authentication)
     return builder.build()
 }

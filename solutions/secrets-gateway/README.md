@@ -48,8 +48,8 @@ entries, 64 directories and 5 levels.
 
 ## Step-up with a phone-bound key
 
-The app creates a non-exportable EC P-256 key in Android Keystore (StrongBox
-when present) that needs authentication on every use (`timeout 0`,
+The app creates a non-exportable EC P-256 key in Android Keystore (TEE)
+that needs authentication on every use (`timeout 0`,
 `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on Android 11+), and signs server
 challenges through `BiometricPrompt.CryptoObject`. The public key and device
 id live in OpenBao `k8s/home-assistant/secrets-gateway-device`. Only a code

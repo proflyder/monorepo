@@ -66,7 +66,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   module once per process; `SecretsScreenFragment` asks for it on whichever
   secrets screen opens first, keeps the content hidden until then, and the view
   models request nothing before it. A non-exportable P-256 key in Android Keystore
-  (StrongBox when available) signs every step-up challenge behind a per-use
+  (TEE) signs every step-up challenge behind a per-use
   biometric or device credential; a reveal session lasts 5 minutes, while
   update, rollback and soft delete sign that exact operation. The key is bound
   once with a one-time code from the server through the **Bind** card above the
@@ -476,7 +476,7 @@ downloaded track library: music is the station's player, streamed state only.
 | Access token | DataStore `home_prefs` `bearer_token_ciphertext` | AES-GCM, Keystore `dev.proflyder.home.connection.token.v1` | ciphertext rides in the file, the key does not; swept on start | no | enter it again in Connection |
 | WireGuard key pair, cached VPN profile | `vpn_wireguard_private_key`, `vpn_wireguard_public_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
 | OpenConnect client certificate | `vpn_ocserv_p12`, `vpn_certificate_name` | same Keystore key | swept on start | no | import the `.p12` again |
-| Secrets step-up key | Android Keystore P-256 (StrongBox), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
+| Secrets step-up key | Android Keystore P-256 (TEE), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
 | Machine keys and records | Android Keystore P-256 `nodes.channel.*`, `nodes.approval.*`; DataStore `nodes_records`, `nodes_next_host` | non-exportable; records hold no secret | records ride in the file and stay hidden without their key | no | enrol again; remove the old client on the machine |
 | Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
 | VPN settings (route, auto-connect, on open, auth mode) | DataStore | none | yes | yes | restored |
@@ -998,6 +998,10 @@ loopback connector and the screens.
   code only after the machine has answered; the secret goes out after that. Both keys carry an attestation over the
   challenge from the invite. The TLS certificate is the attested leaf alone, so
   it is not self-signed: the guard must read the key and ignore the issuer.
+- **No StrongBox.** Android sets either `noAuthRequired` or `userAuthType` for a
+  key. A StrongBox of one phone attested both for a key that needs a fingerprint,
+  so it proves nothing about the fingerprint and the server refuses it. Keys are
+  created in the TEE. A key made earlier keeps working until it is replaced.
 - **Saved machines.** A Keystore or DataStore error may pass, so it never costs an
   enrolment. A machine with an unreadable key is hidden and stays saved; only
   *Forget* or its new enrolment replaces the record. Unused keys are deleted only
