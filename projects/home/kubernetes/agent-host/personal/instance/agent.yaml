@@ -106,12 +106,16 @@ toolsets:
     - mcp__infra__currency_latest
     - mcp__infra__currency_history
     - mcp__infra__currency_check
-  agent-threads: ["mcp__agents__*"]
+  agent-threads: ["mcp__agents__*", "mcp__bb__*"]
   agent-cards:
     - mcp__infra__agent_status
     - mcp__infra__agent_prepare_spawn
     - mcp__infra__agent_confirm
     - mcp__infra__agent_cancel
+    - mcp__infra__bb_status
+    - mcp__infra__bb_prepare_spawn
+    - mcp__infra__bb_confirm
+    - mcp__infra__bb_cancel
 channels:
   voice:
     prompt_file: prompts/voice.md

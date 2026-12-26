@@ -18,7 +18,7 @@ agents:
   backend: bb
   hub_state_dir: /data/hub
 toolsets:
-  bb-threads: ["mcp__agents__*"]
+  bb-threads: ["mcp__agents__*", "mcp__bb__*"]
 channels:
   telegram:
     process: warm

@@ -268,10 +268,10 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
     let mut need_bb = false;
     let mut need_targets = false;
     for name in &cfg.groups {
-        if name == "agents.read" || name == "agents.act" {
+        if name == "bb.read" || name == "bb.act" {
             need_bb = true;
         }
-        if name == "agents.act" {
+        if name == "bb.act" {
             need_targets = true;
         }
     }
@@ -279,7 +279,7 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
         need_bb = true;
     }
     if need_targets && cfg.bb_targets_file.is_empty() {
-        return Err("MCP_BB_TARGETS_FILE is required for group agents.act".to_owned());
+        return Err("MCP_BB_TARGETS_FILE is required for group bb.act".to_owned());
     }
     if !need_bb || cfg.agents_by_assistant {
         return Ok(());
@@ -287,7 +287,7 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
     if cfg.bb_address.is_empty() || cfg.bb_key_file.is_empty() || cfg.bb_known_hosts_file.is_empty()
     {
         return Err(
-            "groups agents.read/agents.act and the voice route require MCP_BB_SSH_ADDR, MCP_BB_SSH_KEY_FILE and MCP_BB_KNOWN_HOSTS_FILE"
+            "groups bb.read/bb.act and the voice route require MCP_BB_SSH_ADDR, MCP_BB_SSH_KEY_FILE and MCP_BB_KNOWN_HOSTS_FILE"
                 .to_owned(),
         );
     }
@@ -419,7 +419,7 @@ fn validate_groups(cfg: &Config) -> Result<(), String> {
                     );
                 }
             }
-            "agents.read" | "agents.act" | "time" | "phone" | "currency" => {}
+            "bb.read" | "bb.act" | "time" | "phone" | "currency" => {}
             other => return Err(format!("unknown tool group {other:?}")),
         }
     }
@@ -559,7 +559,7 @@ mod tests {
         let load = |choice: &str| {
             let pairs = [
                 ("MCP_AUTH_TOKEN_FILE", "/token"),
-                ("MCP_GROUPS", "agents.read,agents.act"),
+                ("MCP_GROUPS", "bb.read,bb.act"),
                 ("MCP_BB_TARGETS_FILE", "/targets"),
                 ("MCP_AGENT_WORK", choice),
             ];

@@ -1363,4 +1363,4 @@ services:
       source: none
     restart:
       allowed: false
-    description: Хост bb и forced-command моста для agents.read/agents.act. Входящих портов, кроме SSH, не публикует.
+    description: Хост bb и forced-command моста для bb.read/bb.act. Входящих портов, кроме SSH, не публикует.

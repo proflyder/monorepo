@@ -189,12 +189,21 @@ Off by default: `agents.backend: bb` in both `agent.yaml`. The channel key and t
 address of the node go to `/data/hub` on the PVC. Both instances may already
 reach the client port of the relay: `${NODE_LAN_IP}:${HUB_CLIENT_NODE_PORT}`, the
 address in the invite, and the relay pods on 7444, because the policy may see the
-address after the Service translated it. The relay must also admit these pods.
+address after the Service translated it. The ingress policy
+of the relay admits exactly these two pods to 7444.
 Steps:
 [switch to the hub and back](../../../../solutions/agent-host/README.md#switch-to-the-hub-and-back).
 
 The toolset of `work` keeps the name `bb-threads`: the private workspace overlay
 refers to it.
+
+Flux applies the config from `develop` before the image automation brings the new
+image, and the gateway and the assistants do not update together. agent-host
+restarts on a changed config, so for some minutes the old image runs with the new
+config or meets a gateway of the other version. The toolsets therefore list the
+old tool names (`mcp__bb__*`, `mcp__infra__bb_*`) next to the new ones; remove them
+together with bb. The gateway groups keep the names `bb.read` and `bb.act`
+because an unknown group stops the gateway at start.
 
 ## Full access inside the pod
 

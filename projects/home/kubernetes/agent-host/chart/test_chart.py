@@ -278,6 +278,15 @@ class PersonalInstance(unittest.TestCase):
         for rule in HUB_EGRESS:
             self.assertIn(rule, egress)
 
+    def test_an_image_of_either_version_finds_its_agent_tools(self):
+        for overlay, toolset in ((PERSONAL, "agent-threads"), (WORK, "bb-threads")):
+            config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
+            self.assertEqual(config["toolsets"][toolset], ["mcp__agents__*", "mcp__bb__*"])
+        cards = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())["toolsets"]["agent-cards"]
+        for prefix in ("agent", "bb"):
+            self.assertLessEqual({f"mcp__infra__{prefix}_{name}" for name in
+                                  ("status", "prepare_spawn", "confirm", "cancel")}, set(cards))
+
     def test_new_agents_start_in_bb_until_the_owner_switches(self):
         for overlay in (PERSONAL, WORK):
             config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())

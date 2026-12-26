@@ -15,7 +15,8 @@ Service hub-relay           NodePort: guards 7443, clients 7444, source addresse
 Service hub-relay-http      ClusterIP 8080: health and metrics
 Secret hub-relay            ESO, two OpenBao paths
 NetworkPolicy default-deny  whole namespace
-NetworkPolicy hub-relay     in: LAN to the two ports, Prometheus and kubelet to 8080
+NetworkPolicy hub-relay     in: LAN to the two ports, both agent-host pods to 7444,
+                            Prometheus and kubelet to 8080
                             out: phone-push and cluster DNS
 NetworkPolicy phone-push-from-hub-relay   in home-assistant, admits the relay
 ```

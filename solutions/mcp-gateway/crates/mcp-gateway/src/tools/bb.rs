@@ -31,7 +31,7 @@ impl BbReadGroup {
 
 impl ToolGroup for BbReadGroup {
     fn name(&self) -> &'static str {
-        "agents.read"
+        "bb.read"
     }
 
     fn tools(&self) -> Vec<ToolSpec> {
@@ -70,7 +70,7 @@ impl BbActGroup {
 
 impl ToolGroup for BbActGroup {
     fn name(&self) -> &'static str {
-        "agents.act"
+        "bb.act"
     }
 
     fn tools(&self) -> Vec<ToolSpec> {

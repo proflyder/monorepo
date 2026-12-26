@@ -452,7 +452,7 @@ class ManifestTests(unittest.TestCase):
         env = {entry["name"]: entry.get("value") for entry in container["env"]}
         self.assertEqual(
             env["MCP_GROUPS"],
-            "infra.read,infra.fix,infra.report,agents.read,agents.act,time,phone,currency",
+            "infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone,currency",
         )
         self.assertEqual(
             env["MCP_CURRENCY_URL"], "http://currency-bot.currency-bot.svc.cluster.local:8080"

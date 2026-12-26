@@ -128,11 +128,23 @@ class Network(unittest.TestCase):
         })
 
     def test_the_lan_reaches_the_tunnel_ports_and_not_http(self):
-        lan, internal = self.policy("hub-relay")["ingress"]
+        lan, _, internal = self.policy("hub-relay")["ingress"]
         self.assertEqual(lan["from"], [{"ipBlock": {"cidr": "${LAN_CIDR}"}}])
         self.assertEqual({port["port"] for port in lan["ports"]}, {7443, 7444})
         self.assertEqual({port["port"] for port in internal["ports"]}, {8080})
         self.assertNotIn("${LAN_CIDR}", json.dumps(internal))
+
+    def test_only_the_two_assistants_reach_the_client_port_from_the_cluster(self):
+        _, assistants, internal = self.policy("hub-relay")["ingress"]
+        self.assertEqual(assistants["ports"], [{"protocol": "TCP", "port": 7444}])
+        self.assertEqual(assistants["from"], [
+            {"namespaceSelector": {"matchLabels": {"proflyder.dev/agent-host-instance": name}},
+             "podSelector": {"matchLabels": {
+                 "app.kubernetes.io/name": "agent-host",
+                 "app.kubernetes.io/instance": f"agent-host-{name}"}}}
+            for name in ("personal", "work")
+        ])
+        self.assertEqual({port["port"] for port in internal["ports"]}, {8080})
 
     def test_the_push_service_admits_the_relay(self):
         policy = self.docs["NetworkPolicy", "phone-push-from-hub-relay"]

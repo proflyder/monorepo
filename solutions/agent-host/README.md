@@ -780,9 +780,7 @@ and skipped the spoken question. App and Telegram keep the card tools.
 
 Do this per instance. `<i>` is `personal` or `work`.
 
-1. Update the node on the Mac first: it must know the assistant role and have its
-   projects in the list of targets. Put the default agent first in each project.
-   Name the projects like `hub_target` in `bb-targets.yaml`.
+1. Update the node on the Mac first: it must know the assistant role.
 2. Create an invite for the role `assistant` on the node.
 3. Enrol the instance and paste the invite on standard input. Compare the code
    and confirm it on the node:
@@ -792,18 +790,22 @@ Do this per instance. `<i>` is `personal` or `work`.
      agent-host hub-enrol --state-dir /data/hub
    ```
 
-4. Open tasks for this client in Home, Machines. The access lasts until it is
+4. On the node, give this client its own targets. Put the default agent first in
+   each one and name the personal targets like `hub_target` in `bb-targets.yaml`.
+   Never give a work project to `personal`.
+5. Open tasks for this client in Home, Machines. The access lasts until it is
    revoked there.
-5. Restart the pod and read its log. The key loader refuses a key that the group
+6. Restart the pod and read its log. The key loader refuses a key that the group
    or others can read, so a start without `agent_hub_not_ready` proves that the
    key kept mode 0600 on the volume.
-6. For `work`, set `agents: {target: <alias>}` in the workspace overlay.
-7. Set `agents.backend: hub` in the instance `agent.yaml` and merge.
-8. Check: ask for the agents, start a small task in a test project, find its
+7. For `work`, set `agents: {target: <alias>}` in the workspace overlay.
+8. Set `agents.backend: hub` in the instance `agent.yaml` and merge.
+9. Check: ask for the agents, start a small task in a test project, find its
    thread in T3 Code, ask for the result, stop it.
-9. For the gateway, set `MCP_AGENT_WORK` to `assistant` after `personal` works.
+10. For the gateway, set `MCP_AGENT_WORK` to `assistant` after `personal` works.
 
-Roll back by setting `backend: bb` (and `MCP_AGENT_WORK: bb`). Track workers
+Roll back by setting `backend: bb` (and `MCP_AGENT_WORK: bb`). Do this before
+any return to an image from before this option: that gateway rejects `assistant`. Track workers
 started on the hub are still followed there. Other hub threads stay in T3 Code
 and are no longer visible to the assistant. Leave the key and the grant in place
 to switch again, or revoke the access in Home.

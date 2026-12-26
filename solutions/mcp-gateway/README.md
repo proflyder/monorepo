@@ -12,8 +12,8 @@ MCP client (agent-host, IDE, agent)          voice proxy
    mcp-gateway ── infra.read   → Prometheus / Alertmanager / Loki / Kubernetes REST
         │      ── infra.fix    → rollout restart (the only mutation)
         │      ── infra.report → Telegram Bot API (fixed recipient)
-        │      ── agents.read  → agent threads: status (personal profile)
-        │      ── agents.act   → agent threads: prepare/confirm/cancel a start
+        │      ── bb.read  → agent threads: status (personal profile)
+        │      ── bb.act   → agent threads: prepare/confirm/cancel a start
         │      ── /v1/voice/*  → speech routing: assistant or agent
         ▼
   /healthz  /readyz  /metrics
@@ -107,7 +107,7 @@ scale, exec or apply, and no restart of external services.
 char chunks and redaction. The recipient is fixed by config (the first id if
 the file holds a list); the model cannot choose it.
 
-### `agents.read` and `agents.act` (personal profile only)
+### `bb.read` and `bb.act` (personal profile only)
 
 | Tool | What it does |
 |---|---|
@@ -438,7 +438,7 @@ Required: `MCP_AUTH_TOKEN_FILE`. Each group needs its backend:
 `MCP_INFRA_CATALOG_FILE` (infra), `TELEGRAM_*_FILE` (report),
 `MCP_BB_SSH_ADDR`, `MCP_BB_SSH_KEY_FILE` and `MCP_BB_KNOWN_HOSTS_FILE` (bb and
 voice),
-`MCP_BB_TARGETS_FILE` (`agents.act`), `MCP_SCHEDULER_URL` +
+`MCP_BB_TARGETS_FILE` (`bb.act`), `MCP_SCHEDULER_URL` +
 `MCP_SCHEDULER_SERVICE_TOKEN_FILE` (time and app APIs), `MCP_PUSH_URL` +
 `MCP_PUSH_SERVICE_TOKEN_FILE` (phone), `MCP_CURRENCY_URL` +
 `MCP_CURRENCY_TOKEN_FILE` (currency). The full list with defaults is in

@@ -1109,20 +1109,20 @@ fn mutate(scenario: &str, step: usize, world: &World) {
 fn contract_groups(scenario: &str) -> Vec<String> {
     match scenario {
         "mcp_tools_list_read" => vec!["infra.read".to_owned()],
-        "mcp_tools_list_agents_read" => vec!["agents.read".to_owned()],
+        "mcp_tools_list_agents_read" => vec!["bb.read".to_owned()],
         "mcp_tools_list_all" => vec![
             "infra.read".to_owned(),
             "infra.fix".to_owned(),
             "infra.report".to_owned(),
-            "agents.read".to_owned(),
-            "agents.act".to_owned(),
+            "bb.read".to_owned(),
+            "bb.act".to_owned(),
             "time".to_owned(),
             "phone".to_owned(),
         ],
         other if other.starts_with("tools_call_agent_") => vec![
             "infra.read".to_owned(),
-            "agents.read".to_owned(),
-            "agents.act".to_owned(),
+            "bb.read".to_owned(),
+            "bb.act".to_owned(),
         ],
         _ => vec![
             "infra.read".to_owned(),
