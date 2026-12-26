@@ -150,7 +150,8 @@ always complete; a node takes only the components of its agents.
 A merge that changes the node, the guard or the adapter publishes
 `ghcr.io/proflyder/node-bundle:<version>` with `node-bundle-<version>.tar.gz`,
 `node-admin` and `SHA256SUMS`; both files get an attestation. The group `node_bundle`
-of `deploy-services.yml` builds it again. Nothing installs it by itself.
+of `deploy-services.yml` builds it again. Nothing installs it by itself. The same merge
+publishes `mac-node-bundle` with `mac-node`; `build.sh darwin-arm64` builds it.
 
 ## Install
 

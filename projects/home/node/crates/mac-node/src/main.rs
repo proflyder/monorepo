@@ -27,6 +27,7 @@ use mac_node::services::{Service, Services};
 use mac_node::state::State;
 use mac_node::trust::Trust;
 use node_release::agent::Agent;
+use node_release::bundle::pack::Order;
 use node_release::bundle::stage::{Source, listed, verify};
 use node_release::connection::AndroidApp;
 use node_release::database::Databases;
@@ -109,6 +110,8 @@ enum DatabaseAction {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Build a bundle from local programs and the list of pinned components")]
+    Pack(Order),
     #[command(about = "Find the agents and print a node.json; run as the owner, not as root")]
     Draft(Draft),
     #[command(about = "Print everything an install creates; changes nothing")]
@@ -409,6 +412,10 @@ fn database(action: DatabaseAction, version: Version) -> anyhow::Result<bool> {
 
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
+        Command::Pack(order) => {
+            println!("{}", order.fill(&PRODUCT)?.display());
+            Ok(true)
+        }
         Command::Draft(options) => draft(options),
         Command::Plan { config } => plan(&config),
         Command::Downloads { bundle } => {

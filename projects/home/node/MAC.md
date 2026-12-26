@@ -5,9 +5,31 @@ A phone then controls Claude Code and Codex on it from the stock T3 app. The
 [Linux node](README.md) locks its agents in; here they work as the owner, in the
 owner's folders and with the logins they already have.
 
-State: the program is built and tested with temporary folders and fakes of the
-system commands. It has never been installed. A release and the one-command
-install are still missing (`docs/PENDING.md`).
+State: tested with temporary folders and fakes of the system commands, never installed
+(`docs/PENDING.md`).
+
+## Install
+
+```bash
+mise run hub:mac-install
+```
+
+Run it as the owner, without `sudo`, in your own terminal: it handles the relay token.
+It needs `gh auth login`, `mise run secrets:pull` and the home network. It then
+
+1. takes the newest `ghcr.io/proflyder/mac-node-bundle` and checks digests and signed
+   provenance before a program from it starts;
+2. reads the relay settings and `android_app` from `node.json` of the Linux node and
+   compares `relay_key` with the relay itself. `--settings FILE` replaces the Linux node;
+3. prints the plan and asks once. Until the answer nothing outside of a temporary folder
+   changes; `-- --plan` stops here;
+4. downloads T3 Code, asks for the `sudo` password, installs or updates;
+5. pipes a one-time token from the relay to `mac-node join`;
+6. runs the self-check and shows the QR code, unless a device is already enrolled.
+
+Run it again after a stop, or to update. A healthy node of the newest version is left
+alone; an unhealthy one is started anew, which ends running agents. `--node`, `--claude`,
+`--codex` and `--t3-port` count only for the first run.
 
 ## Parts
 
@@ -55,7 +77,7 @@ All but `draft`, `plan`, `downloads`, `verify` and `leftovers` need `sudo`.
 `uninstall` refuses while `owner/t3/worktrees` has working copies, because they may
 hold unsaved work. `--discard-worktrees` deletes them.
 
-The token goes through a pipe only, never into an argument or a file of the caller:
+By hand the token also goes only through a pipe, never into an argument or a file:
 `… hub-relay token create | sudo /Library/AgentNode/current/bin/mac-node join`.
 
 ## Configuration
@@ -108,6 +130,11 @@ permission error.
 
 ## Code notes
 
+- The Mac bundle is a package of its own, so a node downloads only programs for its
+  platform and `node-admin` and `mac-node` need not know each other's bundles.
+- `mac-install.sh` copies `mac-node` to a folder of root and compares the digest there
+  before root starts it. macOS keeps the caller's `PATH` under `sudo`, so the script
+  gives root only absolute paths.
 - `node-release` holds what both installers share: bundles, provenance, versions,
   database copies, revoked keys, the update with its return.
 - `components.json` has one list per platform. A bundle carries only its own list, so
