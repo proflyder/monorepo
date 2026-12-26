@@ -4,11 +4,12 @@ import android.content.pm.PackageInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.os.Build
+import android.os.Process
+import dev.proflyder.home.core.hub.connector.ConnectionOwner
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,25 +52,26 @@ class StockAppsTest {
     }
 
     @Test
-    fun onlyTheSystemAnswerWithTheExpectedAppIsAccepted() {
+    fun theOwnerIsTheAppAnotherAppOrUnknown() {
         val known = ownerCheck(ConnectionOwners { _, _ -> UID })
         val other = ownerCheck(ConnectionOwners { _, _ -> UID + 1 })
-        val silent = ownerCheck(ConnectionOwners { _, _ -> null })
+        val silent = ownerCheck(ConnectionOwners { _, _ -> UNKNOWN_UID })
 
-        assertTrue(known.isExpectedApp(here, here))
-        assertFalse(other.isExpectedApp(here, here))
-        assertFalse(silent.isExpectedApp(here, here))
+        assertEquals(ConnectionOwner.EXPECTED_APP, known.ownerOf(here, here))
+        assertEquals(ConnectionOwner.OTHER_APP, other.ownerOf(here, here))
+        assertEquals(ConnectionOwner.UNKNOWN, silent.ownerOf(here, here))
     }
 
     @Test
-    fun theSystemLookupGivesNoOwnerWhenItKnowsNone() {
-        assertEquals(null, SystemConnectionOwners(context).uidOf(here, here))
+    fun aSystemAccountIsAnotherApp() {
+        assertEquals(Process.ROOT_UID, SystemConnectionOwners(context).uidOf(here, here))
+        assertEquals(ConnectionOwner.OTHER_APP, ownerCheck(SystemConnectionOwners(context)).ownerOf(here, here))
     }
 
     @Test
     fun anOldAndroidCannotNameTheOwner() {
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.P)
-        assertEquals(null, SystemConnectionOwners(context).uidOf(here, here))
+        assertEquals(UNKNOWN_UID, SystemConnectionOwners(context).uidOf(here, here))
     }
 
     private fun ownerCheck(owners: ConnectionOwners) = StockAppOwnerCheck(T3_APP_ID, owners, object : StockApps by apps {

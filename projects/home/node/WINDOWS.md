@@ -7,8 +7,9 @@ Codex on it from the stock T3 app. It is an ordinary program of the owner in one
 autostart entry, and changes no setting of Windows or of the agents. It runs only
 between `start` and `stop`; after a restart of the PC it stays off.
 
-State: CI runs the whole life of a node with the real T3, fake agents and a local relay.
-It is not installed on a PC yet (`docs/PENDING.md`).
+State: installed on the owner's PC on 2026-12-27 (0.1.66); two agents created files there and
+approvals from the phone work. CI runs the whole life of a node with the real T3, fake
+agents and a local relay. What is not checked yet is in `docs/PENDING.md`.
 
 ## Before the first install
 
@@ -40,6 +41,16 @@ program names it and asks first: the agents of the hub do not get it.
 The same steps update a node, start it, or finish an install that stopped half-way. A
 node that has joined asks for no invitation. `--node NAME` of `hub:windows-command` names
 the PC in the hub and counts only for the first install.
+
+## Connect T3 Code on the phone
+
+As on the [Mac](MAC.md#connect-t3-code-on-the-phone): the address comes from Home, and only
+the code from `%USERPROFILE%\AgentHub\hub.cmd pair`. T3 does not offer a machine without a
+project. Add the first one in PowerShell, with the installed version in the path:
+
+```powershell
+& "$HOME\AgentHub\versions\VERSION\t3\t3.exe" project add FOLDER --base-dir "$HOME\AgentHub\t3"
+```
 
 ## Commands
 

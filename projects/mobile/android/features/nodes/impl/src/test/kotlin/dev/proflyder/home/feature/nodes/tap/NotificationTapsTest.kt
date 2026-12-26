@@ -6,12 +6,12 @@ import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.NodesTestApplication
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.push.PushIntents
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,9 +57,9 @@ class NotificationTapsTest {
             assertOpensPage(TapIntents.agent(application, record.id))
         }
         harness.apps.phoneApp = StockAppState.READY
-        harness.hold.state.value = VpnHoldState.OTHER_VPN
+        harness.routes.changes.value = RelayRoute.VPN_OFF
         assertOpensPage(TapIntents.agent(application, record.id))
-        harness.hold.state.value = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.OPEN
         assertOpensPage(TapIntents.agent(application, NodeFixtures.nodeId(2)), NodeFixtures.nodeId(2))
         harness.sessions.end(key)
         assertOpensPage(TapIntents.agent(application, record.id))

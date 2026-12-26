@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.nodes
 import dev.proflyder.home.feature.nodes.access.NodeBoardTest
 import dev.proflyder.home.feature.nodes.connector.AccessSessionsTest
 import dev.proflyder.home.feature.nodes.connector.StockAppsTest
+import dev.proflyder.home.feature.nodes.connector.VpnRelayRoutesTest
 import dev.proflyder.home.feature.nodes.data.DataStoreNodeStoreTest
 import dev.proflyder.home.feature.nodes.enrol.EnrollerTest
 import dev.proflyder.home.feature.nodes.enrol.EnrolmentRunTest
@@ -34,6 +35,7 @@ import org.junit.runners.Suite
     DataStoreNodeStoreTest::class,
     AndroidNodeKeysTest::class,
     StockAppsTest::class,
+    VpnRelayRoutesTest::class,
     AccessSessionsTest::class,
     NodeBoardTest::class,
     NodeAccessServiceTest::class,

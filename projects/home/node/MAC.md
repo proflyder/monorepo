@@ -6,8 +6,8 @@ program of the owner in one folder, `~/AgentHub`. It needs no `sudo`, adds no ac
 service or login item, and changes no setting of macOS or of the agents. It runs only
 between `start` and `stop`; after a restart of the Mac it stays off.
 
-State: tested end to end with a fake T3 and a local relay, not installed anywhere yet
-(`docs/PENDING.md`).
+State: installed on the owner's Mac on 2026-12-27 (0.1.64); an agent created files there.
+What is not checked yet is in `docs/PENDING.md`.
 
 ## Install
 
@@ -29,6 +29,20 @@ It needs `gh auth login`, `mise run secrets:pull` and the home network. It then
 
 Run it again to go on after a stop half-way, to start the node or to update it. `--node`,
 `--claude`, `--codex` and `--t3-port` count only for the first run.
+
+## Connect T3 Code on the phone
+
+1. Open access to the machine in Home and copy the address from its page, for example
+   `http://127.0.0.2:42100`. The host differs for every machine.
+2. Run `~/AgentHub/hub pair` on the Mac. Take only the code from its output: the address
+   printed there is the one of T3 on the Mac and does not work on the phone.
+3. Enter the address and the code in T3 Code.
+
+T3 does not offer a machine without a project. Add the first one on the Mac:
+
+```bash
+~/AgentHub/current/t3/t3 project add FOLDER --base-dir ~/AgentHub/t3
+```
 
 ## Commands
 

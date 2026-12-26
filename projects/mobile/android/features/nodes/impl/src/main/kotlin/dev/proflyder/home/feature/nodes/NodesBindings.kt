@@ -8,11 +8,14 @@ import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.nodes.access.NodeBoard
 import dev.proflyder.home.feature.nodes.connector.ConnectionOwners
 import dev.proflyder.home.feature.nodes.connector.InstalledStockApps
+import dev.proflyder.home.feature.nodes.connector.RelayRoutes
 import dev.proflyder.home.feature.nodes.connector.StockApps
 import dev.proflyder.home.feature.nodes.connector.SystemConnectionOwners
+import dev.proflyder.home.feature.nodes.connector.VpnRelayRoutes
 import dev.proflyder.home.feature.nodes.data.DataStoreNodeStore
 import dev.proflyder.home.feature.nodes.data.NodeStore
 import dev.proflyder.home.feature.nodes.enrol.InviteLinkSource
+import dev.proflyder.home.feature.nodes.hub.AndroidSocketLiveness
 import dev.proflyder.home.feature.nodes.hub.AndroidTlsPlatform
 import dev.proflyder.home.feature.nodes.hub.HubNodeGateway
 import dev.proflyder.home.feature.nodes.hub.NodeGateway
@@ -50,6 +53,9 @@ abstract class NodesBindings {
     internal abstract fun owners(impl: SystemConnectionOwners): ConnectionOwners
 
     @Binds
+    internal abstract fun routes(impl: VpnRelayRoutes): RelayRoutes
+
+    @Binds
     internal abstract fun apps(impl: InstalledStockApps): StockApps
 
     @Binds
@@ -78,6 +84,7 @@ abstract class NodesBindings {
 
     companion object {
         @Provides
-        fun connections(@IoDispatcher io: CoroutineDispatcher): HubConnections = HubDialer(AndroidTlsPlatform(), io)
+        fun connections(@IoDispatcher io: CoroutineDispatcher): HubConnections =
+            HubDialer(AndroidTlsPlatform(), io, liveness = AndroidSocketLiveness())
     }
 }

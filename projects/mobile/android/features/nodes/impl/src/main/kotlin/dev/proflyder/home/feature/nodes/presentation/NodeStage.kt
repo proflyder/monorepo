@@ -23,12 +23,17 @@ internal class NodeStage(private val texts: NodeTexts) {
 
     private fun broken(node: NodeSnapshot, problem: NodeProblem, nowMillis: Long): StageText {
         val seenAt = node.record.seenAtMillis
-        val isOffline = problem is NodeProblem.Broken && problem.reason in OFFLINE
-        if (!isOffline || seenAt == 0L) return StageText(texts.problem(problem), Tone.ERROR)
-        return StageText(texts.text(R.string.nodes_stage_offline, texts.moment(seenAt, nowMillis)), Tone.ERROR)
+        val stage = (problem as? NodeProblem.Broken)?.let { SILENT[it.reason] }
+        if (stage == null || seenAt == 0L) return StageText(texts.problem(problem), Tone.ERROR)
+        return StageText(texts.text(stage, texts.moment(seenAt, nowMillis)), Tone.ERROR)
     }
 
     private companion object {
-        val OFFLINE = setOf(HubFailure.UNREACHABLE, HubFailure.TIMED_OUT, HubFailure.CLOSED)
+        val SILENT = mapOf(
+            HubFailure.NODE_OFFLINE to R.string.nodes_stage_offline,
+            HubFailure.UNREACHABLE to R.string.nodes_stage_unreachable,
+            HubFailure.TIMED_OUT to R.string.nodes_stage_unreachable,
+            HubFailure.CLOSED to R.string.nodes_stage_unreachable,
+        )
     }
 }

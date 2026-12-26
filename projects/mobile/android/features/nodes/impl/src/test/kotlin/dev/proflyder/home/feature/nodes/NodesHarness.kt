@@ -40,19 +40,19 @@ internal class NodesHarness(vararg records: NodeRecord) {
     val gateway = FakeNodeGateway()
     val keys = FakeNodeKeys()
     val apps = FakeStockApps()
-    val hold = FakeVpnHold()
+    val routes = FakeRelayRoutes()
     val clock = FakeClock(wallMillis = 1_766_600_000_000L)
     val logger = FakeAppLogger()
     val hub = FakeHub { HubResult.Failed(HubFailure.INTERNAL) }
-    var owner: Int? = FakeStockApps.APP_UID
-    val sessions = AccessSessions(hub, keys, ConnectionOwners { _, _ -> owner }, apps, hold, clock, logger, scope, Dispatchers.IO)
+    var owner: Int = FakeStockApps.APP_UID
+    val sessions = AccessSessions(hub, keys, ConnectionOwners { _, _ -> owner }, apps, routes, clock, logger, scope, Dispatchers.IO)
     val enroller = Enroller(hub, keys, store, logger, Dispatchers.IO)
     val quiet = AccessQuiet(clock)
-    val door = StockAppDoor(sessions, apps, hold)
+    val door = StockAppDoor(sessions, apps, routes)
     val board = NodeBoard(store, gateway, keys, sessions, enroller, quiet, clock, scope, Dispatchers.IO)
     val requests = AccessRequests(clock)
     val run = EnrolmentRun(enroller, scope)
-    val services = NodeServices(board, sessions, apps, keys, hold, clock, requests, door)
+    val services = NodeServices(board, sessions, apps, keys, routes, clock, requests, door)
 
     suspend fun session(key: SessionKey, isReached: (AccessSession?) -> Boolean): AccessSession? = withContext(Dispatchers.IO) {
         withTimeout(LIMIT) { sessions.state.first { isReached(it[key]) }[key] }

@@ -10,7 +10,6 @@ import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 
 internal enum class TunnelWish {
@@ -46,10 +45,6 @@ internal class UserVpnIntent(private val environment: NetworkEnvironment) {
     fun record(wish: TunnelWish) {
         mutableChoice.value = UserVpnChoice(wish, environment.state.value.physicalNetworks())
     }
-
-    fun withdraw(): UserVpnChoice? = mutableChoice.getAndUpdate { null }
-
-    fun restore(choice: UserVpnChoice?) = mutableChoice.update { it ?: choice }
 
     fun wishOn(network: HomeNetworkState): TunnelWish? {
         mutableChoice.update { it?.on(network) }

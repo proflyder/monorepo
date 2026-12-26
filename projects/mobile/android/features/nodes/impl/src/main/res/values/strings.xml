@@ -30,6 +30,7 @@
     <string name="nodes_stage_open">Open, %1$s left</string>
     <string name="nodes_stage_closed">Online, closed</string>
     <string name="nodes_stage_offline">Offline, last seen %1$s</string>
+    <string name="nodes_stage_unreachable">No connection, last seen %1$s</string>
     <string name="nodes_stop_all">Stop all access</string>
     <string name="nodes_stop_all_question">Close access for every client on all machines? It stays off until you unlock each machine on that machine itself.</string>
     <string name="nodes_stop_node">Stop all access here</string>
@@ -59,11 +60,10 @@
     <string name="nodes_phone_app_untrusted">The installed %1$s has an unknown signature. It gets no connection.</string>
     <string name="nodes_connecting">Preparing the connection…</string>
     <string name="nodes_connect_again">Connect again</string>
-    <string name="nodes_vpn_starting">Turning the home VPN on…</string>
-    <string name="nodes_vpn_off">The home VPN is off. Without it the phone cannot tell which app connects.</string>
-    <string name="nodes_vpn_unavailable">The home VPN did not start</string>
-    <string name="nodes_vpn_permission">The home VPN needs your permission</string>
-    <string name="nodes_vpn_other">Another VPN is active. Switch to the built-in one.</string>
+    <string name="nodes_route_vpn_off">You are away from home and the home VPN is off, so the phone cannot reach the machine.</string>
+    <string name="nodes_route_vpn_starting">You are away from home. Turning the home VPN on…</string>
+    <string name="nodes_route_no_network">The phone has no network</string>
+    <string name="nodes_closed">Access is closed, so %1$s cannot connect.</string>
     <string name="nodes_open_vpn">Open VPN</string>
     <string name="nodes_stranger">A connection from an unrecognised app was refused</string>
     <string name="nodes_address_taken">%1$s is used by another app on this phone</string>
@@ -107,6 +107,7 @@
     <string name="nodes_prompt_role">Allows: %1$s</string>
     <string name="nodes_prompt_duration">Duration: %1$s</string>
     <string name="nodes_problem_offline">The machine is not reachable</string>
+    <string name="nodes_problem_node_offline">The machine is offline</string>
     <string name="nodes_problem_other_key">The machine answered with another key. The connection is closed.</string>
     <string name="nodes_problem_handshake">A secure connection was not established</string>
     <string name="nodes_problem_protocol">The machine sent an answer the app does not accept</string>

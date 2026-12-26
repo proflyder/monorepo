@@ -19,6 +19,8 @@ import dev.proflyder.home.feature.nodes.access.NodeBoard
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
+import dev.proflyder.home.feature.nodes.connector.RelayRoutes
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppDoor
 import dev.proflyder.home.feature.nodes.connector.StockAppState
@@ -32,8 +34,6 @@ import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.problemOrNull
 import dev.proflyder.home.feature.nodes.tap.AccessRequest
 import dev.proflyder.home.feature.nodes.tap.AccessRequests
-import dev.proflyder.home.feature.vpn.VpnHold
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -58,7 +58,7 @@ internal class NodeServices(
     val sessions: AccessSessions,
     val apps: StockApps,
     val keys: NodeKeys,
-    val hold: VpnHold,
+    val routes: RelayRoutes,
     val clock: Clock,
     val requests: AccessRequests,
     val door: StockAppDoor,
@@ -74,7 +74,7 @@ internal class NodeViewModel(
     private var comeback: Job? = null
 
     init {
-        combine(board.nodes.filterNotNull(), services.sessions.state, services.hold.state, ::show).launchIn(viewModelScope)
+        combine(board.nodes.filterNotNull(), services.sessions.state, services.routes.changes, ::show).launchIn(viewModelScope)
         combine(visibility.visible, services.requests.waiting, ::requestFor)
             .filterNotNull().onEach(::openRequested).launchIn(viewModelScope)
         visibility.visible.filterNot { it }.onEach { comeback?.cancel() }.launchIn(viewModelScope)
@@ -124,9 +124,9 @@ internal class NodeViewModel(
         }
     }
 
-    private fun show(nodes: List<NodeSnapshot>, sessions: Map<SessionKey, AccessSession>, hold: VpnHoldState) {
+    private fun show(nodes: List<NodeSnapshot>, sessions: Map<SessionKey, AccessSession>, route: RelayRoute) {
         val node = nodes.firstOrNull { it.id == nodeId } ?: return leave()
-        updateState { copy(node = node, hold = hold) }
+        updateState { copy(node = node, route = route) }
         showApp(sessions)
         tick()
     }

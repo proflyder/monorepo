@@ -76,6 +76,7 @@ internal class NodeTexts(val context: Context) {
 
     private fun failure(reason: HubFailure): Int = when (reason) {
         HubFailure.UNREACHABLE, HubFailure.TIMED_OUT, HubFailure.CLOSED -> R.string.nodes_problem_offline
+        HubFailure.NODE_OFFLINE -> R.string.nodes_problem_node_offline
         HubFailure.NODE_KEY_MISMATCH -> R.string.nodes_problem_other_key
         HubFailure.HANDSHAKE -> R.string.nodes_problem_handshake
         HubFailure.PROTOCOL -> R.string.nodes_problem_protocol
