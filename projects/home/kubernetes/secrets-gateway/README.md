@@ -59,8 +59,8 @@ Prerequisites: `mise run secrets:login` (operator token on the workstation) and
 
    Default file `secrets/local/secrets-gateway/device-enroll.txt`, valid
    15 minutes. On the phone open System, Secrets, enroll phone, and enter the
-   code. The app creates an EC P-256 key in Android Keystore (StrongBox when
-   present) and sends the public key, the key attestation chain and the code.
+   code. The app creates an EC P-256 key in Android Keystore (TEE)
+   and sends the public key, the key attestation chain and the code.
    The server checks the code hash (constant time, single use, with backoff),
    stores the public key and device id, and sends a push. Delete the file
    afterwards.

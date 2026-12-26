@@ -172,6 +172,9 @@ of `deploy-services.yml` builds it again. Nothing installs it by itself.
 3. Get the release with `oras pull ghcr.io/proflyder/node-bundle:<version>` and copy
    `node-bundle-<version>.tar.gz` and its attestation to the node. For the first
    install also copy `node-admin`, checked as below; later ones use the installed one.
+   The attestation is the answer of
+   `gh api repos/proflyder/monorepo/attestations/sha256:<digest>`; `node-admin` does
+   not read the `.jsonl` of `gh attestation download`.
 4. Download the components: `node-admin downloads` reads `agents` from `node.json`
    on this node and prints a name and an address per line, and each file is saved under its name.
 

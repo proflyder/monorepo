@@ -36,8 +36,8 @@ class KeyParametersTest {
 
     @Test
     fun aTlsKeyNeedsNoPromptAndSignsAReadyDigest() {
-        val request = KeyRequest("tls", challenge, KeyAuthentication.NONE, signsForTls = true, prefersStrongBox = false)
-        val spec = keyParameters(request, hardwareChoices(request).single())
+        val request = KeyRequest("tls", challenge, KeyAuthentication.NONE, signsForTls = true)
+        val spec = keyParameters(request, unlockedDeviceChoices(request).single())
 
         assertFalse(spec.isUserAuthenticationRequired)
         assertFalse(spec.isUnlockedDeviceRequired)
@@ -45,15 +45,17 @@ class KeyParametersTest {
     }
 
     @Test
-    fun hardwareRequirementsAreRelaxedOneByOne() {
-        val choices = hardwareChoices(KeyRequest("key", challenge, KeyAuthentication.BIOMETRIC))
+    fun theUnlockedDeviceRequirementIsRelaxedLast() {
+        val request = KeyRequest("key", challenge, KeyAuthentication.BIOMETRIC)
 
-        assertEquals(
-            listOf(KeyHardware(true, true), KeyHardware(false, true), KeyHardware(true, false), KeyHardware(false, false)),
-            choices,
-        )
+        assertEquals(listOf(true, false), unlockedDeviceChoices(request))
+    }
+
+    @Test
+    fun noKeyAsksForStrongBox() {
+        KeyAuthentication.entries.forEach { assertFalse(parameters(it).isStrongBoxBacked) }
     }
 
     private fun parameters(authentication: KeyAuthentication) =
-        KeyRequest("key", challenge, authentication).let { keyParameters(it, hardwareChoices(it).first()) }
+        KeyRequest("key", challenge, authentication).let { keyParameters(it, unlockedDeviceChoices(it).first()) }
 }

@@ -11,5 +11,4 @@ class KeyRequest(
     val attestationChallenge: ByteArray,
     val authentication: KeyAuthentication,
     val signsForTls: Boolean = false,
-    val prefersStrongBox: Boolean = true,
 )

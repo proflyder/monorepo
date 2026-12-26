@@ -29,7 +29,6 @@ internal class AndroidNodeKeys(private val context: Context) : NodeKeys {
             attestationChallenge = attestationChallenge,
             authentication = KeyAuthentication.NONE,
             signsForTls = true,
-            prefersStrongBox = false,
         ),
     )
 

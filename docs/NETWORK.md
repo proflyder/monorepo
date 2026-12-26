@@ -121,7 +121,7 @@ other paths on the public name return 404. No router port is opened.
 |---|---|---|
 | `443/tcp` | ocserv, TLS/OpenConnect | LAN plus router forward |
 | `443/udp` | ocserv, DTLS | LAN plus router forward |
-| `51820/udp` | WireGuard `wg0`, pool `10.77.2.0/24` | LAN; router forward pending (`PENDING.md`) |
+| `51820/udp` | WireGuard `wg0`, pool `10.77.2.0/24` | LAN plus router forward |
 | `22/tcp` | SSH | LAN `192.0.2.0/24` only |
 
 Inside the CT: pool `10.77.0.0/24`, nftables default `drop`, masquerade from

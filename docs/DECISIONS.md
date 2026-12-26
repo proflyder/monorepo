@@ -401,7 +401,7 @@ decision changes, update this file and `STATE.md`.
     (owner devices). Why: the phone manages secrets without an operator token
     and without widening app tokens; values stay in OpenBao.
 71. **Secrets step-up uses a key bound to the phone.** TOTP is replaced by a
-    non-exportable EC P-256 key in the Android Keystore (StrongBox when present)
+    non-exportable EC P-256 key in the Android Keystore (TEE)
     with authentication on every use: `timeout 0`,
     `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on Android 11+, signing through
     `BiometricPrompt.CryptoObject`. Enrollment uses a one-time code from

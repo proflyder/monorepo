@@ -38,12 +38,12 @@ class KeystoreKeys {
 
     @RequiresApi(Build.VERSION_CODES.P)
     fun create(request: KeyRequest): KeyPair? =
-        hardwareChoices(request).firstNotNullOfOrNull { hardware -> generate(request, hardware) }
+        unlockedDeviceChoices(request).firstNotNullOfOrNull { unlockedDevice -> generate(request, unlockedDevice) }
 
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun generate(request: KeyRequest, hardware: KeyHardware): KeyPair? = runCatching {
+    private fun generate(request: KeyRequest, unlockedDevice: Boolean): KeyPair? = runCatching {
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
-        generator.initialize(keyParameters(request, hardware))
+        generator.initialize(keyParameters(request, unlockedDevice))
         generator.generateKeyPair()
     }.onFailure { delete(request.alias) }.getOrNull()
 

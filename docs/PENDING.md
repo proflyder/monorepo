@@ -63,11 +63,6 @@ improvements; P3 is acceptance and new work.
 - [ ] **Spotify junk matches: live check.** Since #587 `music_queue_build` rejects
       weak matches as `low_confidence`. Ask for a queue with a nonsense title
       and check that it is reported as missed.
-- [ ] **WireGuard from outside.** The server on CT 102 works (`51820/udp`,
-      checked from the LAN) and the scheduler VPN API is merged (#372). Owner:
-      forward `51820/udp` on the router (`projects/home/proxmox/vpn/README.md`),
-      then check that `wg-peer-sync` gets no 404 (`journalctl -u wg-peer-sync`)
-      and connect from the phone over mobile data.
 - [ ] **CLI agent login on CT 103.** `gh` is logged in. The CLI agent is not, and
       is needed only for agents that run on the bb server itself. Next: log it in
       as user `bb` before the first such run.
