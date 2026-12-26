@@ -1,0 +1,82 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:private"])
+
+PROGRAMS = {
+    "FAKE_T3_BIN": ":fake-t3",
+    "HUB_GUARD_BIN": "//solutions/agent-hub/crates/hub-guard:hub-guard",
+    "HUB_RELAY_BIN": "//solutions/agent-hub/crates/hub-relay:hub-relay",
+    "MAC_NODE_BIN": "//projects/home/node/crates/mac-node:mac-node",
+    "T3_ADAPTER_BIN": "//solutions/agent-hub/adapters/t3-adapter:t3-adapter",
+}
+
+DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
+    "//projects/home/e2e/agent-hub:agent_hub_e2e",
+    "//projects/home/node/crates/mac-node:mac_node_lib",
+    "//projects/home/node/crates/node-release:node_release",
+    "//projects/home/node/crates/node-testing:node_testing",
+    "@crates//:anyhow",
+    "@crates//:hex",
+    "@crates//:rustix",
+    "@crates//:tar",
+    "@crates//:tempfile",
+    "@crates//:tokio",
+]
+
+rust_library(
+    name = "mac_node_e2e",
+    testonly = True,
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "fake-t3",
+    testonly = True,
+    srcs = ["src/fake_t3.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = ["@crates//:rustix"],
+)
+
+rust_test(
+    name = "mac_node_tests",
+    size = "medium",
+    srcs = ["tests/mac_node.rs"],
+    data = PROGRAMS.values(),
+    edition = "2024",
+    env = {name: "$(rootpath {})".format(target) for name, target in PROGRAMS.items()},
+    lint_config = ":workspace_lints",
+    tags = ["no-sandbox"],
+    deps = DEPS + [":mac_node_e2e"],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+TARGETS = [
+    ":fake-t3",
+    ":mac_node_e2e",
+    ":mac_node_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    testonly = True,
+    targets = TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    testonly = True,
+    targets = TARGETS,
+)

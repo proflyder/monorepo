@@ -15,6 +15,11 @@ impl Root {
     }
 
     #[must_use]
+    pub fn base(&self) -> &Path {
+        &self.0
+    }
+
+    #[must_use]
     pub fn path(&self, absolute: &str) -> PathBuf {
         self.0.join(absolute.trim_start_matches('/'))
     }

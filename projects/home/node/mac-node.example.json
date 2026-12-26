@@ -1,6 +1,6 @@
 {
   "node": "mac-a",
-  "owner": { "name": "owner", "uid": 501, "gid": 20, "home": "/Users/owner" },
+  "owner": { "name": "owner", "home": "/Users/owner" },
   "agents": {
     "claude": "/Users/owner/.local/bin/claude",
     "codex": "/opt/homebrew/bin/codex"

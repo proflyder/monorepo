@@ -1,5 +1,5 @@
 {
-  "checksum": "2745f954bd0c2da476a60387a63bbd8b0347414a804a44df182bc85991723ec4",
+  "checksum": "0d2792fd16cd1df90645785d241dcc910a602a5453ae8a959fd2657616c1bde5",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -12072,6 +12072,12 @@
                 "target": "rustix"
               }
             ],
+            "cfg(target_os = \"macos\")": [
+              {
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              }
+            ],
             "cfg(windows)": [
               {
                 "id": "windows-link 0.2.1",
@@ -15333,6 +15339,53 @@
         {
           "Library": {
             "crate_name": "mac_node",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "mac-node-e2e 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "rustix 1.1.6",
+            "target": "rustix"
+          },
+          {
+            "id": "tar 0.4.47",
+            "target": "tar"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "mac_node_e2e",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "mac-node-e2e",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "mac_node_e2e",
             "crate_root": "src/lib.rs"
           }
         }
@@ -38651,6 +38704,7 @@
     "intercom 0.1.0": "solutions/intercom/crates/intercom",
     "logon_provider 0.1.0": "solutions/windows-logon-provider/crates/provider",
     "mac-node 0.1.0": "projects/home/node/crates/mac-node",
+    "mac-node-e2e 0.1.0": "projects/home/e2e/mac-node",
     "mcp-gateway 0.1.0": "solutions/mcp-gateway/crates/mcp-gateway",
     "node-admin 0.1.0": "projects/home/node/crates/node-admin",
     "node-egress 0.1.0": "projects/home/node/crates/node-egress",

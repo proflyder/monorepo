@@ -3,27 +3,20 @@ use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
 use node_release::bundle::stage::{Source, stage};
+use node_release::database::Databases;
 use node_release::provenance::Provenance;
 use node_release::replacement::{Node, replace};
 use node_release::root::Root;
-use node_release::system::{remove_if_present, replace_file, replace_link};
+use node_release::system::{System, remove_if_present, replace_link};
 use node_release::version::{Version, keep_only, linked};
 
-use crate::accounts::{check_owner, existing};
-use crate::config::{MacConfig, Owner};
-use crate::health::Health;
-use crate::host::{Host, Person};
-use crate::layout::{
-    AGENTS, CONFIG, CURRENT, CURRENT_ADMIN, DAEMONS, GUARD_PROGRAM, GUARD_STATE, JOIN_TOKEN,
-    PREFIX, STATE_DIRECTORY, VERSIONS,
-};
-use crate::plan::{directories, files};
-use crate::services::{Service, Services};
+use crate::config::MacConfig;
+use crate::control::Control;
+use crate::files::{claim, write};
+use crate::layout::{BACKUPS, CONFIG, CURRENT, JOIN_TOKEN, T3_DATA, VERSIONS};
 use crate::state::State;
-use crate::trust::Trust;
 
 const JOIN_ATTEMPTS: u32 = 60;
-const PS: &str = "/bin/ps";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UpdateOptions {
@@ -34,9 +27,8 @@ pub struct UpdateOptions {
 
 pub struct Lifecycle<'a> {
     pub root: &'a Root,
-    pub host: &'a dyn Host,
-    pub trust: Trust<'a>,
-    pub health: &'a dyn Health,
+    pub system: &'a dyn System,
+    pub control: &'a dyn Control,
     pub join_pause: Duration,
 }
 
@@ -47,11 +39,8 @@ impl Lifecycle<'_> {
         source: &Source<'_>,
         downloads: &Path,
         provenance: &dyn Provenance,
-    ) -> anyhow::Result<(Version, String)> {
-        for path in [DAEMONS, AGENTS, PREFIX] {
-            self.trust.require_existing(path)?;
-        }
-        check_owner(self.host, &config.owner)?;
+    ) -> anyhow::Result<Version> {
+        claim(self.root)?;
         let wanted = source.version()?;
         if let Some(current) = linked(&self.root.path(CURRENT))? {
             ensure!(
@@ -62,23 +51,17 @@ impl Lifecycle<'_> {
             self.place(wanted, source, downloads, provenance)?;
             self.switch(wanted)?;
         }
-        self.write_config(config)?;
-        Ok((wanted, self.apply()?))
+        write(self.root, self.system, config)?;
+        Ok(wanted)
     }
 
-    pub fn apply(&self) -> anyhow::Result<String> {
+    pub fn start(&self) -> anyhow::Result<bool> {
         self.current()?;
-        let created = self.activate()?;
-        self.services(&self.config()?.owner).stop()?;
-        if let Err(error) = self.start().and_then(|()| self.check()) {
-            self.stop().with_context(|| {
-                format!("a service failed ({error:#}) and the rest did not stop")
-            })?;
-            return Err(error.context(
-                "the services are stopped and the files stay: run the command again or uninstall",
-            ));
+        if self.control.is_running()? {
+            return Ok(false);
         }
-        Ok(created)
+        self.start_with_current_files()?;
+        Ok(true)
     }
 
     pub fn update(
@@ -90,11 +73,7 @@ impl Lifecycle<'_> {
     ) -> anyhow::Result<Version> {
         let current = self.current()?;
         let wanted = source.version()?;
-        if wanted == current {
-            ensure!(!options.drill, "a drill needs a bundle of another version");
-            self.apply()?;
-            return Ok(current);
-        }
+        ensure!(wanted != current, "version {current} is already installed");
         ensure!(
             wanted > current || options.allow_downgrade,
             "version {wanted} is older than {current}"
@@ -102,12 +81,14 @@ impl Lifecycle<'_> {
         self.refuse_running_agents(options.force)?;
         let state = State::load(self.root)?;
         self.place(wanted, source, downloads, provenance)?;
-        replace(
-            &Replaced { node: self, state },
-            current,
-            wanted,
-            options.drill,
-        )?;
+        self.as_before(|| {
+            replace(
+                &Replaced { node: self, state },
+                current,
+                wanted,
+                options.drill,
+            )
+        })?;
         Ok(wanted)
     }
 
@@ -121,27 +102,20 @@ impl Lifecycle<'_> {
             "version {previous} is no longer on this Mac"
         );
         self.refuse_running_agents(force)?;
-        self.return_to(
-            previous,
-            State {
-                previous: None,
-                ..state
-            },
-        )?;
+        let state = State {
+            previous: None,
+            ..state
+        };
+        self.as_before(|| self.return_to(previous, state))?;
         Ok(previous)
     }
 
     pub fn join(&self) -> anyhow::Result<()> {
         let config = self.config()?;
-        let guard = existing(self.host)?.context("the account of the guard is missing")?;
-        self.host
-            .feed_as(
-                guard.person(),
-                GUARD_PROGRAM,
-                &["join", "--state-dir", GUARD_STATE],
-            )
-            .context("the guard did not take the token")?;
-        self.services(&config.owner).restart(Service::Guard)?;
+        self.refuse_running_agents(false)?;
+        self.control.take_token()?;
+        self.control.stop()?;
+        self.start_with_current_files()?;
         let token = self.root.path(JOIN_TOKEN);
         for _ in 0..JOIN_ATTEMPTS {
             if !token.try_exists()? {
@@ -159,14 +133,6 @@ impl Lifecycle<'_> {
         )
     }
 
-    pub fn stop(&self) -> anyhow::Result<()> {
-        self.services(&self.config()?.owner).stop()
-    }
-
-    pub fn config(&self) -> anyhow::Result<MacConfig> {
-        MacConfig::load(&self.root.path(CONFIG))
-    }
-
     pub fn current(&self) -> anyhow::Result<Version> {
         linked(&self.root.path(CURRENT))?.context("nothing is installed")
     }
@@ -175,29 +141,29 @@ impl Lifecycle<'_> {
         if force {
             return Ok(());
         }
-        let config = self.config()?;
-        let t3 = self
-            .services(&config.owner)
-            .describe(Service::T3)
-            .and_then(|running| running.process);
-        let Some(t3) = t3 else {
-            return Ok(());
-        };
-        let table = self
-            .host
-            .run(PS, &["-axo", "pid=,ppid=,comm="])
-            .context("cannot list the processes")?;
-        match agents_below(&table, t3) {
+        match self.control.agents()? {
             0 => Ok(()),
             count => bail!("{count} agents of the hub are running: wait for them or use --force"),
         }
     }
 
-    fn services<'b>(&'b self, owner: &'b Owner) -> Services<'b> {
-        Services {
-            system: self.host,
-            owner,
+    fn as_before(&self, change: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        let ran = self.control.is_running()?;
+        let changed = change();
+        if !ran {
+            self.control.stop()?;
         }
+        changed
+    }
+
+    fn config(&self) -> anyhow::Result<MacConfig> {
+        MacConfig::load(&self.root.path(CONFIG))
+    }
+
+    fn start_with_current_files(&self) -> anyhow::Result<()> {
+        let config = self.config()?;
+        write(self.root, self.system, &config)?;
+        self.control.start(&config)
     }
 
     fn place(
@@ -207,33 +173,9 @@ impl Lifecycle<'_> {
         downloads: &Path,
         provenance: &dyn Provenance,
     ) -> anyhow::Result<()> {
-        self.create_state()?;
         self.remove(version)?;
         stage(self.root, source, downloads, provenance, &[])?;
         Ok(())
-    }
-
-    fn create_state(&self) -> anyhow::Result<()> {
-        std::fs::create_dir_all(self.root.path(STATE_DIRECTORY))
-            .context("cannot create the state folder")
-    }
-
-    fn write_config(&self, config: &MacConfig) -> anyhow::Result<()> {
-        replace_file(
-            &self.root.path(CONFIG),
-            config.text()?.as_bytes(),
-            0o644,
-            |staged| self.host.own(staged, 0, 0),
-        )
-        .context("cannot write node.json")
-    }
-
-    fn start(&self) -> anyhow::Result<()> {
-        self.services(&self.config()?.owner).start()
-    }
-
-    fn check(&self) -> anyhow::Result<()> {
-        self.health.check(&self.config()?)
     }
 
     fn switch(&self, version: Version) -> anyhow::Result<()> {
@@ -241,38 +183,16 @@ impl Lifecycle<'_> {
             .context("cannot switch the current version")
     }
 
-    fn activate(&self) -> anyhow::Result<String> {
-        self.trust.require(CURRENT_ADMIN)?;
-        self.host
-            .run(CURRENT_ADMIN, &["activate"])
-            .context("cannot apply the configuration")
-    }
-
     fn return_to(&self, version: Version, state: State) -> anyhow::Result<()> {
-        self.stop()?;
+        self.control.stop()?;
         self.switch(version)?;
-        self.databases("restore", version)?;
+        self.databases(version).restore()?;
         state.save(self.root)?;
-        self.activate()?;
-        self.start()?;
-        self.check()
+        self.start_with_current_files()
     }
 
-    fn databases(&self, action: &str, version: Version) -> anyhow::Result<()> {
-        let owner = self.config()?.owner;
-        let person = Person {
-            uid: owner.uid,
-            gid: owner.gid,
-            home: &owner.home,
-        };
-        self.host
-            .run_as(
-                person,
-                CURRENT_ADMIN,
-                &["database", action, "--version", &version.to_string()],
-            )
-            .with_context(|| format!("database {action} failed"))?;
-        Ok(())
+    fn databases(&self, version: Version) -> Databases {
+        Databases::new(&self.root.path(T3_DATA), &self.root.path(BACKUPS), version)
     }
 
     fn version_path(&self, version: Version) -> PathBuf {
@@ -292,15 +212,15 @@ struct Replaced<'a, 'b> {
 
 impl Node for Replaced<'_, '_> {
     fn stop(&self) -> anyhow::Result<()> {
-        self.node.stop()
+        self.node.control.stop()
     }
 
     fn start(&self) -> anyhow::Result<()> {
-        self.node.start()
+        self.node.start_with_current_files()
     }
 
     fn back_up(&self, current: Version) -> anyhow::Result<()> {
-        self.node.databases("backup", current)
+        self.node.databases(current).back_up()
     }
 
     fn move_to(&self, wanted: Version, current: Version) -> anyhow::Result<()> {
@@ -310,9 +230,7 @@ impl Node for Replaced<'_, '_> {
         }
         .save(self.node.root)?;
         self.node.switch(wanted)?;
-        self.node.activate()?;
-        self.node.start()?;
-        self.node.check()
+        self.node.start_with_current_files()
     }
 
     fn return_to(&self, current: Version) -> anyhow::Result<()> {
@@ -325,137 +243,90 @@ impl Node for Replaced<'_, '_> {
 
     fn prune(&self, current: Version, previous: Version) -> anyhow::Result<()> {
         keep_only(&self.node.root.path(VERSIONS), &[current, previous])?;
-        self.node.databases("prune", previous)
+        Databases::keep_only(&self.node.root.path(BACKUPS), previous)
     }
-}
-
-pub fn altered(root: &Root, config: &MacConfig, host: &dyn Host) -> anyhow::Result<Vec<String>> {
-    use std::os::unix::fs::MetadataExt;
-
-    let guard = existing(host)?.context("the account of the guard is missing")?;
-    let mut altered = Vec::new();
-    for entry in directories(config, guard)
-        .into_iter()
-        .chain(files(config, guard)?)
-    {
-        let path = root.path(&entry.path);
-        let same = path.symlink_metadata().is_ok_and(|metadata| {
-            metadata.uid() == entry.holder.user
-                && metadata.gid() == entry.holder.group
-                && metadata.mode() & 0o7777 == entry.mode
-                && metadata.is_dir() == entry.text.is_none()
-                && !metadata.is_symlink()
-        }) && entry.text.as_ref().is_none_or(|text| {
-            std::fs::read(&path).is_ok_and(|content| content == text.as_bytes())
-        });
-        if !same {
-            altered.push(entry.path);
-        }
-    }
-    Ok(altered)
-}
-
-fn agents_below(table: &str, ancestor: u32) -> usize {
-    let processes: Vec<(u32, u32, &str)> = table
-        .lines()
-        .filter_map(|line| {
-            let (process, rest) = line.trim().split_once(char::is_whitespace)?;
-            let (parent, program) = rest.trim_start().split_once(char::is_whitespace)?;
-            Some((process.parse().ok()?, parent.parse().ok()?, program.trim()))
-        })
-        .collect();
-    let mut family = vec![ancestor];
-    let mut index = 0;
-    while let Some(&parent) = family.get(index) {
-        let children = processes
-            .iter()
-            .filter(|&&(process, of, _)| of == parent && !family.contains(&process))
-            .map(|&(process, ..)| process)
-            .collect::<Vec<_>>();
-        family.extend(children);
-        index += 1;
-    }
-    processes
-        .iter()
-        .filter(|(process, _, program)| {
-            family.contains(process)
-                && Path::new(program)
-                    .file_name()
-                    .is_some_and(|name| name == "claude" || name == "codex")
-        })
-        .count()
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
+pub(crate) mod tests {
+    use std::cell::{Cell, RefCell};
 
+    use node_testing::system::FakeSystem;
     use node_testing::workshop::{FakeProvenance, Workshop, signed};
 
     use super::*;
     use crate::config::tests::example;
-    use crate::host::tests::FakeHost;
-    use crate::layout::PRODUCT;
-
-    const OWNER: &str = "NFSHomeDirectory: /Users/owner\nPrimaryGroupID: 20\nUniqueID: 501\n";
+    use crate::layout::{COMMAND, GUARD_STATE, PRODUCT};
 
     #[derive(Default)]
-    struct FakeHealth(RefCell<usize>);
+    pub struct FakeControl {
+        pub running: Cell<bool>,
+        pub agents: Cell<usize>,
+        pub failures: Cell<usize>,
+        pub calls: RefCell<Vec<&'static str>>,
+    }
 
-    impl Health for FakeHealth {
-        fn check(&self, _: &MacConfig) -> anyhow::Result<()> {
-            let mut failures = self.0.borrow_mut();
-            if *failures > 0 {
-                *failures -= 1;
+    impl Control for FakeControl {
+        fn is_running(&self) -> anyhow::Result<bool> {
+            Ok(self.running.get())
+        }
+
+        fn start(&self, _: &MacConfig) -> anyhow::Result<()> {
+            self.calls.borrow_mut().push("start");
+            if let Some(left) = self.failures.get().checked_sub(1) {
+                self.failures.set(left);
                 bail!("unhealthy");
             }
+            self.running.set(true);
+            Ok(())
+        }
+
+        fn stop(&self) -> anyhow::Result<()> {
+            self.calls.borrow_mut().push("stop");
+            self.running.set(false);
+            Ok(())
+        }
+
+        fn agents(&self) -> anyhow::Result<usize> {
+            Ok(self.agents.get())
+        }
+
+        fn take_token(&self) -> anyhow::Result<()> {
+            self.calls.borrow_mut().push("token");
             Ok(())
         }
     }
 
-    struct Fixture {
+    pub struct Fixture {
         _directory: tempfile::TempDir,
-        root: Root,
+        pub root: Root,
         workshop: Workshop,
-        host: FakeHost,
-        health: FakeHealth,
+        system: FakeSystem,
+        pub control: FakeControl,
     }
 
     impl Fixture {
-        fn new() -> Self {
-            Self::with(FakeHost::failing(&["launchctl print"]))
-        }
-
-        fn with(host: FakeHost) -> Self {
-            host.answer("-read /Users/owner", OWNER);
-            host.answer("-list /Users", "_agentnode 450\nowner 501\n");
-            host.answer("-list /Groups", "_agentnode 450\n");
-            let directory = tempfile::tempdir().expect("directory");
-            let root = Root::at(directory.path());
-            for folder in [DAEMONS, AGENTS] {
-                std::fs::create_dir_all(root.path(folder)).expect("create");
-            }
+        pub fn new() -> Self {
+            let directory = tempfile::Builder::new()
+                .prefix("hub")
+                .tempdir_in("/tmp")
+                .expect("directory");
             let mut workshop = Workshop::new(&PRODUCT);
             workshop.components.truncate(1);
             Self {
+                root: Root::at(&directory.path().join("AgentHub")),
                 _directory: directory,
-                root,
                 workshop,
-                host,
-                health: FakeHealth::default(),
+                system: FakeSystem::default(),
+                control: FakeControl::default(),
             }
         }
 
-        fn run<T>(&self, action: impl FnOnce(&Lifecycle<'_>) -> T) -> T {
+        pub fn run<'a, T>(&'a self, action: impl FnOnce(&Lifecycle<'a>) -> T) -> T {
             action(&Lifecycle {
                 root: &self.root,
-                host: &self.host,
-                trust: Trust {
-                    root: &self.root,
-                    system: &self.host,
-                    administrator: rustix::process::geteuid().as_raw(),
-                },
-                health: &self.health,
+                system: &self.system,
+                control: &self.control,
                 join_pause: Duration::ZERO,
             })
         }
@@ -473,38 +344,33 @@ mod tests {
             )
         }
 
-        fn install(&self, version: &str) -> anyhow::Result<Version> {
+        fn install_signed(&self, version: &str, accepts: bool) -> anyhow::Result<Version> {
             self.with_bundle(version, |source, downloads| {
                 self.run(|node| {
-                    let trust = FakeProvenance { accepts: true };
-                    node.install(&example(), source, downloads, &trust)
-                        .map(|(version, _)| version)
+                    node.install(&example(), source, downloads, &FakeProvenance { accepts })
                 })
             })
         }
 
-        fn update(&self, version: &str, options: UpdateOptions) -> anyhow::Result<Version> {
+        pub fn install(&self, version: &str) -> anyhow::Result<Version> {
+            self.install_signed(version, true)
+        }
+
+        fn update(&self, version: &str) -> anyhow::Result<Version> {
             self.with_bundle(version, |source, downloads| {
                 self.run(|node| {
                     node.update(
                         source,
                         downloads,
                         &FakeProvenance { accepts: true },
-                        options,
+                        UpdateOptions::default(),
                     )
                 })
             })
         }
 
-        fn join(&self) -> Result<(), String> {
-            self.run(|node| node.join().map_err(|error| format!("{error:#}")))
-        }
-
         fn version(&self) -> String {
-            linked(&self.root.path(CURRENT))
-                .expect("link")
-                .expect("version")
-                .to_string()
+            self.run(Lifecycle::current).expect("version").to_string()
         }
 
         fn has(&self, version: &str) -> bool {
@@ -513,15 +379,13 @@ mod tests {
     }
 
     #[test]
-    fn an_install_can_be_run_again() {
+    fn an_install_starts_nothing_and_can_be_run_again() {
         let mac = Fixture::new();
         mac.install("0.1.0").expect("install");
         assert_eq!(mac.version(), "0.1.0");
-        assert!(mac.root.path(CURRENT_ADMIN).is_file());
-        assert!(!mac.root.path(CURRENT).join("bin/claude").exists());
-        mac.host.system.calls.borrow_mut().clear();
+        assert!(mac.root.path(COMMAND).is_file());
+        assert!(mac.control.calls.borrow().is_empty());
         mac.install("0.1.0").expect("again");
-        assert!(mac.host.system.called("mac-node activate"));
         assert!(mac.install("0.2.0").is_err());
     }
 
@@ -535,113 +399,73 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_is_refused_stops_the_install_cleanly() {
-        let mac = Fixture::with(FakeHost::failing(&["launchctl print", "bootstrap gui/"]));
-        let error = mac.install("0.1.0").expect_err("refused");
-        let text = format!("{error:#}");
-        assert!(text.contains("does not work around"), "{text}");
-        assert!(
-            text.contains("run the command again or uninstall"),
-            "{text}"
-        );
-        mac.host.system.failing.borrow_mut().pop();
-        mac.install("0.1.0").expect("again");
-    }
-
-    #[test]
-    fn a_folder_others_can_change_stops_the_install() {
-        use std::os::unix::fs::PermissionsExt;
-
+    fn an_unsigned_bundle_is_not_unpacked() {
         let mac = Fixture::new();
-        let path = mac.root.path(DAEMONS);
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o777)).expect("open");
-        assert!(mac.install("0.1.0").is_err());
-        assert!(!mac.root.path(PREFIX).exists());
-        assert!(!mac.host.system.called("activate"));
+        assert!(mac.install_signed("0.1.0", false).is_err());
+        assert!(!mac.has("0.1.0") && !mac.root.path(CURRENT).exists());
     }
 
     #[test]
-    fn an_unsigned_bundle_changes_nothing() {
+    fn a_second_start_changes_nothing() {
         let mac = Fixture::new();
-        mac.with_bundle("0.1.0", |source, downloads| {
-            mac.run(|node| {
-                let trust = FakeProvenance { accepts: false };
-                node.install(&example(), source, downloads, &trust)
-                    .expect_err("unsigned");
-            });
-        });
-        assert!(!mac.has("0.1.0"));
-        assert!(!mac.host.system.called("activate"));
+        assert!(mac.run(Lifecycle::start).is_err());
+        mac.install("0.1.0").expect("install");
+        assert!(mac.run(Lifecycle::start).expect("start"));
+        assert!(!mac.run(Lifecycle::start).expect("second"));
+        assert_eq!(*mac.control.calls.borrow(), ["start"]);
     }
 
     #[test]
-    fn a_failed_update_brings_back_the_old_version() {
+    fn a_failed_update_brings_back_the_old_version_and_its_databases() {
         let mac = Fixture::new();
         mac.install("0.1.0").expect("install");
-        *mac.health.0.borrow_mut() = 1;
-        mac.host.system.calls.borrow_mut().clear();
-        let error = mac
-            .update("0.2.0", UpdateOptions::default())
-            .expect_err("unhealthy");
+        mac.run(Lifecycle::start).expect("start");
+        let database = mac.root.path(T3_DATA).join("state.sqlite");
+        std::fs::create_dir_all(mac.root.path(T3_DATA)).expect("create");
+        std::fs::write(&database, "old").expect("write");
+        mac.control.failures.set(1);
+        let error = mac.update("0.2.0").expect_err("unhealthy");
         assert!(format!("{error:#}").contains("version 0.1.0 is back"));
         assert_eq!(mac.version(), "0.1.0");
-        assert!(!mac.has("0.2.0"));
-        let backup = mac
-            .host
-            .system
-            .position("as 501 /Library/AgentNode/current/bin/mac-node database backup");
-        assert!(backup < mac.host.system.position("activate"));
-        assert!(backup < mac.host.system.position("database restore --version 0.1.0"));
+        assert!(!mac.has("0.2.0") && mac.control.running.get());
+        assert!(mac.root.path(BACKUPS).join("0.1.0/state.sqlite").is_file());
         assert_eq!(State::load(&mac.root).expect("state").previous, None);
     }
 
     #[test]
-    fn an_update_keeps_one_old_version_for_a_rollback() {
+    fn an_update_keeps_one_old_version_and_leaves_a_stopped_node_stopped() {
         let mac = Fixture::new();
         mac.install("0.1.0").expect("install");
         for version in ["0.2.0", "0.3.0"] {
-            mac.update(version, UpdateOptions::default())
-                .expect("update");
+            mac.update(version).expect("update");
+            assert!(!mac.control.running.get());
         }
         assert!(!mac.has("0.1.0") && mac.has("0.2.0") && mac.has("0.3.0"));
-        assert!(mac.update("0.2.0", UpdateOptions::default()).is_err());
-        assert_eq!(
-            mac.run(|node| node.rollback(false))
-                .expect("back")
-                .to_string(),
-            "0.2.0"
-        );
+        assert!(mac.update("0.2.0").is_err());
+        mac.run(|node| node.rollback(false)).expect("back");
         assert_eq!(mac.version(), "0.2.0");
         assert!(mac.run(|node| node.rollback(false)).is_err());
     }
 
     #[test]
-    fn the_token_is_never_an_argument_and_is_used_once() {
+    fn running_agents_are_not_ended_by_an_update() {
         let mac = Fixture::new();
         mac.install("0.1.0").expect("install");
-        mac.join().expect("join");
-        assert!(State::load(&mac.root).expect("state").joined);
-        let calls = mac.host.calls();
-        let join: Vec<_> = calls
-            .iter()
-            .filter(|call| call.contains(" join "))
-            .collect();
-        assert_eq!(
-            join,
-            [
-                "feed 450 /Library/AgentNode/current/bin/hub-guard join --state-dir /Library/AgentNode/guard-state"
-            ]
-        );
-        std::fs::create_dir_all(mac.root.path(GUARD_STATE)).expect("create");
-        std::fs::write(mac.root.path(JOIN_TOKEN), "token").expect("unused");
-        let error = mac.join().expect_err("not accepted");
-        assert!(error.contains("did not accept"), "{error}");
+        mac.control.agents.set(2);
+        assert!(mac.update("0.2.0").is_err());
+        assert!(mac.control.calls.borrow().is_empty() && !mac.has("0.2.0"));
     }
 
     #[test]
-    fn only_agents_below_the_t3_of_the_hub_count() {
-        let table = "    1     0 /sbin/launchd\n   70     1 /Library/AgentNode/current/t3/t3\n   71    70 /bin/zsh\n   72    71 /Users/a b/bin/claude\n   73    70 codex\n   90     1 /opt/homebrew/bin/claude\n";
-        assert_eq!(agents_below(table, 70), 2);
-        assert_eq!(agents_below(table, 71), 1);
+    fn a_node_is_joined_when_the_token_is_used_up() {
+        let mac = Fixture::new();
+        mac.install("0.1.0").expect("install");
+        mac.run(Lifecycle::join).expect("join");
+        assert!(State::load(&mac.root).expect("state").joined);
+        assert_eq!(*mac.control.calls.borrow(), ["token", "stop", "start"]);
+        std::fs::create_dir_all(mac.root.path(GUARD_STATE)).expect("create");
+        std::fs::write(mac.root.path(JOIN_TOKEN), "token").expect("unused");
+        let error = mac.run(Lifecycle::join).expect_err("not accepted");
+        assert!(error.to_string().contains("did not accept"), "{error}");
     }
 }

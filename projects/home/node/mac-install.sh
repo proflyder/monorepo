@@ -8,8 +8,9 @@ SIGNER="$REPOSITORY/.github/workflows/_native-publish.yml"
 KUBECTL="$ROOT/platform/mise-tasks/kubectl.sh"
 SSH_CONFIG="${SSH_CONFIG:-$HOME/.ssh/home-lab/config}"
 LINUX_NODE=(pct exec 104 -- cat /etc/node/node.json)
-PREFIX="/Library/AgentNode"
-INSTALLED="$PREFIX/current/bin/mac-node"
+PREFIX="$HOME/AgentHub"
+HUB="$PREFIX/hub"
+CHECKS=10
 RELAY=(-n agent-hub exec deploy/hub-relay -- /usr/local/bin/hub-relay)
 
 VERSION=""
@@ -20,7 +21,6 @@ DRAFT=()
 DRAFT_CHOICE=""
 NODE=mac
 WORK=""
-SAFE=""
 
 usage() {
   cat <<'TEXT'
@@ -46,7 +46,6 @@ step() {
 }
 
 clean_up() {
-  [[ -z "$SAFE" ]] || sudo -n /bin/rm -rf "$SAFE" || echo "mac-install: remove $SAFE as root" >&2
   [[ -z "$WORK" ]] || rm -rf "$WORK"
 }
 trap clean_up EXIT
@@ -98,7 +97,6 @@ fetch_release() {
       --source-ref refs/heads/develop >/dev/null ||
       die "$(basename "$file") is not signed by the release workflow"
   done
-  ADMIN_DIGEST="$(sha256 "$ADMIN")"
   gh api "repos/$REPOSITORY/attestations/sha256:$(sha256 "$BUNDLE")" > "$ATTESTATION"
   chmod 0755 "$ADMIN"
   starts "$ADMIN"
@@ -126,7 +124,7 @@ draft_config() {
 confirm() {
   local answer=""
   echo
-  read -r -p "Do this? sudo asks for the password next. [y/N] " answer || true
+  read -r -p "Do this? [y/N] " answer || true
   [[ "$answer" == [yY] ]] || die "nothing was changed"
 }
 
@@ -140,13 +138,6 @@ download_components() {
   done < <("$ADMIN" downloads --bundle "$BUNDLE")
 }
 
-place_admin() {
-  SAFE="$(sudo /usr/bin/mktemp -d /var/root/agent-node.XXXXXX)"
-  sudo /usr/bin/install -o root -g wheel -m 0755 "$ADMIN" "$SAFE/mac-node"
-  [[ "$(sudo /usr/bin/shasum -a 256 "$SAFE/mac-node" | cut -d' ' -f1)" == "$ADMIN_DIGEST" ]] ||
-    die "the installer changed while it was copied"
-}
-
 installed_version() {
   local target
   target="$(readlink "$PREFIX/current" 2>/dev/null || true)"
@@ -157,46 +148,53 @@ newer() {
   [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" == "$1" ]]
 }
 
-refresh_revocations() {
-  sudo "$INSTALLED" revocations || true
-}
-
-bring_up() {
+place_version() {
   local release=(--bundle "$BUNDLE" --attestation "$ATTESTATION" --downloads "$WORK/downloads") current
   current="$(installed_version)"
   if [[ -n "$current" && "$current" != "$VERSION" ]]; then
     download_components
     step "update $current to $VERSION"
-    sudo "$INSTALLED" update "${release[@]}"
-    refresh_revocations
-  elif [[ -n "$current" ]] && sudo "$INSTALLED" self-check >/dev/null 2>&1; then
-    step "version $VERSION is installed and healthy"
-  else
+    "$HUB" update "${release[@]}"
+  elif [[ -z "$current" || ! -f "$PREFIX/node.json" ]]; then
     [[ -n "$current" ]] || download_components
-    place_admin
     step "install $VERSION"
-    sudo "$SAFE/mac-node" install --config "$CONFIG" "${release[@]}"
-    refresh_revocations
+    "$ADMIN" install --config "$CONFIG" "${release[@]}"
+  else
+    step "version $VERSION is installed"
   fi
 }
 
-join_relay() {
-  if sudo "$INSTALLED" joined; then
-    return
+bring_up() {
+  if "$HUB" joined; then
+    step "start"
+    "$HUB" start
+  else
+    step "join the relay and start"
+    "$KUBECTL" "${RELAY[@]}" token create | "$HUB" join
   fi
-  step "join the relay"
-  "$KUBECTL" "${RELAY[@]}" token create | sudo "$INSTALLED" join
+}
+
+check() {
+  local attempt
+  step "self-check"
+  for ((attempt = 1; attempt < CHECKS; attempt++)); do
+    if "$HUB" self-check >/dev/null 2>&1; then
+      break
+    fi
+    sleep 3
+  done
+  "$HUB" self-check || die "a check failed: fix it and run this again. To stop the node: $HUB stop"
 }
 
 enrol_phone() {
   local clients
-  clients="$(sudo "$INSTALLED" status | awk '$1 == "clients" { print $2 }')"
+  clients="$("$HUB" status | awk '$1 == "clients" { print $2 }')"
   if [[ "${clients:-0}" != 0 ]]; then
-    echo "$clients devices are enrolled. For one more: sudo $INSTALLED enrol --name NAME"
+    echo "$clients devices are enrolled. For one more: $HUB enrol --name NAME"
     return
   fi
   step "scan the code with the phone"
-  sudo "$INSTALLED" enrol --name "$PHONE"
+  "$HUB" enrol --name "$PHONE"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -220,7 +218,7 @@ done
 gh auth status >/dev/null 2>&1 || die "gh is not logged in: run \`gh auth login\`"
 CONFIG="$PREFIX/node.json"
 if [[ -f "$CONFIG" && -n "$DRAFT_CHOICE" ]]; then
-  die "$DRAFT_CHOICE has no effect: change $CONFIG and run \`sudo $INSTALLED apply\`"
+  die "$DRAFT_CHOICE has no effect: change $CONFIG, then run \`$HUB stop\` and \`$HUB start\`"
 fi
 
 if [[ ! -f "$CONFIG" ]]; then
@@ -228,7 +226,7 @@ if [[ ! -f "$CONFIG" ]]; then
 fi
 
 umask 077
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/agent-node.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/agent-hub.XXXXXX")"
 fetch_release
 if [[ ! -f "$CONFIG" ]]; then
   CONFIG="$WORK/node.json"
@@ -241,9 +239,7 @@ fi
 "$ADMIN" plan --config "$CONFIG"
 [[ "$PLAN_ONLY" -eq 0 ]] || exit 0
 confirm
-sudo -v
+place_version
 bring_up
-join_relay
-step "self-check"
-sudo "$INSTALLED" self-check || die "a check failed: fix it and run this again"
+check
 enrol_phone

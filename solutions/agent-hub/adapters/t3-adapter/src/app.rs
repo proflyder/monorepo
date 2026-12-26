@@ -18,14 +18,13 @@ use crate::auth::{
     Access, FileTokenStore, OAuthSignIn, PairingCodes, PairingSocket, TokenHandle, TokenKeeper,
 };
 use crate::clock::SystemClock;
-use crate::config::{Common, Config, RunMode};
+use crate::config::{Common, Config, ROOT, RunMode};
 use crate::guard::{GuardSocket, SignalUplink, TaskLink};
 use crate::metrics::Metrics;
 use crate::signals::{Feed, Quiet, SignalStore, ThreadCheck};
 use crate::t3::{T3Client, Topic};
 use crate::tasks::{AllowList, TaskStore, Tasks};
 
-const ROOT: u32 = 0;
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
@@ -35,12 +34,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .context("logging")?;
     let supervisor = Supervisor::new();
     match config.mode {
-        RunMode::Signals { common } => {
-            signals(&supervisor, &common, pairing(&common), Quiet::default()).await?;
+        RunMode::Signals { common, issuer } => {
+            let pairing = pairing(&common, issuer.user());
+            signals(&supervisor, &common, pairing, Quiet::default()).await?;
         }
         RunMode::Tasks { common, targets } => {
             let allowed = AllowList::read(&targets, ROOT)?;
-            tasks(&supervisor, &common, pairing(&common), allowed).await?;
+            tasks(&supervisor, &common, pairing(&common, ROOT), allowed).await?;
         }
     }
     let token = supervisor.token();
@@ -56,8 +56,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn pairing(common: &Common) -> PairingSocket {
-    PairingSocket::new(common.pairing_socket.clone(), ROOT)
+fn pairing(common: &Common, issuer: u32) -> PairingSocket {
+    PairingSocket::new(common.pairing_socket.clone(), issuer)
 }
 
 pub async fn signals(

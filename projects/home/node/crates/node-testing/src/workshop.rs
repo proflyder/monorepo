@@ -93,6 +93,13 @@ impl Workshop {
         self.directory.path().join("downloads")
     }
 
+    pub fn replace(&mut self, index: usize, bytes: &[u8]) {
+        let downloads = self.downloads();
+        let component = &mut self.components[index];
+        component.sha256 = digest(bytes);
+        std::fs::write(downloads.join(&component.name), bytes).expect("write");
+    }
+
     pub fn pack(&self, version: &str) -> anyhow::Result<PathBuf> {
         pack(
             &Inputs {

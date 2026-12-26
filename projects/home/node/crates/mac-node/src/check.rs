@@ -1,55 +1,65 @@
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use android_attestation::RevocationList;
 use anyhow::{Context, ensure};
 use node_release::finding::Finding;
 use node_release::root::Root;
-use tokio::io::AsyncReadExt as _;
-use tokio::net::UnixStream;
-use tokio::time::timeout;
+use node_release::system::System;
 
-use crate::config::{MacConfig, Owner};
+use crate::config::MacConfig;
+use crate::control::{answers, guard_answers};
 use crate::discovery::is_program;
-use crate::health::answers;
-use crate::host::{Host, Person};
-use crate::layout::{
-    ADAPTER_PROGRAM, CONFIG, CONTROL_SOCKET, CURRENT_ADMIN, GUARD_CONFIG, GUARD_KEY, GUARD_PROGRAM,
-    REVOCATIONS, SHELL, T3_POLICY, T3_PROGRAM,
-};
-use crate::lifecycle::altered;
-use crate::services::{Service, Services};
+use crate::files::altered;
+use crate::launch::Part;
+use crate::layout::T3_POLICY;
+use crate::pairing::probe;
+use crate::plan::has_t3_policy;
+use crate::record::{Record, supervisor};
+use crate::revocation::fresh;
 use crate::state::State;
-use crate::trust::Trust;
 
 const LSOF: &str = "/usr/sbin/lsof";
-const PAIRING_ANSWER: Duration = Duration::from_secs(30);
-const LARGEST_ANSWER: u64 = 64 * 1024;
 
 pub struct Check<'a> {
     pub root: &'a Root,
-    pub host: &'a dyn Host,
-    pub trust: Trust<'a>,
+    pub system: &'a dyn System,
     pub config: &'a MacConfig,
     pub now: SystemTime,
 }
 
 impl Check<'_> {
+    #[must_use]
     pub fn run(&self) -> Vec<Finding> {
-        let mut findings = vec![self.trusted(), self.unaltered()];
-        findings.extend(self.closed_to_owner());
-        findings.extend(self.running());
-        findings.push(self.listener());
+        let record = Record::load(self.root).unwrap_or_default();
+        let mut findings = vec![self.unaltered(), self.supervised()];
+        findings.extend(Part::ALL.map(|part| running(&record, part)));
+        findings.push(self.listener(&record));
         findings.push(result(
             "T3 Code answers",
             answers(self.config.t3_port).map(|()| self.config.origin()),
         ));
-        findings.push(self.pairing());
+        findings.push(result(
+            "the adapter can get a pairing code",
+            probe(self.root).map(|()| "a code was made and thrown away".to_owned()),
+        ));
         findings.push(self.guard());
         findings.push(self.joined());
-        findings.push(self.revocations());
-        findings.extend(self.agents());
-        findings.extend(self.policy());
+        findings.push(result(
+            "the list of revoked phone keys is fresh",
+            fresh(self.root, self.now).map(|count| format!("{count} keys")),
+        ));
+        findings.extend(self.config.agents.iter().map(|(agent, program)| {
+            Finding::new(
+                is_program(program),
+                format!("{agent} is installed"),
+                program.display().to_string(),
+            )
+        }));
+        if has_t3_policy() {
+            findings.push(Finding::manual(
+                "T3 Code policy of the whole machine",
+                format!("{T3_POLICY} also limits the hub"),
+            ));
+        }
         findings.push(Finding::manual(
             "pause",
             "open a session on the phone, let the Mac sleep past the end of the grant, wake it: the phone must be cut off",
@@ -57,93 +67,31 @@ impl Check<'_> {
         findings
     }
 
-    fn trusted(&self) -> Finding {
-        let paths = [
-            CURRENT_ADMIN,
-            GUARD_PROGRAM,
-            ADAPTER_PROGRAM,
-            T3_PROGRAM,
-            SHELL,
-            CONFIG,
-            GUARD_CONFIG,
-        ]
-        .map(str::to_owned)
-        .into_iter()
-        .chain(Service::ALL.map(Service::file));
-        let mut count = 0;
-        let mut checked = Ok(());
-        for path in paths {
-            checked = checked.and_then(|()| self.trust.require(&path));
-            count += 1;
-        }
-        result(
-            "only root can change programs, services and settings",
-            checked.map(|()| format!("{count} paths with all parents")),
-        )
-    }
-
     fn unaltered(&self) -> Finding {
-        let check = "files and folders are as planned";
-        match altered(self.root, self.config, self.host) {
-            Ok(altered) if altered.is_empty() => Finding::new(true, check, "owner, mode, content"),
-            Ok(altered) => Finding::new(false, check, altered.join(", ")),
-            Err(error) => Finding::new(false, check, format!("{error:#}")),
-        }
+        let altered = altered(self.root, self.config).and_then(|altered| {
+            ensure!(altered.is_empty(), "{}", altered.join(", "));
+            Ok("mode and content".to_owned())
+        });
+        result("files are as planned and closed to other accounts", altered)
     }
 
-    fn closed_to_owner(&self) -> Vec<Finding> {
-        [GUARD_KEY, GUARD_CONFIG, CONTROL_SOCKET]
-            .into_iter()
-            .map(|path| {
-                let check = format!("the owner cannot open {path}");
-                if self.root.path(path).symlink_metadata().is_err() {
-                    return Finding::new(false, check, "it is missing");
-                }
-                let person = person(&self.config.owner);
-                let readable = self.host.run_as(person, "/bin/test", &["-r", path]).is_ok();
-                Finding::new(
-                    !readable,
-                    check,
-                    if readable { "readable" } else { "refused" },
-                )
-            })
-            .collect()
+    fn supervised(&self) -> Finding {
+        let running = supervisor(self.root).and_then(|process| {
+            let process = process.context("it is stopped: use start")?;
+            Ok(format!("process {process}"))
+        });
+        result("the supervisor runs", running)
     }
 
-    fn running(&self) -> Vec<Finding> {
-        let services = self.services();
-        Service::ALL
-            .into_iter()
-            .map(|service| {
-                let check = format!("{} is loaded", service.label());
-                let Some(running) = services.describe(service) else {
-                    return Finding::new(false, check, "not loaded");
-                };
-                match running.process {
-                    Some(process) => Finding::new(true, check, format!("process {process}")),
-                    None => Finding::new(
-                        !Service::RUNNING.contains(&service),
-                        check,
-                        "waits, no process",
-                    ),
-                }
-            })
-            .collect()
-    }
-
-    fn listener(&self) -> Finding {
+    fn listener(&self, record: &Record) -> Finding {
         let port = format!("-iTCP:{}", self.config.t3_port);
         let listening = self
-            .host
+            .system
             .run(LSOF, &["-nP", "-a", &port, "-sTCP:LISTEN", "-Fpn"])
             .map_err(anyhow::Error::from)
             .and_then(|text| {
-                let process = self
-                    .services()
-                    .describe(Service::T3)
-                    .and_then(|running| running.process)
-                    .context("T3 does not run")?;
-                only_listener(&text, process, &self.config.origin())
+                let family: Vec<u32> = record.family.iter().map(|process| process.id).collect();
+                only_listener(&text, &family, &self.config.origin())
             });
         result(
             "only T3 of the hub has the port, on loopback",
@@ -151,101 +99,41 @@ impl Check<'_> {
         )
     }
 
-    fn pairing(&self) -> Finding {
-        let answer = self
-            .host
-            .run_as(
-                person(&self.config.owner),
-                CURRENT_ADMIN,
-                &["probe-pairing"],
-            )
-            .map_err(anyhow::Error::from);
-        result(
-            "root listens on the pairing socket and gives codes",
-            answer.map(|_| "a code was made and thrown away".to_owned()),
-        )
-    }
-
     fn guard(&self) -> Finding {
-        let status = self
-            .host
-            .run(
-                GUARD_PROGRAM,
-                &["status", "--control-socket", CONTROL_SOCKET],
-            )
-            .map_err(anyhow::Error::from)
-            .and_then(|text| {
-                ensure!(
-                    text.lines()
-                        .any(|line| line.split_whitespace().eq(["ready", "true"])),
-                    "it is not ready"
-                );
-                Ok("ready".to_owned())
-            });
-        result("the guard answers", status)
+        let status = guard_answers(self.root).and_then(|text| {
+            ensure!(
+                text.lines()
+                    .any(|line| line.split_whitespace().eq(["ready", "true"])),
+                "it is not ready"
+            );
+            Ok("ready".to_owned())
+        });
+        result("the guard is ready", status)
     }
 
     fn joined(&self) -> Finding {
-        let joined = State::load(self.root).is_ok_and(|state| state.joined);
-        Finding::new(
-            joined,
-            "the relay accepted this node",
-            if joined {
-                "joined"
-            } else {
-                "run mac-node join"
-            },
-        )
-    }
-
-    fn revocations(&self) -> Finding {
-        let fresh = std::fs::read(self.root.path(REVOCATIONS))
-            .context("there is no list")
-            .and_then(|text| {
-                let now = self.now.duration_since(UNIX_EPOCH)?.as_secs();
-                let list = RevocationList::from_stored(&text)?;
-                list.check_age(now)?;
-                Ok(format!("{} keys", list.len()))
-            });
-        result("the list of revoked phone keys is fresh", fresh)
-    }
-
-    fn agents(&self) -> Vec<Finding> {
-        self.config
-            .agents
-            .iter()
-            .map(|(agent, program)| {
-                Finding::new(
-                    is_program(program),
-                    format!("{agent} is installed"),
-                    program.display().to_string(),
-                )
-            })
-            .collect()
-    }
-
-    fn policy(&self) -> Option<Finding> {
-        self.root.path(T3_POLICY).exists().then(|| {
-            Finding::manual(
-                "T3 Code policy of the whole machine",
-                format!("{T3_POLICY} also limits the hub"),
-            )
-        })
-    }
-
-    fn services(&self) -> Services<'_> {
-        Services {
-            system: self.host,
-            owner: &self.config.owner,
-        }
+        let joined = State::load(self.root).and_then(|state| {
+            ensure!(state.joined, "use join");
+            Ok("joined".to_owned())
+        });
+        result("the relay accepted this node", joined)
     }
 }
 
-fn person(owner: &Owner) -> Person<'_> {
-    Person {
-        uid: owner.uid,
-        gid: owner.gid,
-        home: &owner.home,
+fn running(record: &Record, part: Part) -> Finding {
+    let check = format!("{} runs", part.name());
+    let state = record.parts.get(&part).cloned().unwrap_or_default();
+    match (state.process, state.last_end) {
+        (Some(process), None) => Finding::new(true, check, format!("process {}", process.id)),
+        (Some(process), Some(end)) => Finding::new(
+            true,
+            check,
+            format!(
+                "process {}, start {}, before that: {end}",
+                process.id, state.starts
+            ),
+        ),
+        (None, end) => Finding::new(false, check, end.unwrap_or_else(|| "stopped".to_owned())),
     }
 }
 
@@ -256,118 +144,69 @@ fn result(check: &str, outcome: anyhow::Result<String>) -> Finding {
     }
 }
 
-fn only_listener(text: &str, process: u32, origin: &str) -> anyhow::Result<()> {
-    let expected = [format!("p{process}"), format!("n{origin}")];
-    let lines: Vec<_> = text.lines().filter(|line| !line.starts_with('f')).collect();
-    ensure!(
-        lines == expected,
-        "the port belongs to another process or is open to the network"
-    );
+fn only_listener(text: &str, family: &[u32], origin: &str) -> anyhow::Result<()> {
+    let mut processes = 0;
+    for line in text.lines() {
+        let ours = match line.split_at_checked(1) {
+            Some(("p", process)) => {
+                processes += 1;
+                process
+                    .parse()
+                    .is_ok_and(|process| family.contains(&process))
+            }
+            Some(("n", address)) => address == origin,
+            _ => true,
+        };
+        ensure!(
+            ours,
+            "the port belongs to another process or is open to the network"
+        );
+    }
+    ensure!(processes == 1, "{processes} processes listen");
     Ok(())
-}
-
-pub fn probe_pairing(socket: &Path, listener: u32) -> anyhow::Result<()> {
-    let answer = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async { timeout(PAIRING_ANSWER, ask(socket, listener)).await })
-        .context("the pairing socket does not answer")??;
-    let answer: serde_json::Value =
-        serde_json::from_str(&answer).context("no code came: read the log of the owner")?;
-    ensure!(answer["credential"].is_string(), "the answer has no code");
-    Ok(())
-}
-
-async fn ask(socket: &Path, listener: u32) -> anyhow::Result<String> {
-    let stream = UnixStream::connect(socket)
-        .await
-        .context("cannot open the pairing socket")?;
-    ensure!(
-        stream.peer_cred()?.uid() == listener,
-        "the socket belongs to another user"
-    );
-    let mut answer = String::new();
-    stream
-        .take(LARGEST_ANSWER)
-        .read_to_string(&mut answer)
-        .await?;
-    Ok(answer)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
-    use std::os::unix::net::UnixListener;
+    use node_release::finding::{Outcome, failed};
+    use node_testing::system::FakeSystem;
 
     use super::*;
     use crate::config::tests::example;
-    use crate::host::tests::FakeHost;
-
-    fn probe(answer: &'static [u8], listener: u32) -> anyhow::Result<()> {
-        let directory = tempfile::tempdir().expect("directory");
-        let path = directory.path().join("pairing");
-        let socket = UnixListener::bind(&path).expect("bind");
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = socket.accept().expect("accept");
-            let _ = stream.write_all(answer);
-        });
-        let result = probe_pairing(&path, listener);
-        server.join().expect("join");
-        result
-    }
-
-    #[test]
-    fn a_code_counts_only_from_the_expected_user() {
-        let user = rustix::process::geteuid().as_raw();
-        let answer = br#"{"credential":"secret-code"}"#;
-        assert!(probe(answer, user).is_ok());
-        assert!(probe(answer, user + 1).is_err());
-        for answer in [&b""[..], br#"{"credential":null}"#] {
-            let error = probe(answer, user).expect_err("no code");
-            assert!(!format!("{error:#}").contains("secret"));
-        }
-    }
 
     #[test]
     fn a_foreign_or_open_listener_is_found() {
         let origin = "127.0.0.1:3783";
-        assert!(only_listener("p70\nf20\nn127.0.0.1:3783\n", 70, origin).is_ok());
+        assert!(only_listener("p70\nf20\nn127.0.0.1:3783\n", &[69, 70], origin).is_ok());
         for text in [
             "p71\nf20\nn127.0.0.1:3783\n",
             "p70\nf20\nn*:3783\n",
             "p70\nf20\nn127.0.0.1:3783\np71\nf3\nn*:3783\n",
             "",
         ] {
-            assert!(only_listener(text, 70, origin).is_err(), "{text}");
+            assert!(only_listener(text, &[70], origin).is_err(), "{text}");
         }
     }
 
     #[test]
-    fn an_empty_mac_does_not_pass() {
+    fn an_empty_folder_does_not_pass() {
         let directory = tempfile::tempdir().expect("directory");
-        let root = Root::at(directory.path());
-        let host = FakeHost::failing(&["launchctl", "lsof", "probe-pairing", "status"]);
         let mut config = example();
         config.t3_port = 1;
         for program in config.agents.values_mut() {
             *program = "/nonexistent/agent".into();
         }
         let findings = Check {
-            root: &root,
-            host: &host,
-            trust: Trust {
-                root: &root,
-                system: &host,
-                administrator: rustix::process::geteuid().as_raw(),
-            },
+            root: &Root::at(directory.path()),
+            system: &FakeSystem::default(),
             config: &config,
             now: SystemTime::now(),
         }
         .run();
-        assert!(node_release::finding::failed(&findings));
+        assert!(failed(&findings));
         let passed: Vec<_> = findings
             .iter()
-            .filter(|finding| finding.outcome == node_release::finding::Outcome::Pass)
+            .filter(|finding| finding.outcome == Outcome::Pass)
             .collect();
         assert!(passed.is_empty(), "{passed:?}");
     }

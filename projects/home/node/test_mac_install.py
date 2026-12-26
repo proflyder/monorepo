@@ -15,17 +15,8 @@ RELAY_KEY = "ab" * 32
 FAKES = {
     "uname": 'echo "Darwin arm64"',
     "id": "echo 501",
-    "sudo": """
-echo "sudo $*" >> "$LAB/calls"
-[[ "$1" == -v ]] && exit 0
-[[ "$1" == -n ]] && shift
-[[ "$1" == /* ]] || { echo "root would search PATH for $1" >&2; exit 99; }
-case "$1" in
-  /usr/bin/mktemp) mkdir -p "$LAB/root" && exec mktemp -d "$LAB/root/XXXXXX" ;;
-  /usr/bin/install) cp "$8" "$9"; [[ ! -e "$LAB/swap" ]] || echo "#" >> "$9"; exit 0 ;;
-esac
-AS_ROOT=1 exec "$@"
-""",
+    "sudo": "echo sudo >> \"$LAB/calls\"; exit 1",
+    "sleep": "true",
     "oras": """
 case "$1" in
   repo) printf '%s\\n' sha-abc 0.1.9 latest $(cat "$LAB/newest") ;;
@@ -54,13 +45,15 @@ esac
 }
 
 ADMIN = """
-echo "mac-node${AS_ROOT:+ as root} $*" >> "$LAB/calls"
+name="$(basename "$0")"
+echo "$name $*" >> "$LAB/calls"
 place() {
   local version="${1##*bundle-}"
   version="${version%.tar.gz}"
   mkdir -p "$PREFIX/versions/$version/bin"
   cp "$LAB/release/mac-node" "$PREFIX/versions/$version/bin/mac-node"
   ln -sfn "versions/$version" "$PREFIX/current"
+  ln -sfn current/bin/mac-node "$PREFIX/hub"
 }
 case "$1" in
   --version) [[ ! -e "$LAB/blocked" ]] || kill -9 $$ ;;
@@ -70,13 +63,14 @@ case "$1" in
   install)
     [[ -f "$9/t3" || -e "$PREFIX/current" ]] || exit 1
     place "$5"
-    [[ "$3" -ef "$PREFIX/node.json" ]] || cp "$3" "$PREFIX/node.json"
     [[ ! -e "$LAB/install-fails" ]] || exit 1
+    cp "$3" "$PREFIX/node.json"
     ;;
   update) place "$3" ;;
   joined) [[ -e "$LAB/joined" ]] ;;
-  join) read -r token && [[ "$token" == TOKEN ]] && touch "$LAB/joined" ;;
-  self-check) [[ -e "$LAB/joined" && ! -e "$LAB/unhealthy" ]] ;;
+  join) read -r token && [[ "$token" == TOKEN ]] && touch "$LAB/joined" "$LAB/running" ;;
+  start) touch "$LAB/running" ;;
+  self-check) [[ -e "$LAB/joined" && -e "$LAB/running" && ! -e "$LAB/unhealthy" ]] ;;
   status) echo "clients   $(cat "$LAB/clients" 2>/dev/null || echo 0)" ;;
   enrol) echo 1 > "$LAB/clients"; echo "QR CODE" ;;
 esac
@@ -94,17 +88,14 @@ class MacInstallTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.lab = Path(directory.name).resolve()
-        self.prefix = self.lab / "Library/AgentNode"
-        self.prefix.mkdir(parents=True)
+        self.home = self.lab / "home"
+        self.home.mkdir()
+        self.prefix = self.home / "AgentHub"
         self.temporary = self.lab / "tmp"
         self.temporary.mkdir()
         self.script = self.lab / "repo/projects/home/node/mac-install.sh"
         self.script.parent.mkdir(parents=True)
-        original = (HERE / "mac-install.sh").read_text()
-        moved = original.replace('PREFIX="/Library/AgentNode"', f'PREFIX="{self.prefix}"')
-        self.assertNotEqual(original, moved)
-        self.script.write_text(moved)
-        self.script.chmod(0o755)
+        shutil.copy(HERE / "mac-install.sh", self.script)
         for name, text in FAKES.items():
             place = self.lab / "repo/platform/mise-tasks" if name == "kubectl.sh" else self.lab / "bin"
             program(place / name, text)
@@ -143,7 +134,7 @@ class MacInstallTests(unittest.TestCase):
             input=answer,
             env={
                 "PATH": f"{self.lab / 'bin'}:{os.environ['PATH']}",
-                "HOME": str(self.lab),
+                "HOME": str(self.home),
                 "TMPDIR": str(self.temporary),
                 "LAB": str(self.lab),
                 "PREFIX": str(self.prefix),
@@ -153,16 +144,15 @@ class MacInstallTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(list(self.temporary.iterdir()), [], "a temporary folder stayed")
-        root = self.lab / "root"
-        self.assertEqual(list(root.iterdir()) if root.exists() else [], [], "a folder of root stayed")
+        self.assertNotIn("sudo", self.calls())
+        self.assertLessEqual({path.name for path in self.home.iterdir()}, {"AgentHub"}, "a file outside of the folder")
         return done.returncode, done.stdout + done.stderr
 
     def calls(self) -> str:
         return (self.lab / "calls").read_text()
 
     def assert_untouched(self) -> None:
-        self.assertNotIn("sudo", self.calls())
-        self.assertEqual(list(self.prefix.iterdir()), [])
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_the_first_run_installs_joins_and_shows_the_code(self) -> None:
         code, output = self.run_script("--node", "mac-a", "--claude", "/opt/claude")
@@ -181,7 +171,7 @@ class MacInstallTests(unittest.TestCase):
             self.assertIn(part, calls)
         order = [
             calls.index(part)
-            for part in ("attestation verify", "--version", "draft", "plan", "sudo -v", "as root install", "as root join", "as root enrol")
+            for part in ("attestation verify", "--version", "draft", "plan", "curl", "mac-node install", "hub join", "hub enrol")
         ]
         self.assertEqual(order, sorted(order))
 
@@ -191,16 +181,17 @@ class MacInstallTests(unittest.TestCase):
         self.assertNotIn(TOKEN, output + self.calls())
         fakes = {self.lab / "repo/platform/mise-tasks/kubectl.sh"}
         for file in self.lab.rglob("*"):
-            if stat.S_ISREG(file.lstat().st_mode) and file not in fakes and file.name != "mac-node":
+            if stat.S_ISREG(file.lstat().st_mode) and file not in fakes and file.name not in ("mac-node", "hub"):
                 self.assertNotIn(TOKEN, file.read_text(), file)
 
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.run_script()[0], 0)
         code, output = self.run_script()
         self.assertEqual(code, 0, output)
-        self.assertIn("installed and healthy", output)
+        self.assertIn("version 0.1.10 is installed", output)
         self.assertIn("1 devices are enrolled", output)
-        for action in ("root install", "root update", "root join\n", "root enrol", "token create", "ssh", "curl"):
+        self.assertIn("hub start", self.calls())
+        for action in ("mac-node install", "hub update", "hub join\n", "hub enrol", "token create", "ssh", "curl"):
             self.assertNotIn(action, self.calls())
 
     def test_a_run_goes_on_where_the_last_one_stopped(self) -> None:
@@ -216,15 +207,16 @@ class MacInstallTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("QR CODE", output)
         self.assertNotIn("draft", self.calls())
+        self.assertNotIn("install", self.calls())
 
     def test_a_stop_before_the_configuration_finishes_the_same_version(self) -> None:
         self.assertEqual(self.run_script()[0], 0)
         (self.prefix / "node.json").unlink()
         self.release("0.1.10")
         (self.lab / "newest").write_text("0.1.11")
-        self.flag("unhealthy")
-        self.run_script()
-        self.assertIn("root install --config", self.calls())
+        code, output = self.run_script()
+        self.assertEqual(code, 0, output)
+        self.assertIn("mac-node install --config", self.calls())
         self.assertIn("mac-node-bundle-0.1.10.tar.gz", self.calls())
 
     def test_a_newer_release_updates_and_an_older_one_is_refused(self) -> None:
@@ -232,13 +224,12 @@ class MacInstallTests(unittest.TestCase):
         self.release("0.2.0")
         code, output = self.run_script()
         self.assertEqual(code, 0, output)
-        self.assertIn("root update", self.calls())
-        self.assertNotIn("root install", self.calls())
+        self.assertIn("hub update", self.calls())
+        self.assertNotIn("mac-node install", self.calls())
         self.release("0.1.11")
         code, output = self.run_script()
         self.assertEqual(code, 1, output)
         self.assertIn("use rollback", output)
-        self.assertNotIn("sudo", self.calls())
 
     def test_nothing_happens_without_a_yes_or_with_only_a_plan(self) -> None:
         for arguments, answer, expected in (((), "n\n", 1), ((), "", 1), (("--plan",), "y\n", 0)):
@@ -268,12 +259,12 @@ class MacInstallTests(unittest.TestCase):
         self.assertIn("exit code 137", output)
         self.assert_untouched()
 
-    def test_root_does_not_start_an_installer_that_changed_after_the_check(self) -> None:
-        self.flag("swap")
+    def test_a_failed_check_is_said_and_shows_no_code(self) -> None:
+        self.flag("unhealthy")
         code, output = self.run_script()
         self.assertEqual(code, 1, output)
-        self.assertIn("changed while it was copied", output)
-        self.assertNotIn("as root", self.calls())
+        self.assertIn("a check failed", output)
+        self.assertNotIn("enrol", self.calls())
 
     def test_settings_of_another_relay_are_refused(self) -> None:
         settings = json.loads((self.lab / "settings.json").read_text())

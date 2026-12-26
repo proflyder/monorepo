@@ -6,26 +6,26 @@ use anyhow::Context as _;
 use clap::Args;
 use home_telemetry::TelemetryBuilder;
 use hub_guard::config::ConfigFile;
-use hub_guard::platform::{SystemClock, notify_ready, shutdown_signal};
+use hub_guard::platform::{Administrator, SystemClock, notify_ready, shutdown_signal};
 use hub_guard::service::{Guard, Settings, System};
 use hub_identity::attestation::{HardwareAttestation, RevocationFile};
 use hub_identity::entropy::SystemEntropy;
-use hub_identity::file::Trusted;
 
 use super::{Control, State};
 
 const ADAPTERS_DIRECTORY: &str = "/run/hub-guard/adapters";
 const REVOCATIONS: &str = "/var/lib/hub-guard-attestation/revocations.json";
-const ADMINISTRATOR: u32 = 0;
 
 #[derive(Args)]
 pub struct Options {
     #[arg(
         long,
         env = "HUB_GUARD_CONFIG",
-        help = "Configuration file; root owns it"
+        help = "Configuration file; the administrator owns it"
     )]
     config: PathBuf,
+    #[command(flatten)]
+    administrator: Administrator,
     #[command(flatten)]
     state: State,
     #[command(flatten)]
@@ -36,7 +36,7 @@ pub struct Options {
         long,
         env = "HUB_GUARD_REVOCATIONS",
         default_value = REVOCATIONS,
-        help = "Revocation list of Android attestation keys; root owns it"
+        help = "Revocation list of Android attestation keys; the administrator owns it"
     )]
     revocations: PathBuf,
     #[arg(
@@ -58,7 +58,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             state: options.state.state_dir,
             control_socket: options.control.control_socket,
             adapters: options.adapters_dir,
-            administrator: ADMINISTRATOR,
+            administrator: options.administrator.user(),
             metrics_listen: options.metrics_listen,
         },
         System {
@@ -66,11 +66,11 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             entropy: Arc::new(SystemEntropy),
             attestation: Arc::new(HardwareAttestation::pinned(Arc::new(RevocationFile {
                 path: options.revocations,
-                owner: Trusted::Administrator,
+                owner: options.administrator.trusted(),
             }))),
             config: Arc::new(ConfigFile {
                 path: options.config,
-                owner: Trusted::Administrator,
+                owner: options.administrator.trusted(),
             }),
         },
     )?;

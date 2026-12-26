@@ -19,9 +19,10 @@ for program in mac-node hub-guard t3-adapter; do
   codesign --verify --strict --verbose "$work/bin/$program"
   "$work/bin/$program" --version
 done
-mkdir "$work/state"
-chmod 0700 "$work/state"
-"$work/bin/hub-guard" init --state-dir "$work/state"
 "$work/bin/mac-node" plan --config mac-node.example.json >/dev/null
 [[ "$("$work/bin/mac-node" downloads --bundle "$bundle")" == "t3 https://"* ]]
+mkdir "$work/checks"
+tar -xzf "$DIST/checks.tar.gz" -C "$work/checks"
+FAKE_T3_BIN="$work/checks/fake-t3" HUB_RELAY_BIN="$work/checks/hub-relay" MAC_NODE_BIN="$work/bin/mac-node" \
+  HUB_GUARD_BIN="$work/bin/hub-guard" T3_ADAPTER_BIN="$work/bin/t3-adapter" "$work/checks/mac_node_tests"
 python3 -m unittest discover -s . -p 'test_mac_*.py' -v

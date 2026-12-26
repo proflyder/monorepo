@@ -1511,11 +1511,12 @@ export const config = {
       title: "projects/home/node (agent nodes: Linux and Mac installers, egress proxy, Git tokens)",
       paths: [
         "projects/home/node/**",
+        "projects/home/e2e/mac-node/**",
         "packages/rust/android-attestation/**",
         "packages/rust/release-provenance/**",
       ],
       bazel: {
-        roots: ["//projects/home/node", "//packages/rust/release-provenance"],
+        roots: ["//projects/home/node", "//projects/home/e2e/mac-node", "//packages/rust/release-provenance"],
         test_targets: [
           "//projects/home/node/crates/mac-node:unit_tests",
           "//projects/home/node/crates/mac-node:clippy",
@@ -1538,8 +1539,11 @@ export const config = {
           "//projects/home/node/crates/node-release:rustfmt",
           "//projects/home/node/crates/node-testing:clippy",
           "//projects/home/node/crates/node-testing:rustfmt",
+          "//projects/home/e2e/mac-node:mac_node_tests",
+          "//projects/home/e2e/mac-node:clippy",
+          "//projects/home/e2e/mac-node:rustfmt",
         ],
-        build_targets: ["//projects/home/node/..."],
+        build_targets: ["//projects/home/node/...", "//projects/home/e2e/mac-node/..."],
       },
     },
     {
@@ -1585,6 +1589,8 @@ export const config = {
       title: "projects/home/node (bundle of a Mac node, macOS arm64 programs)",
       paths: [
         "projects/home/node/**",
+        "projects/home/e2e/mac-node/**",
+        "projects/home/e2e/agent-hub/src/**",
         "packages/proto/hub/**",
         "packages/rust/android-attestation/**",
         "packages/rust/release-provenance/**",
@@ -1600,6 +1606,7 @@ export const config = {
       bazel: {
         roots: [
           "//projects/home/node",
+          "//projects/home/e2e/mac-node",
           "//solutions/agent-hub/adapters/t3-adapter",
           "//solutions/agent-hub/crates/hub-guard",
         ],
@@ -1610,7 +1617,7 @@ export const config = {
         test: "./run-tests.sh",
         macos_test: "./test-macos.sh",
         build: "./build.sh darwin-arm64",
-        artifacts: ["out/release/mac-node-bundle.tar.gz", "out/release/mac-node"],
+        artifacts: ["out/release/mac-node-bundle.tar.gz", "out/release/mac-node", "out/release/checks.tar.gz"],
         checksums: "out/release/SHA256SUMS",
         publish_script: "projects/home/node/publish-oci.sh",
         publish_repository: "ghcr.io/proflyder/mac-node-bundle",

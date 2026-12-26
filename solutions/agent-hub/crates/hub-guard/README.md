@@ -91,6 +91,8 @@ writable for others closes all access until it is repaired. Changes of
 ## Administration
 
 The commands talk to the control socket (mode 0600). The guard answers root only.
+`--as-owner` of `serve` and `check-config`, only in builds for macOS, puts the user of the
+process in the place of root here, for the configuration file and for the revocation list.
 
 ```bash
 hub-guard status

@@ -10,10 +10,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use hub_guard::audit::verify_directory;
 use hub_guard::config::{ConfigFile, ConfigSource as _};
 use hub_guard::control::{Command, ControlClient, Reply, RoleName};
+use hub_guard::platform::Administrator;
 use hub_guard::relay::store_join_token;
 use hub_guard::service::{AUDIT_DIRECTORY, initialise};
 use hub_identity::entropy::SystemEntropy;
-use hub_identity::file::Trusted;
 use hub_identity::signer::Signer as _;
 use hub_protocol::key::NodeId;
 use zeroize::Zeroizing;
@@ -71,7 +71,11 @@ enum Action {
     #[command(about = "Run the guard")]
     Serve(serve::Options),
     #[command(about = "Check a configuration file and its owner")]
-    CheckConfig { path: PathBuf },
+    CheckConfig {
+        path: PathBuf,
+        #[command(flatten)]
+        administrator: Administrator,
+    },
     #[command(about = "Check the hash chain of the audit log")]
     VerifyLog(State),
     #[command(about = "Show the node and its state")]
@@ -128,7 +132,10 @@ pub async fn run(arguments: Arguments) -> anyhow::Result<()> {
         Action::Init(state) => init(&state),
         Action::Join(state) => join(&state),
         Action::Serve(options) => serve::run(options).await,
-        Action::CheckConfig { path } => check_config(path),
+        Action::CheckConfig {
+            path,
+            administrator,
+        } => check_config(path, administrator),
         Action::VerifyLog(state) => verify_log(&state),
         Action::Status(control) => call(&control, Command::Status).await,
         Action::Clients(control) => call(&control, Command::Clients).await,
@@ -202,10 +209,10 @@ fn join(state: &State) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn check_config(path: PathBuf) -> anyhow::Result<()> {
+fn check_config(path: PathBuf, administrator: Administrator) -> anyhow::Result<()> {
     let config = ConfigFile {
         path,
-        owner: Trusted::Administrator,
+        owner: administrator.trusted(),
     }
     .read()?;
     println!(
