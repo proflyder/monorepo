@@ -5,6 +5,8 @@ $env:FAKE_T3_BIN = "$programs\fake-t3.exe"
 $env:OWNER_NODE_BIN = "$programs\owner-node.exe"
 $env:HUB_GUARD_BIN = "$programs\hub-guard.exe"
 $env:T3_ADAPTER_BIN = "$programs\t3-adapter.exe"
+$env:HUB_RELAY_BIN = "$programs\hub-relay.exe"
+$env:T3_ARCHIVE = "$PSScriptRoot\t3.zip"
 Set-Location $env:USERPROFILE
 
 whoami

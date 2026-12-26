@@ -22,7 +22,6 @@ DEPS = [
     "@crates//:hex",
     "@crates//:p256",
     "@crates//:rand",
-    "@crates//:rustix",
     "@crates//:rustls",
     "@crates//:serde_json",
     "@crates//:sha2",
@@ -30,7 +29,10 @@ DEPS = [
     "@crates//:tokio",
     "@crates//:tokio-rustls",
     "@crates//:tokio-util",
-]
+] + select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@crates//:rustix"],
+})
 
 TESTS = [
     "adapter",

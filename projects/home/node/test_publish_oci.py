@@ -10,6 +10,7 @@ PUBLISH = Path(__file__).resolve().parent / "publish-oci.sh"
 VERSION = "0.1.7"
 LINUX = ("node-bundle", "node-admin")
 MAC = ("mac-node-bundle", "mac-node")
+WINDOWS = ("windows-node-bundle", "windows-node.exe")
 
 ORAS = """#!/usr/bin/env bash
 set -euo pipefail
@@ -72,7 +73,7 @@ class PublishTests(unittest.TestCase):
         return (self.registry / "calls").read_text().count("push ")
 
     def test_each_bundle_is_published_under_its_versioned_name(self) -> None:
-        for product, admin in (LINUX, MAC):
+        for product, admin in (LINUX, MAC, WINDOWS):
             with self.subTest(product=product):
                 code, output = self.publish(product, files=(product, admin))
                 self.assertEqual(code, 0, output)

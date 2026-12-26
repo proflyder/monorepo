@@ -25,6 +25,7 @@ done
 case "$PRODUCT" in
   node-bundle) ADMIN=node-admin ;;
   mac-node-bundle) ADMIN=mac-node ;;
+  windows-node-bundle) ADMIN=windows-node.exe ;;
   *) die "no product is published to $REPOSITORY" ;;
 esac
 [[ -d "$SOURCE_DIR" ]] || die "source directory not found: '$SOURCE_DIR'"

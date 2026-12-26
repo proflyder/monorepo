@@ -2,25 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-PACKAGE="ghcr.io/proflyder/mac-node-bundle"
-REPOSITORY="proflyder/monorepo"
-SIGNER="$REPOSITORY/.github/workflows/_native-publish.yml"
-KUBECTL="$ROOT/platform/mise-tasks/kubectl.sh"
-SSH_CONFIG="${SSH_CONFIG:-$HOME/.ssh/home-lab/config}"
-LINUX_NODE=(pct exec 104 -- cat /etc/node/node.json)
+source "$ROOT/projects/home/node/workstation.sh"
 PREFIX="$HOME/AgentHub"
 HUB="$PREFIX/hub"
 CHECKS=10
-RELAY=(-n agent-hub exec deploy/hub-relay -- /usr/local/bin/hub-relay)
 
-VERSION=""
-SETTINGS=""
 PHONE=phone
 PLAN_ONLY=0
 DRAFT=()
 DRAFT_CHOICE=""
 NODE=mac
-WORK=""
 
 usage() {
   cat <<'TEXT'
@@ -36,24 +27,6 @@ usage: mac-install.sh [--plan] [--version X.Y.Z] [--node NAME] [--phone NAME]
 TEXT
 }
 
-die() {
-  echo "mac-install: $*" >&2
-  exit 1
-}
-
-step() {
-  echo "== $* ==" >&2
-}
-
-clean_up() {
-  [[ -z "$WORK" ]] || rm -rf "$WORK"
-}
-trap clean_up EXIT
-
-sha256() {
-  shasum -a 256 "$1" | cut -d' ' -f1
-}
-
 starts() {
   local status=0
   "$@" --version >/dev/null 2>&1 || status=$?
@@ -61,42 +34,11 @@ starts() {
     die "$1 does not start on this Mac (exit code $status). If a security or management program blocked it, only its administrator can allow it. Stopped here"
 }
 
-setting() {
-  python3 - "$SETTINGS" "$@" <<'PYTHON'
-import json
-import sys
-
-value = json.load(open(sys.argv[1], encoding="utf-8"))
-for key in sys.argv[2:]:
-    value = value.get(key, "") if isinstance(value, dict) else ""
-print(value)
-PYTHON
-}
-
-fetch_release() {
-  local anonymous="$WORK/registry.json" digest file
-  echo '{}' > "$anonymous"
-  if [[ -z "$VERSION" ]]; then
-    VERSION="$(oras repo tags --registry-config "$anonymous" "$PACKAGE" |
-      grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" ||
-      die "no release found in $PACKAGE"
-  fi
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like 0.1.7, got '$VERSION'"
-  digest="$(oras resolve --registry-config "$anonymous" "$PACKAGE:$VERSION")" || die "version $VERSION is not published"
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "the registry returned no digest for $VERSION"
-  step "release $VERSION, $digest"
-  mkdir "$WORK/release" "$WORK/downloads"
-  oras pull --registry-config "$anonymous" "$PACKAGE@$digest" -o "$WORK/release" >/dev/null ||
-    die "download of $VERSION failed"
-  BUNDLE="$WORK/release/mac-node-bundle-$VERSION.tar.gz"
-  ADMIN="$WORK/release/mac-node"
+fetch_and_verify() {
+  fetch_release mac-node-bundle mac-node
+  mkdir "$WORK/downloads"
+  ADMIN="$PROGRAM"
   ATTESTATION="$WORK/attestation.json"
-  (cd "$WORK/release" && shasum -a 256 -c SHA256SUMS >/dev/null) || die "a file does not match its checksum"
-  for file in "$ADMIN" "$BUNDLE"; do
-    gh attestation verify "$file" --repo "$REPOSITORY" --signer-workflow "$SIGNER" \
-      --source-ref refs/heads/develop >/dev/null ||
-      die "$(basename "$file") is not signed by the release workflow"
-  done
   gh api "repos/$REPOSITORY/attestations/sha256:$(sha256 "$BUNDLE")" > "$ATTESTATION"
   chmod 0755 "$ADMIN"
   starts "$ADMIN"
@@ -104,20 +46,14 @@ fetch_release() {
 }
 
 draft_config() {
-  local package certificate relay_key
-  if [[ -z "$SETTINGS" ]]; then
-    SETTINGS="$WORK/settings.json"
-    ssh -n -F "$SSH_CONFIG" pve "${LINUX_NODE[*]}" > "$SETTINGS" ||
-      die "cannot read the relay settings from the Linux node; give them with --settings"
-  fi
-  relay_key="$("$KUBECTL" "${RELAY[@]}" key show)" || die "cannot ask the relay for its key"
-  [[ "$(setting relay_key)" == "$relay_key" ]] || die "relay_key in the settings is not the key of the relay"
+  local package certificate
+  read_settings
   package="$(setting android_app package)"
   certificate="$(setting android_app signing_certificate_sha256)"
   if [[ -n "$package" ]]; then
     DRAFT+=(--android-package "$package" --android-certificate "$certificate")
   fi
-  "$ADMIN" draft --node "$NODE" --relay-key "$relay_key" --relay-address "$(setting relay_address)" \
+  "$ADMIN" draft --node "$NODE" --relay-key "$RELAY_KEY" --relay-address "$(setting relay_address)" \
     --client-relay-address "$(setting client_relay_address)" ${DRAFT[@]+"${DRAFT[@]}"} > "$CONFIG"
 }
 
@@ -212,10 +148,8 @@ done
 
 [[ "$(uname -sm)" == "Darwin arm64" ]] || die "this needs a Mac with Apple silicon"
 [[ "$(id -u)" -ne 0 ]] || die "run this as the owner of the Mac, without sudo"
-for tool in oras gh curl python3; do
-  command -v "$tool" >/dev/null 2>&1 || die "$tool is missing: run \`mise install\`"
-done
-gh auth status >/dev/null 2>&1 || die "gh is not logged in: run \`gh auth login\`"
+need oras gh curl python3
+need_github
 CONFIG="$PREFIX/node.json"
 if [[ -f "$CONFIG" && -n "$DRAFT_CHOICE" ]]; then
   die "$DRAFT_CHOICE has no effect: change $CONFIG, then run \`$HUB stop\` and \`$HUB start\`"
@@ -225,9 +159,8 @@ if [[ ! -f "$CONFIG" ]]; then
   VERSION="${VERSION:-$(installed_version)}"
 fi
 
-umask 077
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/agent-hub.XXXXXX")"
-fetch_release
+make_work_folder
+fetch_and_verify
 if [[ ! -f "$CONFIG" ]]; then
   CONFIG="$WORK/node.json"
   draft_config

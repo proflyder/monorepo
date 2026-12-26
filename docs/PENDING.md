@@ -291,12 +291,13 @@ Each stage is its own PR with its own checks; software facts are in
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
 - [ ] **Mac node.** Tested with a fake T3 and a local relay
-      (`projects/home/node/MAC.md`). Next: make the new GHCR package `mac-node-bundle`
-      public, then the owner installs it and checks the real T3 with the keychain logins
-      of the agents, a phone, a forced failed update, a grant across sleep and `remove`.
-- [ ] **Unstable guard test.** `a_repeated_lock_is_written_once_per_change` in
-      `hub-guard/tests/control.rs` fails in about 2 of 30 runs with one lock record too
-      many after the unlock (`--runs_per_test=30`), and it has failed in CI.
+      (`projects/home/node/MAC.md`). Next: the owner installs it and checks the real T3
+      with the keychain logins of the agents, a phone, a forced failed update, a grant
+      across sleep and `remove`.
+- [ ] **Windows node.** CI runs its whole life with the real T3, fake agents and a local
+      relay (`projects/home/node/WINDOWS.md`). Next: the owner installs it and checks Defender,
+      Windows Terminal, the logins of the agents, a phone through the relay, a grant
+      across sleep and `remove`.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node

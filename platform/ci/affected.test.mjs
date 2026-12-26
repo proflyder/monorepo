@@ -420,11 +420,11 @@ test("real repo: native workflow change runs native units without releasing them
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -531,11 +531,11 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -546,11 +546,11 @@ test("real repo: a shared input rebuilds native units without releasing them", (
       ["hub-connector-windows", false],
       ["windows-owner", false],
       ["agent-hub-windows", false],
-      ["windows-node", false],
       ["code-index-release", false],
       ["bulb-engine-windows", false],
       ["node-bundle", false],
       ["mac-node-bundle", false],
+      ["windows-node-bundle", false],
       ["logon-provider", false],
       ["pulsar", false],
     ],
@@ -2116,11 +2116,11 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2202,11 +2202,11 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2221,11 +2221,11 @@ test("platform bazel routing: windows patches reach only native", () => {
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2258,11 +2258,11 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
     "hub-connector-windows",
     "windows-owner",
     "agent-hub-windows",
-    "windows-node",
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
     "mac-node-bundle",
+    "windows-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2402,7 +2402,7 @@ test("real repo: markdown inside a native unit does not release it when every un
     }),
   );
   const native = affected.matrixEntries(result, config).native;
-  assert.deepEqual(native.map((entry) => entry.id).sort(), ["agent-hub-windows", "bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "mac-node-bundle", "node-bundle", "pulsar", "windows-node", "windows-owner"]);
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["agent-hub-windows", "bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "mac-node-bundle", "node-bundle", "pulsar", "windows-node-bundle", "windows-owner"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
 
@@ -2582,7 +2582,7 @@ test("release: a missing base publishes every released native unit and every ima
   assert.equal(outputs.everything, "true");
   assert.deepEqual(
     JSON.parse(outputs.native_units).filter((entry) => !entry.publish).map((entry) => entry.id),
-    ["hub-connector-windows", "windows-owner", "agent-hub-windows", "windows-node"],
+    ["hub-connector-windows", "windows-owner", "agent-hub-windows"],
   );
   assert.deepEqual(
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),

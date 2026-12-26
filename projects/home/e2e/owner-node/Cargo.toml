@@ -15,21 +15,22 @@ name = "fake-t3"
 path = "src/fake_t3.rs"
 
 [dependencies]
+agent-hub-e2e = { path = "../agent-hub" }
 android-attestation = { path = "../../../../packages/rust/android-attestation" }
 anyhow = { workspace = true }
+hex = { workspace = true }
 owner-node = { path = "../../node/crates/owner-node" }
 node-release = { path = "../../node/crates/node-release" }
 node-testing = { path = "../../node/crates/node-testing" }
 tempfile = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-agent-hub-e2e = { path = "../agent-hub" }
-hex = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
-tar = { workspace = true }
 tokio = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+tar = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
+data-encoding = { workspace = true }
 windows-owner = { path = "../../../../packages/rust/windows-owner" }
 
 [lints]

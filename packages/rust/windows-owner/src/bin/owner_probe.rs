@@ -11,6 +11,7 @@ mod probe {
 
     const LIFETIME: Duration = Duration::from_secs(120);
     const INTERRUPTED: u8 = 7;
+    const HIDDEN: u8 = 8;
 
     pub fn run() -> io::Result<ExitCode> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +23,7 @@ mod probe {
                 let process = process.parse().map_err(io::Error::other)?;
                 console::leave_own_and_interrupt(process)?;
             }
+            ["hide"] => return hide(),
             ["family"] => {
                 let child = Command::new(std::env::current_exe()?)
                     .arg("wait")
@@ -41,6 +43,15 @@ mod probe {
             _ => return Ok(ExitCode::from(2)),
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    fn hide() -> io::Result<ExitCode> {
+        let before = console::shows_input()?;
+        let hidden = console::HiddenInput::begin()?;
+        let during = console::shows_input()?;
+        drop(hidden);
+        let restored = before && !during && console::shows_input()?;
+        Ok(ExitCode::from(if restored { HIDDEN } else { 1 }))
     }
 
     fn say(text: &str) {

@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-use std::fs::File;
+use std::io::Read as _;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,27 +15,31 @@ use node_release::provenance::{RELEASE, SignedRelease};
 use node_release::root::Root;
 use node_release::version::linked;
 use owner_node::check::Check;
-use owner_node::config::{NodeConfig, Owner, T3_PORT};
+use owner_node::config::{NodeConfig, T3_PORT};
 use owner_node::control::Background;
-use owner_node::discovery::{find, folders, version};
+use owner_node::draft::{Draft, Relay};
 use owner_node::files::claim;
 use owner_node::launch::text;
 use owner_node::layout::{
-    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, LOCK, MACHINE, NAME, PRODUCT,
-    installed,
+    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, MACHINE, NAME, PRODUCT, installed,
 };
 use owner_node::lifecycle::{Lifecycle, UpdateOptions};
 use owner_node::plan::{describe, has_t3_policy};
-use owner_node::process::{Local, clean, hand_over, owner_name, refuse_administrator, wait};
+use owner_node::process::{Local, clean, hand_over, refuse_administrator, wait};
 use owner_node::product::product_for;
-use owner_node::record::{Record, open_lock, supervisor};
+use owner_node::record::{Record, lock, lock_claimed, supervisor};
 use owner_node::removal::{RemovalOptions, remove};
 use owner_node::state::State;
 use owner_node::supervisor::supervise;
+#[cfg(windows)]
+use owner_node::system::setup::{Curl, Setup, Window, has_clients};
 use owner_node::{pairing, revocation};
 #[cfg(unix)]
 use owner_node::{process::Process, system::supervision::watch_over};
 
+#[cfg(windows)]
+const FIRST_DEVICE: &str = "phone";
+const LONGEST_TOKEN: u64 = 4096;
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Parser)]
@@ -75,7 +78,7 @@ struct Installation {
 }
 
 #[derive(Args)]
-struct Draft {
+struct DraftOptions {
     #[arg(long, help = format!("Short lower-case name of this {MACHINE} in the hub"))]
     node: String,
     #[arg(long)]
@@ -158,7 +161,7 @@ enum Command {
     #[command(about = "Fail unless the relay has accepted this node")]
     Joined,
     #[command(about = "Find the agents and print a node.json")]
-    Draft(Draft),
+    Draft(DraftOptions),
     #[command(about = "Print everything an install creates; changes nothing")]
     Plan {
         #[arg(long)]
@@ -178,6 +181,22 @@ enum Command {
         #[command(flatten)]
         installation: Installation,
     },
+    #[cfg(windows)]
+    #[command(
+        about = "Download, install or update, join and start; asks before it changes anything"
+    )]
+    Setup {
+        #[arg(long)]
+        version: node_release::version::Version,
+        #[arg(long, help = "SHA-256 of the bundle")]
+        bundle: String,
+        #[arg(
+            long,
+            default_value = "pc",
+            help = "Short lower-case name of this PC in the hub"
+        )]
+        node: String,
+    },
     #[command(about = "Build a bundle from local programs and the list of pinned components")]
     Pack(Order),
     #[command(hide = true)]
@@ -192,21 +211,6 @@ enum Command {
     ServePairing,
     #[command(hide = true)]
     KeepRevocations,
-}
-
-fn lock(root: &Root) -> anyhow::Result<File> {
-    ensure!(
-        root.path(CURRENT).exists(),
-        "nothing is installed in {}",
-        root.base().display()
-    );
-    lock_claimed(root)
-}
-
-fn lock_claimed(root: &Root) -> anyhow::Result<File> {
-    let lock = open_lock(root, LOCK)?;
-    lock.try_lock().context("another command is running")?;
-    Ok(lock)
 }
 
 fn change(
@@ -231,46 +235,33 @@ fn change_locked(
     Ok(true)
 }
 
-fn draft(options: Draft) -> anyhow::Result<bool> {
-    let home = home()?;
-    let name = owner_name()?;
-    let given: BTreeMap<Agent, PathBuf> = [
-        (Agent::Claude, options.claude),
-        (Agent::Codex, options.codex),
-    ]
-    .into_iter()
-    .filter_map(|(agent, program)| Some((agent, program?)))
-    .collect();
-    let caller = std::env::var("PATH").ok();
-    let found = find(&folders(&home, caller.as_deref()), given)?;
-    for (agent, program) in &found.agents {
-        let version = version(program, &home, &found.path)
-            .unwrap_or_else(|error| format!("does not start: {error}"));
-        eprintln!("{agent}: {} ({version})", program.display());
-    }
-    for agent in Agent::ALL {
-        if !found.agents.contains_key(&agent) {
-            eprintln!("{agent}: not found, T3 will not offer it");
-        }
-    }
-    let config = NodeConfig {
+fn draft(options: DraftOptions) -> anyhow::Result<bool> {
+    let config = Draft {
         node: options.node,
-        owner: Owner { name, home },
-        agents: found.agents,
-        path: found.path,
+        relay: Relay {
+            relay_address: options.relay_address,
+            relay_key: options.relay_key,
+            client_relay_address: options.client_relay_address,
+            android_app: options
+                .android_package
+                .zip(options.android_certificate)
+                .map(|(package, signing_certificate_sha256)| AndroidApp {
+                    package,
+                    signing_certificate_sha256,
+                }),
+        },
+        home: home()?,
+        caller_path: std::env::var("PATH").ok(),
+        agents: [
+            (Agent::Claude, options.claude),
+            (Agent::Codex, options.codex),
+        ]
+        .into_iter()
+        .filter_map(|(agent, program)| Some((agent, program?)))
+        .collect(),
         t3_port: options.t3_port,
-        relay_address: options.relay_address,
-        relay_key: options.relay_key,
-        client_relay_address: options.client_relay_address,
-        android_app: options
-            .android_package
-            .zip(options.android_certificate)
-            .map(|(package, signing_certificate_sha256)| AndroidApp {
-                package,
-                signing_certificate_sha256,
-            }),
-    };
-    config.check()?;
+    }
+    .config()?;
     print!("{}", config.text()?);
     Ok(true)
 }
@@ -416,7 +407,9 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
             Ok("removed; now take the node off the relay and off the phone".to_owned())
         }),
         Command::Join => change(root, |node| {
-            node.join()?;
+            node.join(&std::io::read_to_string(
+                std::io::stdin().take(LONGEST_TOKEN),
+            )?)?;
             Ok("the relay accepted this node".to_owned())
         }),
         Command::Joined => Ok(State::load(root)?.joined),
@@ -440,6 +433,32 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
         Command::Pack(order) => {
             println!("{}", order.fill(product_for(order.platform())?)?.display());
             Ok(true)
+        }
+        #[cfg(windows)]
+        Command::Setup {
+            version,
+            bundle,
+            node,
+        } => {
+            let own = std::env::current_exe()?;
+            Setup {
+                root,
+                version,
+                sha256: &bundle,
+                node: &node,
+                home: home()?,
+                caller_path: std::env::var("PATH").ok(),
+                work: own.parent().context("this program has no folder")?,
+                downloads: &Curl,
+                dialogue: &Window,
+                provenance: &SignedRelease::new(&RELEASE)?,
+            }
+            .run()?;
+            if has_clients(root)? {
+                println!("a device is enrolled already; `enrol --name NAME` adds one more");
+                return Ok(true);
+            }
+            enrol(root, FIRST_DEVICE)
         }
         Command::Supervise => wait(supervise(root)).map(|()| true),
         #[cfg(unix)]

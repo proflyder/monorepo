@@ -1,12 +1,16 @@
 pub mod app;
+#[cfg(unix)]
 pub mod assistant;
 pub mod client;
+#[cfg(unix)]
 pub mod hostile;
 pub mod local;
 pub mod logs;
+#[cfg(unix)]
 pub mod node;
 pub mod noise;
 pub mod relay;
+#[cfg(unix)]
 pub mod usage;
 
 use std::time::Duration;

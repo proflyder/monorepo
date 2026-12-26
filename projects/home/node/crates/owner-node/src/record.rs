@@ -3,13 +3,13 @@ use std::fs::File;
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use node_release::root::Root;
 use node_release::system::replace_file;
 use serde::{Deserialize, Serialize};
 
 use crate::launch::Part;
-use crate::layout::{RECORD, SUPERVISOR_LOCK, SUPERVISOR_PROCESS};
+use crate::layout::{CURRENT, LOCK, RECORD, SUPERVISOR_LOCK, SUPERVISOR_PROCESS};
 use crate::process::Process;
 use crate::system::files::private;
 
@@ -54,6 +54,21 @@ pub fn open_lock(root: &Root, path: &str) -> anyhow::Result<File> {
         .truncate(false)
         .open(root.path(path))
         .with_context(|| format!("cannot open {}", root.path(path).display()))
+}
+
+pub fn lock(root: &Root) -> anyhow::Result<File> {
+    ensure!(
+        root.path(CURRENT).exists(),
+        "nothing is installed in {}",
+        root.base().display()
+    );
+    lock_claimed(root)
+}
+
+pub fn lock_claimed(root: &Root) -> anyhow::Result<File> {
+    let lock = open_lock(root, LOCK)?;
+    lock.try_lock().context("another command is running")?;
+    Ok(lock)
 }
 
 pub fn hold_supervisor_lock(root: &Root) -> anyhow::Result<Option<File>> {

@@ -66,6 +66,7 @@ test("deploy images and native publish repositories of units.mjs are considered"
     "voice-proxy",
     "wakegrant",
     "windows-logon-provider",
+    "windows-node-bundle",
   ]);
 });
 

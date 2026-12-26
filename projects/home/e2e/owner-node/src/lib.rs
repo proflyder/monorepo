@@ -49,7 +49,8 @@ pub(crate) fn tree(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     found
 }
 
-pub(crate) fn program(variable: &str) -> PathBuf {
+#[must_use]
+pub fn program(variable: &str) -> PathBuf {
     let path = std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
     std::path::absolute(path).expect("path")
 }

@@ -10,12 +10,14 @@ use hub_testing::signer;
 use hub_transport::join_token::JoinToken;
 use p256::ecdsa::SigningKey;
 use p256::pkcs8::EncodePrivateKey as _;
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 
+#[cfg(unix)]
 use crate::usage::{self, Usage};
 use crate::{PATIENCE, eventually, free_port, in_time};
 
@@ -183,6 +185,14 @@ impl RelayProcess {
         child.expect("a running relay")
     }
 
+    pub async fn kill(&mut self) {
+        let mut child = self.child.take().expect("a running relay");
+        child.kill().await.expect("killed");
+    }
+}
+
+#[cfg(unix)]
+impl RelayProcess {
     #[must_use]
     pub fn usage(&self) -> Usage {
         usage::of(self.id())
@@ -199,11 +209,6 @@ impl RelayProcess {
 
     pub fn thaw(&self) {
         self.signal(Signal::CONT);
-    }
-
-    pub async fn kill(&mut self) {
-        let mut child = self.child.take().expect("a running relay");
-        child.kill().await.expect("killed");
     }
 
     pub async fn stop(&mut self) {

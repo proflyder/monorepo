@@ -95,7 +95,8 @@ class MacInstallTests(unittest.TestCase):
         self.temporary.mkdir()
         self.script = self.lab / "repo/projects/home/node/mac-install.sh"
         self.script.parent.mkdir(parents=True)
-        shutil.copy(HERE / "mac-install.sh", self.script)
+        for name in ("mac-install.sh", "workstation.sh"):
+            shutil.copy(HERE / name, self.script.parent)
         for name, text in FAKES.items():
             place = self.lab / "repo/platform/mise-tasks" if name == "kubectl.sh" else self.lab / "bin"
             program(place / name, text)
