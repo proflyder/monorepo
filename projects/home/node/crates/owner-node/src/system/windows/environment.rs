@@ -28,6 +28,22 @@ pub const KEPT: &[&str] = &[
     "CommonProgramFiles(x86)",
     "CommonProgramW6432",
 ];
+const NEEDED_BY_AGENTS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+];
 const SYSTEM_FOLDERS: &[&str] = &["", r"System32\Wbem", r"System32\WindowsPowerShell\v1.0"];
 
 fn system_root() -> PathBuf {
@@ -66,4 +82,26 @@ pub const fn shell(_: &Root) -> Variables {
 #[must_use]
 pub fn of_an_agent(home: &Path) -> Variables {
     vec![("USERPROFILE", home.display().to_string())]
+}
+
+#[must_use]
+pub fn unseen(is_set: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    NEEDED_BY_AGENTS
+        .iter()
+        .copied()
+        .filter(|name| is_set(name))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_variable_an_agent_would_miss_is_named() {
+        assert_eq!(unseen(|name| name == "CODEX_HOME"), ["CODEX_HOME"]);
+        for name in unseen(|_| true) {
+            assert!(!KEPT.contains(&name), "{name}");
+        }
+    }
 }

@@ -1,8 +1,6 @@
 # Node on Windows
 
-`owner-node` runs an agent node from one folder of its owner on Windows, like on a
-[Mac](../MAC.md): no administrator rights, no service, no autostart. There is no release
-and no install command yet. Example of the settings: [windows-node.example.json](../windows-node.example.json).
+For the owner of a PC: [WINDOWS.md](../WINDOWS.md). This is about the code.
 
 ## Code notes
 
@@ -17,6 +15,9 @@ and no install command yet. Example of the settings: [windows-node.example.json]
 - The supervisor puts itself into a job that ends with it, and each part into a nested
   job. So no `watch` process is needed. `state/processes.json` only serves to count agents
   and to show the parts.
+- The supervisor renews that list once a second, so a new agent is missing from it for a
+  moment. `update`, `rollback`, `join` and `remove` therefore look for 2 seconds before they
+  believe that no agent runs. `LISTED` must stay longer than `LOOK` plus `TICK`.
 - A part that ended takes its job along: agents of a crashed T3 end before T3 starts again.
 - Before all that the supervisor checks its own job. Some terminals end their programs when
   they close; then nothing is started and `start` asks for an ordinary PowerShell window.
@@ -30,10 +31,16 @@ and no install command yet. Example of the settings: [windows-node.example.json]
 - T3 gets the variables that name the folders of the system and the owner
   (`environment.rs`) and no other. It adds the `PATH` of the registry itself.
 - A node started as administrator is refused: its files would belong to the group.
+- `setup-line.ps1` is the line of `hub:windows-command`; `setup-line.sh` fills it in and
+  joins it. It must stay valid in Windows PowerShell 5.1 as one line, so every statement
+  ends with a semicolon.
+- `setup` asks for the invitation after all downloads, because the token lives 10 minutes.
 
 ## Tests
 
-`build.sh` builds the tests on Linux or macOS, `test-windows.sh` runs them on a Windows
-runner under an ordinary account with a space in its name. T3 and the agents are fakes and
-no relay runs. That account is in a job that lets no program out, so the tests first
+`build.sh win32-x64` builds bundle and tests on Linux or macOS. `test-windows.sh` runs
+them on a Windows runner under an ordinary account with a space in its name, with the
+programs of the bundle. `windows_tests` use a fake T3 and no relay; `windows_t3_tests`
+runs `setup` with the pinned T3 and a relay on loopback. Agents are always fakes.
+That account is in a job that lets no program out, so the tests first
 put themselves into a job that does, like an ordinary terminal.

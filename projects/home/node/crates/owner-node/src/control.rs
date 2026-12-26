@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use node_release::root::Root;
-use node_release::system::{System as _, complete};
+use node_release::system::System as _;
 
 use crate::config::NodeConfig;
 use crate::launch::{open_log, own_program, text};
@@ -28,7 +28,7 @@ pub trait Control {
     fn start(&self, config: &NodeConfig) -> anyhow::Result<()>;
     fn stop(&self) -> anyhow::Result<()>;
     fn agents(&self) -> anyhow::Result<usize>;
-    fn take_token(&self) -> anyhow::Result<()>;
+    fn take_token(&self, token: &str) -> anyhow::Result<()>;
 }
 
 pub struct Background<'a>(pub &'a Root);
@@ -73,19 +73,30 @@ impl Control for Background<'_> {
         if !self.is_running()? {
             return Ok(0);
         }
-        agents(&Record::load(self.0)?)
+        agents(self.0)
     }
 
-    fn take_token(&self) -> anyhow::Result<()> {
-        complete(
-            clean(
-                installed(self.0, GUARD_PROGRAM)?,
-                &["join", "--state-dir", &text(self.0, GUARD_STATE)],
-            )
-            .stdin(Stdio::inherit()),
+    fn take_token(&self, token: &str) -> anyhow::Result<()> {
+        let state = text(self.0, GUARD_STATE);
+        let mut guard = clean(
+            installed(self.0, GUARD_PROGRAM)?,
+            &["join", "--state-dir", &state],
         )
-        .context("the guard did not take the token")?;
-        Ok(())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot start the guard")?;
+        let mut input = guard.stdin.take().context("the guard has no input")?;
+        let written = input.write_all(token.as_bytes());
+        drop(input);
+        let output = guard.wait_with_output()?;
+        ensure!(
+            output.status.success(),
+            "the guard did not take the token: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        written.context("the guard did not read the token")
     }
 }
 

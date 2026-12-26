@@ -110,10 +110,10 @@ impl Lifecycle<'_> {
         Ok(previous)
     }
 
-    pub fn join(&self) -> anyhow::Result<()> {
+    pub fn join(&self, token: &str) -> anyhow::Result<()> {
         let config = self.config()?;
         self.refuse_running_agents(false)?;
-        self.control.take_token()?;
+        self.control.take_token(token)?;
         self.control.stop()?;
         self.start_with_current_files()?;
         let token = self.root.path(JOIN_TOKEN);
@@ -291,7 +291,7 @@ pub(crate) mod tests {
             Ok(self.agents.get())
         }
 
-        fn take_token(&self) -> anyhow::Result<()> {
+        fn take_token(&self, _: &str) -> anyhow::Result<()> {
             self.calls.borrow_mut().push("token");
             Ok(())
         }
@@ -457,12 +457,14 @@ pub(crate) mod tests {
     fn a_node_is_joined_when_the_token_is_used_up() {
         let mac = Fixture::new();
         mac.install("0.1.0").expect("install");
-        mac.run(Lifecycle::join).expect("join");
+        mac.run(|node| node.join("token")).expect("join");
         assert!(State::load(&mac.root).expect("state").joined);
         assert_eq!(*mac.control.calls.borrow(), ["token", "stop", "start"]);
         std::fs::create_dir_all(mac.root.path(GUARD_STATE)).expect("create");
         std::fs::write(mac.root.path(JOIN_TOKEN), "token").expect("unused");
-        let error = mac.run(Lifecycle::join).expect_err("not accepted");
+        let error = mac
+            .run(|node| node.join("token"))
+            .expect_err("not accepted");
         assert!(error.to_string().contains("did not accept"), "{error}");
     }
 }

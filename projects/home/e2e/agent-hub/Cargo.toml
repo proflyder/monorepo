@@ -26,7 +26,6 @@ hub-testing = { path = "../../../../solutions/agent-hub/crates/hub-testing" }
 hub-transport = { path = "../../../../solutions/agent-hub/crates/hub-transport" }
 p256 = { workspace = true }
 rand = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -35,6 +34,9 @@ tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

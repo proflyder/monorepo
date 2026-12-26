@@ -2,6 +2,7 @@ pub mod check;
 pub mod config;
 pub mod control;
 pub mod discovery;
+pub mod draft;
 pub mod environment;
 pub mod files;
 pub mod launch;

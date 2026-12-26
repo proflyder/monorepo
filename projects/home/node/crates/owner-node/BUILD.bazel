@@ -12,7 +12,11 @@ DEPS = [
     "@crates//:serde_json",
     "@crates//:tokio",
 ] + select({
-    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "@platforms//os:windows": [
+        "//packages/rust/windows-owner:windows_owner",
+        "@crates//:data-encoding",
+        "@crates//:tempfile",
+    ],
     "//conditions:default": ["@crates//:rustix"],
 })
 
@@ -51,8 +55,10 @@ rust_test(
     lint_config = ":workspace_lints",
     deps = DEPS + [
         "//projects/home/node/crates/node-testing:node_testing",
-        "@crates//:tempfile",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["@crates//:tempfile"],
+    }),
 )
 
 extract_cargo_lints(

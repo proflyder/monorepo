@@ -82,6 +82,10 @@ fn main() -> ExitCode {
         .file_stem()
         .is_some_and(|name| name == "claude")
     {
+        if arguments.len() > 1 {
+            println!("1.0.0 (fake)");
+            return ExitCode::SUCCESS;
+        }
         agent();
     }
     if Path::new(&arguments[0])
@@ -95,6 +99,10 @@ fn main() -> ExitCode {
         .expect("program");
     match arguments.get(1).map(String::as_str) {
         Some("serve") => serve(&program, &arguments),
+        Some("setup") => {
+            println!("asked for {}", arguments[1..].join(" "));
+            ExitCode::SUCCESS
+        }
         Some("auth") => {
             println!("{{\"credential\":\"fake-code\"}}");
             ExitCode::SUCCESS

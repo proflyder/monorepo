@@ -52,6 +52,7 @@ rust_test(
             ":node_release",
             "//projects/home/node/crates/node-testing:node_testing",
             "@crates//:anyhow",
+            "@crates//:serde_json",
             "@crates//:tar",
             "@crates//:tempfile",
         ],

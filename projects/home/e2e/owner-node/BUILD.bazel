@@ -23,16 +23,19 @@ DEPS = [
     "//projects/home/node/crates/node-release:node_release",
     "//projects/home/node/crates/node-testing:node_testing",
     "//projects/home/node/crates/owner-node:owner_node_lib",
+    "//projects/home/e2e/agent-hub:agent_hub_e2e",
     "@crates//:anyhow",
+    "@crates//:hex",
     "@crates//:tempfile",
+    "@crates//:tokio",
 ] + select({
-    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "@platforms//os:windows": [
+        "//packages/rust/windows-owner:windows_owner",
+        "@crates//:data-encoding",
+    ],
     "//conditions:default": [
-        "//projects/home/e2e/agent-hub:agent_hub_e2e",
-        "@crates//:hex",
         "@crates//:rustix",
         "@crates//:tar",
-        "@crates//:tokio",
     ],
 })
 
@@ -83,6 +86,17 @@ rust_test(
     deps = DEPS + [":owner_node_e2e"],
 )
 
+rust_test(
+    name = "windows_t3_tests",
+    size = "large",
+    srcs = ["tests/windows_t3.rs"],
+    compile_data = ["//projects/home/node:components.json"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = WINDOWS,
+    deps = DEPS + [":owner_node_e2e"],
+)
+
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",
@@ -112,6 +126,7 @@ rust_clippy_test(
 WINDOWS_TARGETS = [
     ":fake-t3",
     ":owner_node_e2e",
+    ":windows_t3_tests",
     ":windows_tests",
 ]
 

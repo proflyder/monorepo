@@ -137,6 +137,9 @@ impl AdapterLinks {
     }
 
     pub(super) fn remove(&self, app: &AppId) {
-        lock(&self.0).remove(app);
+        let link = lock(&self.0).remove(app);
+        if let Some(link) = link {
+            link.detach();
+        }
     }
 }

@@ -9,6 +9,7 @@ use hub_protocol::key::{AppId, ClientId};
 use hub_transport::ByteStream;
 use tokio::io::{AsyncRead, AsyncWrite, split};
 use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
 
 use super::channel::{AdapterError, AdapterReader};
 use super::link::AdapterLink;
@@ -16,6 +17,13 @@ use crate::access::TaskGrants;
 use crate::session::wire;
 
 const QUEUE: usize = 32;
+
+#[derive(Clone)]
+pub struct AccessNews {
+    pub app: AppId,
+    pub grants: watch::Receiver<TaskGrants>,
+    pub withdrawn: CancellationToken,
+}
 
 struct Attached(Arc<AdapterLink>);
 
@@ -27,8 +35,7 @@ impl Drop for Attached {
 
 pub fn serve(
     link: Arc<AdapterLink>,
-    app: AppId,
-    grants: watch::Receiver<TaskGrants>,
+    access: AccessNews,
     stream: Box<dyn ByteStream>,
 ) -> impl Future<Output = ()> + Send + 'static {
     let (reader, writer) = split(stream);
@@ -38,7 +45,7 @@ pub fn serve(
     tracing::info!("the task adapter connected");
     async move {
         tokio::select! {
-            () = send(writer, &app, grants, calls) => {}
+            () = send(writer, access, calls) => {}
             error = receive(AdapterReader::new(reader), &attached.0) => {
                 tracing::info!(%error, "the task adapter left");
             }
@@ -48,16 +55,31 @@ pub fn serve(
 
 async fn send<W: AsyncWrite + Unpin>(
     mut writer: W,
-    app: &AppId,
-    mut grants: watch::Receiver<TaskGrants>,
+    AccessNews {
+        app,
+        mut grants,
+        withdrawn,
+    }: AccessNews,
     mut calls: mpsc::Receiver<GuardToAdapter>,
 ) {
     grants.mark_changed();
+    let mut end_is_untold = true;
     loop {
         let frame = tokio::select! {
             biased;
+            () = withdrawn.cancelled() => {
+                if end_is_untold {
+                    let _ = wire::send(&mut writer, &access_frame(None)).await;
+                }
+                return;
+            }
             changed = grants.changed() => match changed {
-                Ok(()) => access_frame(grants.borrow_and_update().get(app)),
+                Ok(()) => {
+                    let clients = grants.borrow_and_update().get(&app).cloned();
+                    let clients = clients.filter(|clients| !clients.is_empty());
+                    end_is_untold = clients.is_some();
+                    access_frame(clients.as_ref())
+                }
                 Err(_) => return,
             },
             call = calls.recv() => match call {
@@ -97,5 +119,38 @@ async fn receive<R: AsyncRead + Unpin>(
             },
             Err(error) => return error,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::adapter::guard_to_adapter::Body as FromGuard;
+    use tokio::io::duplex;
+
+    use super::*;
+    use crate::session::wire::FrameChannel;
+
+    const IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    #[tokio::test]
+    async fn an_adapter_that_comes_as_its_access_goes_is_told_once() {
+        let (peer, stream) = duplex(1024);
+        let (_publish, grants) = watch::channel(TaskGrants::new());
+        let (_outbox, calls) = mpsc::channel(QUEUE);
+        let withdrawn = CancellationToken::new();
+        withdrawn.cancel();
+        let access = AccessNews {
+            app: AppId::parse("tasks").expect("app"),
+            grants,
+            withdrawn,
+        };
+        send(stream, access, calls).await;
+        let mut channel = FrameChannel::new(peer);
+        let frame: GuardToAdapter = channel.next(IDLE).await.expect("frame");
+        let Some(FromGuard::TaskAccess(access)) = frame.body else {
+            panic!("no access: {frame:?}");
+        };
+        assert!(access.client_ids.is_empty());
+        assert!(channel.next::<GuardToAdapter>(IDLE).await.is_err());
     }
 }

@@ -10,7 +10,7 @@ of an account identifier. Users: `hub-connector-windows`, `hub-identity`, `hub-g
 |---|---|
 | `job` | a job object that ends its processes when its handle closes, and lists them |
 | `launch` | starts a program that outlives the terminal, or says that the terminal keeps it |
-| `console` | Ctrl+C for one process with an own hidden console |
+| `console` | Ctrl+C for one process with an own hidden console; a prompt that does not show what is typed |
 | `pipe` | a named pipe only for the own user; both ends check the other one |
 | `endpoint` | a pipe with a random name, found through a private file at a known path |
 | `file` | files and directories only for the own user, SYSTEM and Administrators |
