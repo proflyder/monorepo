@@ -100,6 +100,19 @@ the agent delegated. What this does not do:
 - The queue holds an hour and at most 1024 signals. When an undelivered approval
   or question expires, its wait is forgotten too, and the next comparison raises
   it again. Results older than an hour are skipped.
+- The adapter decides what is worth a notification (`Quiet`). It alone knows when a
+  turn began, its queue survives a restart, and a phone in Doze would delay or lose
+  a timer of its own. The guard and the relay stay free of app rules, and the
+  messages do not change.
+- A completed turn shorter than 30 seconds gives no signal. The start comes from
+  `t3_thread_read`, matched by `runId`. If it cannot be read in 5 seconds, the
+  signal is sent. `FAILED` never waits.
+- An approval or question is held for 15 seconds after the adapter learned of it. An
+  answer in that time deletes it from the queue. The hold is computed from the
+  `queued` column: an older version refuses a newer schema, which would break a
+  rollback of the node.
+- `RESOLVED` is sent even when the question was never delivered, because the adapter
+  cannot tell a lost acknowledgement from a lost signal. The phone ignores it.
 - `RESOLVED` is sent when the last wait of a thread is gone. If the run died at
   the same time without an event, `FAILED` follows.
 

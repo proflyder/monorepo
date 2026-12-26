@@ -7,6 +7,7 @@ import agenthub.proto.channel.v1.GuardFrame
 import agenthub.proto.channel.v1.Role
 import androidx.lifecycle.viewModelScope
 import com.google.protobuf.ByteString
+import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.testing.FakeAppLogger
@@ -18,15 +19,19 @@ import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
+import dev.proflyder.home.feature.nodes.enrol.EnrolStage
 import dev.proflyder.home.feature.nodes.enrol.Enroller
+import dev.proflyder.home.feature.nodes.enrol.EnrolmentRun
 import dev.proflyder.home.feature.nodes.enrol.InviteInbox
 import dev.proflyder.home.feature.nodes.guard
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.nodes.stopAndWait
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -50,9 +55,10 @@ class EnrolViewModelTest {
     private val hub = FakeHub { if (it.hasPrepareEnrolment()) prepared() else answer.await() }
     private var store = FakeNodeStore()
     private val invite = ContractFixtures.enrolment("invite")
-    private val viewModel by lazy {
-        EnrolViewModel(Enroller(hub, keys, store, FakeAppLogger(), Dispatchers.IO), inbox)
-    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val enroller by lazy { Enroller(hub, keys, store, FakeAppLogger(), Dispatchers.IO) }
+    private val run by lazy { EnrolmentRun(enroller, scope) }
+    private val viewModel by lazy { EnrolViewModel(enroller, run, inbox) }
 
     @Before
     fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
@@ -60,6 +66,7 @@ class EnrolViewModelTest {
     @After
     fun tearDown() {
         stopAndWait(viewModel.viewModelScope)
+        stopAndWait(scope)
         Dispatchers.resetMain()
     }
 
@@ -116,6 +123,37 @@ class EnrolViewModelTest {
         val state = state { it.error != null }
         assertEquals(EnrolError.Ended(refused), state.error)
         assertNull(state.code)
+    }
+
+    @Test
+    fun aLostConnectionAsksForANewInvite() = runBlocking {
+        start()
+        state { it.code != null }
+        answer.complete(HubResult.Failed(HubFailure.CLOSED))
+
+        val state = state { it.error != null }
+        assertEquals(EnrolError.Ended(EnrolOutcome.ConnectionLost), state.error)
+        assertEquals("", state.invite)
+        assertFalse(state.isWorking)
+    }
+
+    @Test
+    fun theEnrolmentSurvivesItsPage() = runBlocking {
+        start()
+        val code = state { it.code != null }.code
+        stopAndWait(viewModel.viewModelScope)
+
+        val next = EnrolViewModel(enroller, run, inbox)
+        assertEquals(code, next.state.value.code)
+        stopAndWait(next.viewModelScope)
+        answer.complete(guard { setEnrolled(enrolled()) })
+
+        withTimeout(NodesHarness.LIMIT) { run.stage.first { it is EnrolStage.Ended } }
+        assertEquals(1, store.records.value.orEmpty().size)
+        val later = EnrolViewModel(enroller, run, inbox)
+        assertEquals(EnrolStage.Idle, run.stage.value)
+        assertFalse(later.state.value.isWorking)
+        stopAndWait(later.viewModelScope)
     }
 
     @Test

@@ -20,6 +20,11 @@ internal data class NodeSnapshot(
 
     val apps: List<NodeApp> get() = live.reading?.apps.orEmpty()
 
+    fun canOpenAccess(appId: String, nowNanos: Long): Boolean {
+        val isReady = live.problem == null && live.reading?.isLocked == false && live.approvalKey == ApprovalKeyState.READY
+        return isReady && apps.any { it.id == appId } && ownGrant(appId, nowNanos) == null
+    }
+
     fun ownGrant(appId: String, nowNanos: Long): NodeGrant? =
         ownGrants(nowNanos).firstOrNull { it.appId == appId }
 

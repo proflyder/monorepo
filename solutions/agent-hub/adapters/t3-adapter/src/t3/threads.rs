@@ -6,13 +6,14 @@ use serde_json::json;
 use super::client::Tool;
 use super::reply::unix_ms;
 use super::{
-    Activity, Answer, Credentials, Launch, ProjectId, Prompt, T3Client, T3Error, ThreadId,
-    ThreadReader, ThreadRunner, ThreadState, WaitKind,
+    Activity, Answer, Credentials, Launch, ProjectId, Prompt, RunId, RunReader, T3Client, T3Error,
+    ThreadId, ThreadReader, ThreadRunner, ThreadState, WaitKind,
 };
 
 const PAGE: usize = 100;
 const MAX_PAGES: usize = 50;
 const LIVE: [&str; 5] = ["queued", "preparing", "starting", "running", "waiting"];
+const RUNS_AFTER_A_TURN: usize = 5;
 const ANSWER_ITEMS: usize = 20;
 const ANSWER_UNITS: usize = 2 * MAX_TASK_RESULT_CHARS + 1;
 
@@ -33,9 +34,19 @@ struct ThreadRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ThreadPageOfItems {
     thread: ThreadDetail,
     items: Vec<TimelineItem>,
+    #[serde(default)]
+    recent_runs: Vec<RunRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunRow {
+    run_id: String,
+    started_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +80,7 @@ impl<C: Credentials> T3Client<C> {
     async fn read(
         &self,
         thread: &ThreadId,
+        runs: usize,
         items: usize,
         units: usize,
     ) -> Result<ThreadPageOfItems, T3Error> {
@@ -76,7 +88,7 @@ impl<C: Credentials> T3Client<C> {
             "threadId": thread.as_str(),
             "view": "messages",
             "limit": items,
-            "runLimit": 1,
+            "runLimit": runs,
             "maxCharsPerItem": units,
         });
         self.call(Tool::Read, arguments).await
@@ -109,7 +121,19 @@ impl<C: Credentials> ThreadReader for T3Client<C> {
     }
 
     async fn state(&self, thread: &ThreadId) -> Result<ThreadState, T3Error> {
-        self.read(thread, 1, 1).await?.thread.state()
+        self.read(thread, 1, 1, 1).await?.thread.state()
+    }
+}
+
+impl<C: Credentials> RunReader for T3Client<C> {
+    async fn started_at_ms(&self, thread: &ThreadId, run: &RunId) -> Result<Option<i64>, T3Error> {
+        let page = self.read(thread, RUNS_AFTER_A_TURN, 1, 1).await?;
+        page.recent_runs
+            .iter()
+            .find(|row| row.run_id == run.as_str())
+            .and_then(|row| row.started_at.as_deref())
+            .map(|started| unix_ms(started).ok_or(T3Error::Unexpected))
+            .transpose()
     }
 }
 
@@ -177,7 +201,7 @@ impl<C: Credentials> ThreadRunner for T3Client<C> {
     }
 
     async fn answer(&self, thread: &ThreadId) -> Result<Option<Answer>, T3Error> {
-        let page = self.read(thread, ANSWER_ITEMS, ANSWER_UNITS).await?;
+        let page = self.read(thread, 1, ANSWER_ITEMS, ANSWER_UNITS).await?;
         Ok(last_answer(page.items))
     }
 

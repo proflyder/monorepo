@@ -36,7 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 
-internal class FakeHub(private val serve: suspend (ClientFrame) -> HubResult<GuardFrame>) : HubConnections {
+internal class FakeHub(@Volatile var serve: suspend (ClientFrame) -> HubResult<GuardFrame>) : HubConnections {
     val requests = CopyOnWriteArrayList<ClientFrame>()
     val nodes = CopyOnWriteArrayList<HubNode>()
     val timeouts = CopyOnWriteArrayList<Duration>()
@@ -196,10 +196,11 @@ internal class FakeStockApps(var phoneApp: StockAppState = StockAppState.READY) 
 internal class FakeVpnHold : VpnHold {
     override val state = MutableStateFlow(VpnHoldState.RELEASED)
     val calls = CopyOnWriteArrayList<String>()
+    var acquired = VpnHoldState.COVERED
 
     override fun acquire() {
         calls += "acquire"
-        state.value = VpnHoldState.COVERED
+        state.value = acquired
     }
 
     override fun release() {

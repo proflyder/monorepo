@@ -18,8 +18,10 @@ import dev.proflyder.home.feature.nodes.hub.HubNodeGateway
 import dev.proflyder.home.feature.nodes.hub.NodeGateway
 import dev.proflyder.home.feature.nodes.identity.AndroidNodeKeys
 import dev.proflyder.home.feature.nodes.identity.NodeKeys
+import dev.proflyder.home.feature.nodes.service.EnrolmentServiceStarter
 import dev.proflyder.home.feature.nodes.service.NodeAccessServiceStarter
 import dev.proflyder.home.feature.nodes.signal.AgentSignalNotifier
+import dev.proflyder.home.feature.nodes.tap.AccessPrompts
 import dev.proflyder.home.feature.push.AgentSignalReceiver
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
@@ -57,6 +59,14 @@ abstract class NodesBindings {
     @Binds
     @IntoSet
     internal abstract fun serviceStart(impl: NodeAccessServiceStarter): AppStartable
+
+    @Binds
+    @IntoSet
+    internal abstract fun enrolmentStart(impl: EnrolmentServiceStarter): AppStartable
+
+    @Binds
+    @IntoSet
+    internal abstract fun promptStart(impl: AccessPrompts): AppStartable
 
     @Binds
     @IntoSet

@@ -74,7 +74,7 @@ class NodesFragmentTest {
     fun aPastedInviteIsShownAndABadOneIsExplained() {
         val clipboard = application.getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("", "agenthub1:broken"))
-        val screen = show(EnrolFragment(), EnrolViewModel(harness.enroller, InviteInbox()))
+        val screen = show(EnrolFragment(), EnrolViewModel(harness.enroller, harness.run, InviteInbox()))
 
         screen.findViewById<View>(R.id.enrol_paste).performClick()
         until { screen.findViewById<View>(R.id.enrol_start).isEnabled }

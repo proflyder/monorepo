@@ -36,6 +36,7 @@ identifier!(ThreadId);
 identifier!(ProjectId);
 identifier!(RequestId);
 identifier!(EventId);
+identifier!(RunId);
 
 #[derive(Clone, Debug)]
 pub struct AccessToken {
@@ -152,6 +153,7 @@ pub enum Detail {
 pub struct Milestone {
     pub id: EventId,
     pub thread: ThreadId,
+    pub run: Option<RunId>,
     pub occurred_at_ms: i64,
     pub detail: Detail,
 }

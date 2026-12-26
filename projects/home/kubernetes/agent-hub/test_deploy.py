@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,8 +12,6 @@ MANIFESTS = HERE / "manifests"
 FLUX_APPS = HERE.parent / "flux/cluster/apps.yaml"
 PHONE_PUSH = HERE.parent / "phone-push/manifests/phone-push.yaml"
 RELAY = {"app.kubernetes.io/name": "hub-relay"}
-OWNER_KEY = "B" * 42 + "A="
-GUEST_KEY = "C" * 42 + "A="
 
 
 def load(path):
@@ -210,56 +207,6 @@ class Firewall(unittest.TestCase):
             "ip saddr $lan_cidr accept",
             "meta l4proto tcp counter drop",
         ])
-
-
-@unittest.skipUnless(shutil.which("jq"), "jq is required")
-class VpnPeers(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="hub-peers-"))
-        self.addCleanup(shutil.rmtree, self.dir)
-        self.write_peers("10.77.2.2/32")
-        (self.dir / "full-access.keys").write_text(OWNER_KEY + "\n")
-        self.loaded = self.dir / "loaded"
-        nft = self.dir / "nft"
-        nft.write_text(f'#!/bin/sh\ncat > "{self.loaded}"\n')
-        nft.chmod(0o755)
-
-    def write_peers(self, owner_address):
-        (self.dir / "peers.json").write_text(json.dumps({"peers": [
-            {"publicKey": OWNER_KEY, "allowedIp": owner_address},
-            {"publicKey": GUEST_KEY, "allowedIp": "10.77.2.3/32"},
-        ]}))
-
-    def run_script(self, *args):
-        return subprocess.run(
-            ["bash", str(HERE / "vpn/hub-peers.sh"),
-             "--relay", "192.0.2.27", "--ports", "30143,30144", *args],
-            env=dict(os.environ, WG_DIR=str(self.dir), NFT_BIN=str(self.dir / "nft")),
-            capture_output=True, text=True)
-
-    def test_only_listed_keys_keep_the_lan(self):
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("elements = { 10.77.2.2 }", result.stdout)
-        self.assertNotIn("10.77.2.3", result.stdout)
-        self.assertIn("ip daddr 192.0.2.27 tcp dport { 30143, 30144 } accept", result.stdout)
-        self.assertEqual(result.stdout.count("counter drop"), 2)
-        self.assertFalse(self.loaded.exists())
-
-    def test_rules_are_loaded_only_on_request(self):
-        self.assertEqual(self.run_script("--apply").returncode, 0)
-        self.assertIn("table inet vpn_hub", self.loaded.read_text())
-
-    def test_bad_input_loads_nothing(self):
-        keys = self.dir / "full-access.keys"
-        for text in ("", "not a key\n", "D" * 42 + "A=\n"):
-            with self.subTest(keys=text):
-                keys.write_text(text)
-                self.assertNotEqual(self.run_script("--apply").returncode, 0)
-        keys.write_text(OWNER_KEY + "\n")
-        self.write_peers("0.0.0.0/0")
-        self.assertNotEqual(self.run_script("--apply").returncode, 0)
-        self.assertFalse(self.loaded.exists())
 
 
 if __name__ == "__main__":

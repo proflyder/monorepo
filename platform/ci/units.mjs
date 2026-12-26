@@ -1261,7 +1261,7 @@ export const config = {
     {
       id: "agent-hub-deploy",
       platform: "python",
-      title: "projects/home/kubernetes/agent-hub (relay manifests, firewall, VPN rules)",
+      title: "projects/home/kubernetes/agent-hub (relay manifests and firewall)",
       paths: ["projects/home/kubernetes/agent-hub/**"],
       python: {
         suites: ["projects/home/kubernetes/agent-hub"],

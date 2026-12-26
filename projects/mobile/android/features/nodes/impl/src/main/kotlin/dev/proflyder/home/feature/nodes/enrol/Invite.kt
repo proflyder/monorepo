@@ -4,6 +4,13 @@ import agenthub.protocol.Enrolment
 import dev.proflyder.home.core.hub.HubNode
 import dev.proflyder.home.core.hub.RelayAddress
 import dev.proflyder.home.feature.nodes.model.Hex
+import kotlin.time.Duration.Companion.minutes
+
+internal val INVITE_LIFETIME = 5.minutes
+
+internal fun groupedCode(code: String): String = code.chunked(CODE_GROUP).joinToString(" ")
+
+private const val CODE_GROUP = 4
 
 internal class Invite(
     val node: HubNode,

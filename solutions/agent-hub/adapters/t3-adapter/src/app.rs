@@ -21,7 +21,7 @@ use crate::clock::SystemClock;
 use crate::config::{Common, Config, RunMode};
 use crate::guard::{GuardSocket, SignalUplink, TaskLink};
 use crate::metrics::Metrics;
-use crate::signals::{Feed, SignalStore, ThreadCheck};
+use crate::signals::{Feed, Quiet, SignalStore, ThreadCheck};
 use crate::t3::{T3Client, Topic};
 use crate::tasks::{AllowList, TaskStore, Tasks};
 
@@ -36,7 +36,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let supervisor = Supervisor::new();
     match config.mode {
         RunMode::Signals { common } => {
-            signals(&supervisor, &common, pairing(&common)).await?;
+            signals(&supervisor, &common, pairing(&common), Quiet::default()).await?;
         }
         RunMode::Tasks { common, targets } => {
             let allowed = AllowList::read(&targets, ROOT)?;
@@ -64,6 +64,7 @@ pub async fn signals(
     supervisor: &Supervisor,
     common: &Common,
     pairing: impl PairingCodes,
+    quiet: Quiet,
 ) -> anyhow::Result<()> {
     let metrics = Metrics::new();
     let (t3, handle) = base(supervisor, common, pairing, Access::ReadOnly, &metrics).await?;
@@ -80,6 +81,7 @@ pub async fn signals(
             store: Arc::clone(&store),
             clock: Arc::clone(&clock),
             metrics: metrics.clone(),
+            quiet,
             check: Arc::clone(&check),
             queued: Arc::clone(&queued),
         };
@@ -99,6 +101,7 @@ pub async fn signals(
         store,
         clock,
         metrics,
+        quiet,
         check,
         queued,
     };

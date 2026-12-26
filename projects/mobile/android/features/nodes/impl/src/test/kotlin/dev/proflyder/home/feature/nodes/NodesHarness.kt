@@ -9,10 +9,14 @@ import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
 import dev.proflyder.home.feature.nodes.connector.ConnectionOwners
 import dev.proflyder.home.feature.nodes.connector.SessionKey
+import dev.proflyder.home.feature.nodes.connector.StockAppDoor
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.enrol.Enroller
+import dev.proflyder.home.feature.nodes.enrol.EnrolmentRun
 import dev.proflyder.home.feature.nodes.model.NodeRecord
 import dev.proflyder.home.feature.nodes.presentation.NodeServices
+import dev.proflyder.home.feature.nodes.tap.AccessQuiet
+import dev.proflyder.home.feature.nodes.tap.AccessRequests
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.time.Duration.Companion.seconds
@@ -43,8 +47,12 @@ internal class NodesHarness(vararg records: NodeRecord) {
     var owner: Int? = FakeStockApps.APP_UID
     val sessions = AccessSessions(hub, keys, ConnectionOwners { _, _ -> owner }, apps, hold, clock, logger, scope, Dispatchers.IO)
     val enroller = Enroller(hub, keys, store, logger, Dispatchers.IO)
-    val board = NodeBoard(store, gateway, keys, sessions, enroller, clock, scope, Dispatchers.IO)
-    val services = NodeServices(board, sessions, apps, keys, hold, clock)
+    val quiet = AccessQuiet(clock)
+    val door = StockAppDoor(sessions, apps, hold)
+    val board = NodeBoard(store, gateway, keys, sessions, enroller, quiet, clock, scope, Dispatchers.IO)
+    val requests = AccessRequests(clock)
+    val run = EnrolmentRun(enroller, scope)
+    val services = NodeServices(board, sessions, apps, keys, hold, clock, requests, door)
 
     suspend fun session(key: SessionKey, isReached: (AccessSession?) -> Boolean): AccessSession? = withContext(Dispatchers.IO) {
         withTimeout(LIMIT) { sessions.state.first { isReached(it[key]) }[key] }

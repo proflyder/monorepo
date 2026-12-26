@@ -5,6 +5,7 @@ import agenthub.proto.channel.v1.GrantAction
 import agenthub.proto.channel.v1.GrantStatement
 import agenthub.proto.channel.v1.Role
 import agenthub.proto.channel.v1.AuditAction
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.devicekey.DeviceSignatureFailure
 import dev.proflyder.home.core.devicekey.DeviceSignatureResult
@@ -17,6 +18,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.hub.Approval
@@ -27,22 +29,27 @@ import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.stopAndWait
 import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
 import java.security.Signature
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -55,6 +62,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class NodeViewModelTest {
     private val record = NodesHarness.localRecord()
+    private val key = SessionKey(record.id, T3_APP_ID)
     private val harness = NodesHarness(record)
     private val gateway = harness.gateway
     private val assistant = NodeClient(NodeFixtures.ASSISTANT_ID, "assistant", Role.ROLE_ASSISTANT, 0)
@@ -88,6 +96,141 @@ class NodeViewModelTest {
         viewModel.dispatch(NodeIntent.RenewAccess)
         state { gateway.orders.size == 2 }
         assertEquals(GrantAction.GRANT_ACTION_RENEW, gateway.orders.last().action)
+    }
+
+    @Test
+    fun aTappedQuestionOrdersTheDefaultTimeOnceThePageIsVisible() = runBlocking {
+        viewModel.dispatch(NodeIntent.ChooseTime(4 * HOUR))
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        assertTrue(gateway.orders.isEmpty())
+
+        viewModel.visibility.started()
+
+        state { gateway.orders.isNotEmpty() && it.isFree }
+        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, Role.ROLE_OWNER, T3_APP_ID, HOUR), gateway.orders.single())
+        assertEquals(null, harness.requests.waiting.value)
+    }
+
+    @Test
+    fun aTappedQuestionBringsTheOwnerBackOnceTheVpnCovers() = runBlocking {
+        harness.hold.acquired = VpnHoldState.STARTING
+        openFromTheQuestion()
+        assertNoEvent()
+
+        harness.hold.state.value = VpnHoldState.COVERED
+        val launch = event() as NodeEvent.Launch
+        assertEquals("launch.$T3_APP_ID", launch.intent.action)
+        assertEquals(Lifecycle.State.STARTED, launch.minState)
+
+        harness.hold.state.value = VpnHoldState.STARTING
+        harness.hold.state.value = VpnHoldState.COVERED
+        assertNoEvent()
+    }
+
+    @Test
+    fun aPageLeftInBetweenStartsNothing() = runBlocking {
+        harness.hold.acquired = VpnHoldState.STARTING
+        openFromTheQuestion()
+        viewModel.visibility.stopped()
+        viewModel.visibility.started()
+        harness.hold.state.value = VpnHoldState.COVERED
+
+        assertNoEvent()
+    }
+
+    @Test
+    fun theOwnerIsBroughtBackForTenSecondsAtMost() = runBlocking {
+        val main = UnconfinedTestDispatcher()
+        Dispatchers.setMain(main)
+        harness.hold.acquired = VpnHoldState.STARTING
+        openFromTheQuestion()
+        main.scheduler.advanceTimeBy(10.seconds)
+        main.scheduler.runCurrent()
+        harness.hold.state.value = VpnHoldState.COVERED
+
+        assertNoEvent()
+    }
+
+    @Test
+    fun aRefusedFingerprintStartsNothing() = runBlocking {
+        grantOpensAfterApproval(Approval.Cancelled)
+        harness.requests.put(key)
+        viewModel.visibility.started()
+        state { gateway.orders.isNotEmpty() && it.isFree }
+        harness.session(key) { it?.isListening == true }
+
+        assertNoEvent()
+    }
+
+    @Test
+    fun aGrantOpenedByHandAndAClosingInBetweenStartNothing() = runBlocking {
+        read()
+        viewModel.visibility.started()
+        grantOpensAfterApproval()
+        viewModel.dispatch(NodeIntent.OpenAccess)
+        state { it.canOpenApp && it.isFree }
+        assertNoEvent()
+
+        harness.hold.acquired = VpnHoldState.STARTING
+        gateway.reading = HubResult.Success(NodeFixtures.reading())
+        viewModel.dispatch(NodeIntent.CloseAccess)
+        state { it.session == null && it.isFree }
+        openFromTheQuestion()
+        gateway.reading = HubResult.Success(NodeFixtures.reading())
+        viewModel.dispatch(NodeIntent.CloseAccess)
+        state { it.session == null && it.isFree }
+        harness.hold.acquired = VpnHoldState.COVERED
+        viewModel.dispatch(NodeIntent.OpenAccess)
+        state { it.canOpenApp && it.isFree }
+        assertNoEvent()
+    }
+
+    private suspend fun openFromTheQuestion() {
+        grantOpensAfterApproval()
+        harness.requests.put(key)
+        if (!viewModel.visibility.visible.value) viewModel.visibility.started()
+        state { it.session?.isListening == true && it.isFree }
+    }
+
+    private fun grantOpensAfterApproval(answer: Approval = Approval.Accepted(NodeFixtures.grant())) {
+        gateway.approving = { _, _, _ -> HubResult.Success(answer).also { grantOpens() } }
+    }
+
+    private suspend fun assertNoEvent() = assertNull(withTimeoutOrNull(200) { viewModel.events.first() })
+
+    @Test
+    fun aTappedQuestionOrdersNothingWhenAccessIsOpenLockedOrUnreachable() = runBlocking {
+        viewModel.visibility.started()
+        listOf(
+            HubResult.Success(NodeFixtures.reading(grants = listOf(NodeFixtures.grant()))),
+            HubResult.Success(NodeFixtures.reading(isLocked = true)),
+            HubResult.Failed(HubFailure.UNREACHABLE),
+        ).forEach { assertAsksNothing(it) }
+    }
+
+    private suspend fun assertAsksNothing(reading: HubResult<NodeReading>) {
+        state { it.isFree }
+        gateway.reading = reading
+        val before = gateway.calls.size
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        state { harness.requests.waiting.value == null && gateway.calls.size > before && it.isFree }
+        assertTrue(gateway.orders.isEmpty())
+    }
+
+    @Test
+    fun anOldRequestAndOneForAnotherMachineOrderNothing() = runBlocking {
+        read()
+        harness.requests.put(SessionKey(NodeFixtures.nodeId(2), T3_APP_ID))
+        viewModel.visibility.started()
+        assertEquals(NodeFixtures.nodeId(2), harness.requests.waiting.value?.key?.nodeId)
+        viewModel.visibility.stopped()
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        harness.clock.advanceMillis(1.minutes.inWholeMilliseconds)
+        viewModel.visibility.started()
+
+        assertEquals(null, harness.requests.waiting.value)
+        assertTrue(viewModel.state.value.isFree)
+        assertTrue(gateway.orders.isEmpty())
     }
 
     @Test

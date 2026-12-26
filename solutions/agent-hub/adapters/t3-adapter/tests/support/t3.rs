@@ -26,6 +26,7 @@ pub struct FakeThread {
     pub status: &'static str,
     pub approval: bool,
     pub answer: String,
+    pub run_seconds: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -102,8 +103,21 @@ impl FakeT3 {
             status,
             approval,
             answer: format!("{CANARY} answer"),
+            run_seconds: None,
         });
         drop(world);
+    }
+
+    pub fn finish(&self, id: &str, run: &str, seconds: i64) {
+        self.put(id, "idle", false);
+        if let Some(thread) = self.world().threads.last_mut() {
+            thread.run_seconds = Some(seconds);
+        }
+        self.emit(
+            "thread.run_settled",
+            id,
+            &json!({ "outcome": "completed", "runId": run }),
+        );
     }
 
     pub fn emit(&self, topic: &str, thread: &str, extra: &Value) {
@@ -303,6 +317,7 @@ impl World {
             status: "running",
             approval: false,
             answer: format!("{CANARY} answer"),
+            run_seconds: None,
         });
         json!({ "threadId": id, "runId": "run-1", "status": "running" })
     }
@@ -341,7 +356,19 @@ impl World {
 
 impl FakeThread {
     fn page(&self) -> Value {
+        let ended = jiff::Timestamp::now();
+        let runs = self.run_seconds.map_or_else(
+            || json!([]),
+            |seconds| {
+                let started = ended - jiff::SignedDuration::from_secs(seconds);
+                json!([
+                    { "runId": "run-next", "ordinal": 3, "startedAt": null },
+                    { "runId": "run-1", "ordinal": 2, "startedAt": started.to_string() },
+                ])
+            },
+        );
         json!({
+            "recentRuns": runs,
             "thread": {
                 "threadId": self.id, "title": self.title, "status": self.status, "runCount": 1,
                 "pendingRequestCount": u8::from(self.approval), "updatedAt": TIME,

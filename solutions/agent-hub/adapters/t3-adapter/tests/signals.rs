@@ -1,10 +1,17 @@
 mod support;
 
+use std::time::Duration;
+
 use hub_protocol::common::SignalKind;
 use serde_json::json;
 use support::{Bench, CANARY};
 use t3_adapter::app;
+use t3_adapter::signals::Quiet;
 
+const QUICK: Quiet = Quiet {
+    shortest_turn: Duration::from_secs(30),
+    answered_within: Duration::from_millis(500),
+};
 const SETTLED: &str = "thread.run_settled";
 const NEEDS_INPUT: &str = "thread.needs_input";
 const RESOLVED: &str = "thread.input_resolved";
@@ -12,7 +19,7 @@ const RESOLVED: &str = "thread.input_resolved";
 async fn opened(bench: &Bench, count: usize) {
     let wait = async {
         while bench.t3.world().cursors.len() < count {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
     tokio::time::timeout(support::PATIENCE, wait)
@@ -23,7 +30,7 @@ async fn opened(bench: &Bench, count: usize) {
 #[tokio::test]
 async fn events_become_signals_without_content() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -84,7 +91,7 @@ async fn events_become_signals_without_content() {
 #[tokio::test]
 async fn an_approval_lost_in_a_restart_is_noticed() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -117,7 +124,7 @@ async fn an_approval_lost_in_a_restart_is_noticed() {
 #[tokio::test]
 async fn a_signal_without_an_acknowledgement_is_sent_again() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -135,7 +142,7 @@ async fn a_signal_without_an_acknowledgement_is_sent_again() {
 #[tokio::test]
 async fn a_rejected_token_is_replaced_and_the_streams_return() {
     let bench = Bench::new().await;
-    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
         .await
         .expect("start");
     opened(&bench, 3).await;
@@ -155,12 +162,12 @@ async fn a_rejected_token_is_replaced_and_the_streams_return() {
 async fn a_token_with_other_scopes_is_revoked_and_never_used() {
     let bench = Bench::new().await;
     bench.t3.world().granted = Some("orchestration:read orchestration:operate");
-    app::signals(&bench.supervisor, &bench.common(), bench.pairing())
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
         .await
         .expect("start");
     let wait = async {
         while bench.t3.world().revoked == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
     tokio::time::timeout(support::PATIENCE, wait)
@@ -170,4 +177,66 @@ async fn a_token_with_other_scopes_is_revoked_and_never_used() {
     assert!(bench.t3.world().tokens.is_empty());
     assert!(bench.t3.world().cursors.is_empty());
     assert!(!bench.state_dir().join("token.json").exists());
+}
+
+#[tokio::test]
+async fn a_short_turn_ends_in_silence_and_an_unknown_one_does_not() {
+    let bench = Bench::new().await;
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), QUICK)
+        .await
+        .expect("start");
+    opened(&bench, 3).await;
+    bench.t3.finish("t-short", "run-1", 5);
+    bench.t3.finish("t-long", "run-1", 31);
+    bench.t3.finish("t-unknown", "run-9", 5);
+    let mut guard = bench.guard.accept().await;
+    let mut references = Vec::new();
+    for _ in 0..2 {
+        let signal = guard.signal().await;
+        guard.acknowledge(&signal).await;
+        assert_eq!(
+            signal.kind.as_known(),
+            Some(SignalKind::SIGNAL_KIND_FINISHED)
+        );
+        references.push(signal.r#ref.clone());
+    }
+    assert_ne!(references[0], references[1]);
+    let silence = tokio::time::timeout(Duration::from_millis(500), guard.signal()).await;
+    assert!(silence.is_err());
+    bench.stop().await;
+    bench.assert_nowhere(&[CANARY]);
+}
+
+#[tokio::test]
+async fn an_approval_answered_in_time_is_never_reported() {
+    let bench = Bench::new().await;
+    let patient = Quiet {
+        answered_within: Duration::from_secs(5),
+        ..QUICK
+    };
+    app::signals(&bench.supervisor, &bench.common(), bench.pairing(), patient)
+        .await
+        .expect("start");
+    opened(&bench, 3).await;
+    let mut guard = bench.guard.accept().await;
+    let request = json!({ "requestId": "r-1", "kind": "approval" });
+    bench.t3.put("t-1", "running", true);
+    bench.t3.emit(NEEDS_INPUT, "t-1", &request);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bench.t3.put("t-1", "running", false);
+    bench.t3.emit(RESOLVED, "t-1", &request);
+    let first = guard.signal().await;
+    assert_eq!(
+        first.kind.as_known(),
+        Some(SignalKind::SIGNAL_KIND_RESOLVED)
+    );
+    guard.acknowledge(&first).await;
+    bench.stop().await;
+}
+
+#[test]
+fn the_times_are_thirty_and_fifteen_seconds() {
+    let quiet = Quiet::default();
+    assert_eq!(quiet.shortest_turn, Duration::from_secs(30));
+    assert_eq!(quiet.answered_within, Duration::from_secs(15));
 }
