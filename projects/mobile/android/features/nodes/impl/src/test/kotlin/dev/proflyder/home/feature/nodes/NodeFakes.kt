@@ -196,10 +196,11 @@ internal class FakeStockApps(var phoneApp: StockAppState = StockAppState.READY) 
 internal class FakeVpnHold : VpnHold {
     override val state = MutableStateFlow(VpnHoldState.RELEASED)
     val calls = CopyOnWriteArrayList<String>()
+    var acquired = VpnHoldState.COVERED
 
     override fun acquire() {
         calls += "acquire"
-        state.value = VpnHoldState.COVERED
+        state.value = acquired
     }
 
     override fun release() {

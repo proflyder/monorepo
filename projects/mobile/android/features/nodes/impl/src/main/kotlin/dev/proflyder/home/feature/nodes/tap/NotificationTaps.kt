@@ -4,6 +4,7 @@ import android.content.Intent
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppDoor
+import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.service.HomeLinks
 import dev.zacsweers.metro.Inject
 
@@ -17,7 +18,7 @@ internal class NotificationTaps(
     fun targets(tap: Intent): List<Intent> {
         val nodeId = TapIntents.nodeOf(tap) ?: return emptyList()
         if (tap.action == TapIntents.ACTION_ACCESS) ask(nodeId, tap)
-        val stockApp = if (tap.action == TapIntents.ACTION_AGENT) door.open(nodeId) else null
+        val stockApp = if (tap.action == TapIntents.ACTION_AGENT) door.open(SessionKey(nodeId, T3_APP_ID)) else null
         return listOfNotNull(stockApp, links.to(NodesRoutes.node(nodeId)))
     }
 

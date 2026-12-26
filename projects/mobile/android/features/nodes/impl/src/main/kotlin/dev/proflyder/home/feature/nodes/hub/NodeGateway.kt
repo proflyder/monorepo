@@ -33,6 +33,9 @@ internal sealed interface Approval {
     data class KeyFailed(val reason: DeviceSignatureFailure) : Approval
 }
 
+internal val HubResult<Approval>.isAccepted: Boolean
+    get() = this is HubResult.Success && value is Approval.Accepted
+
 internal interface NodeGateway {
     suspend fun read(record: NodeRecord): HubResult<NodeReading>
 

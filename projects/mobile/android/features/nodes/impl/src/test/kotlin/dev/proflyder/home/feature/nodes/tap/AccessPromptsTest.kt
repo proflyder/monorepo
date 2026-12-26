@@ -1,5 +1,7 @@
 package dev.proflyder.home.feature.nodes.tap
 
+import agenthub.proto.channel.v1.GrantAction
+import agenthub.proto.channel.v1.Role
 import android.app.Notification
 import android.app.NotificationManager
 import dev.proflyder.home.feature.nodes.NodeFixtures
@@ -8,6 +10,7 @@ import dev.proflyder.home.feature.nodes.NodesTestApplication
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
+import dev.proflyder.home.feature.nodes.model.GrantOrder
 import java.net.Socket
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +97,55 @@ class AccessPromptsTest {
 
         prompts.ask(key)
         assertEquals(0, shown.size())
+    }
+
+    @Test
+    fun everyWayTheOwnerClosesAccessKeepsTheQuestionAwayForTenMinutes() = runBlocking {
+        val board = harness.board
+        val own = GrantOrder(GrantAction.GRANT_ACTION_CLOSE, record.clientId, Role.ROLE_OWNER, T3_APP_ID)
+        listOf<suspend () -> Unit>(
+            { board.closeOwnAccess(record.id, T3_APP_ID) },
+            { board.closeAllOwnAccess() },
+            { board.lock(record.id) },
+            { board.lockAll() },
+            { board.approve(record.id, own) { error("not asked") } },
+        ).forEach { assertSilenceAfter(it) }
+    }
+
+    private suspend fun assertSilenceAfter(close: suspend () -> Unit) {
+        harness.sessions.follow(record, listOf(NodeFixtures.grant(Int.MAX_VALUE)))
+        close()
+        assertTrue(harness.sessions.state.value.isEmpty())
+        harness.clock.advanceMillis(10.minutes.inWholeMilliseconds - 1)
+        prompts.ask(key)
+        assertEquals(0, shown.size())
+        harness.clock.advanceMillis(1)
+        prompts.ask(key)
+        assertEquals(1, shown.size())
+        dismiss()
+        harness.clock.advanceMillis(10.minutes.inWholeMilliseconds)
+    }
+
+    @Test
+    fun theOwnerClosingStopsTheQuestionOfAReconnectingApp() = runBlocking {
+        prompts.start()
+        harness.sessions.follow(record, listOf(NodeFixtures.grant()))
+        harness.session(key) { it?.isListening == true }
+        harness.board.closeOwnAccess(record.id, T3_APP_ID)
+        repeat(5) { connect() }
+
+        assertEquals(0, shown.size())
+    }
+
+    @Test
+    fun accessThatEndsByItsDeadlineAsksAgain() = runBlocking {
+        prompts.start()
+        harness.sessions.keepAddresses(listOf(record))
+        harness.sessions.follow(record, listOf(NodeFixtures.grant(seconds = 1)))
+        harness.clock.advanceMillis(2_000)
+        harness.session(key) { it == null }
+
+        withTimeout(NodesHarness.LIMIT) { while (shown.size() == 0) connect() }
     }
 
     @Test

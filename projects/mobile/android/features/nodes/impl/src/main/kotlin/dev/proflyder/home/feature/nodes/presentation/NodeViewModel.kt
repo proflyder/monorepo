@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.GrantAction
 import agenthub.proto.channel.v1.Role
+import android.content.Intent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,9 +21,11 @@ import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.AccessSession
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
 import dev.proflyder.home.feature.nodes.connector.SessionKey
+import dev.proflyder.home.feature.nodes.connector.StockAppDoor
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.StockApps
 import dev.proflyder.home.feature.nodes.hub.Approval
+import dev.proflyder.home.feature.nodes.hub.isAccepted
 import dev.proflyder.home.feature.nodes.identity.NodeKeys
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.GrantOrder
@@ -38,11 +41,15 @@ import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Inject
 internal class NodeServices(
@@ -53,6 +60,7 @@ internal class NodeServices(
     val hold: VpnHold,
     val clock: Clock,
     val requests: AccessRequests,
+    val door: StockAppDoor,
 )
 
 internal class NodeViewModel(
@@ -62,6 +70,7 @@ internal class NodeViewModel(
     private val board = services.board
     private val signer = PromptSigner(services.keys, ::showPrompt) { emit(NodeEvent.DismissPrompt) }
     private var isLeaving = false
+    private var comeback: Job? = null
 
     init {
         combine(board.nodes.filterNotNull(), services.sessions.state, services.hold.state, ::show).launchIn(viewModelScope)
@@ -213,7 +222,15 @@ internal class NodeViewModel(
 
     private suspend fun openByDefault(node: NodeSnapshot, appId: String) {
         updateState { copy(node = node, tab = NodeTab.ACCESS, chosenApp = appId, seconds = GrantTimes.DEFAULT) }
-        ownOrder(GrantAction.GRANT_ACTION_OPEN)?.let { approve(it) }
+        val result = ownOrder(GrantAction.GRANT_ACTION_OPEN)?.let { approve(it) }
+        if (result?.isAccepted == true) comeback = viewModelScope.launch { comeBack(SessionKey(nodeId, appId)) }
+    }
+
+    private suspend fun comeBack(key: SessionKey) {
+        val outcome = withTimeoutOrNull(COMEBACK_LIMIT) {
+            combine(visibility.visible, services.door.openings(key), ::Comeback).first { it.isDecided }
+        }
+        outcome?.app?.takeIf { outcome.isVisible }?.let { emit(NodeEvent.Launch(it)) }
     }
 
     private fun orderOwn(action: GrantAction) {
@@ -250,10 +267,11 @@ internal class NodeViewModel(
 
     private fun order(work: NodeWork, order: GrantOrder) = whileWorking(work) { approve(order) }
 
-    private suspend fun approve(order: GrantOrder) {
-        val result = board.approve(nodeId, order, signer) ?: return
+    private suspend fun approve(order: GrantOrder): HubResult<Approval>? {
+        val result = board.approve(nodeId, order, signer) ?: return null
         report(result)
         if (currentState.tab == NodeTab.CLIENTS) loadClients()
+        return result
     }
 
     private fun report(result: HubResult<Approval>) {
@@ -281,6 +299,7 @@ internal class NodeViewModel(
 
     private fun whileWorking(work: NodeWork, block: suspend () -> Unit) {
         if (!currentState.isFree) return
+        comeback?.cancel()
         updateState { copy(work = work) }
         launch {
             block()
@@ -296,6 +315,14 @@ internal class NodeViewModel(
     private fun showPrompt(prompt: SignaturePrompt) = emit(NodeEvent.Sign(prompt))
 
     override fun onCleared() = signer.finish(DeviceSignatureResult.Cancelled)
+
+    private class Comeback(val isVisible: Boolean, val app: Intent?) {
+        val isDecided: Boolean get() = !isVisible || app != null
+    }
+
+    private companion object {
+        val COMEBACK_LIMIT = 10.seconds
+    }
 }
 
 internal fun keyFailureText(reason: DeviceSignatureFailure): Int = when (reason) {

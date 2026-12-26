@@ -4,6 +4,8 @@ import android.content.Intent
 import dev.proflyder.home.feature.vpn.VpnHold
 import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 
 @Inject
 internal class StockAppDoor(
@@ -11,9 +13,10 @@ internal class StockAppDoor(
     private val apps: StockApps,
     private val hold: VpnHold,
 ) {
-    fun open(nodeId: String): Intent? {
-        val session = sessions.state.value[SessionKey(nodeId, T3_APP_ID)]
-        val isOpen = session?.isListening == true && hold.state.value == VpnHoldState.COVERED
-        return if (isOpen && apps.state(T3_APP_ID) == StockAppState.READY) apps.launchIntent(T3_APP_ID) else null
+    fun open(key: SessionKey): Intent? {
+        val isOpen = sessions.state.value[key]?.isListening == true && hold.state.value == VpnHoldState.COVERED
+        return if (isOpen && apps.state(key.appId) == StockAppState.READY) apps.launchIntent(key.appId) else null
     }
+
+    fun openings(key: SessionKey): Flow<Intent?> = combine(sessions.state, hold.state) { _, _ -> open(key) }
 }

@@ -129,7 +129,7 @@ internal sealed interface NodeEvent {
     data class Failure(val problem: NodeProblem) : NodeEvent
     data class Message(val text: Int) : NodeEvent
     data class OpenRoute(val route: Route) : NodeEvent
-    data class Launch(val intent: Intent) : NodeEvent
+    data class Launch(val intent: Intent) : NodeEvent, DeliveredWhenStarted
     data class Copy(val address: String) : NodeEvent
     data object ConfirmStop : NodeEvent
     data object ConfirmForget : NodeEvent

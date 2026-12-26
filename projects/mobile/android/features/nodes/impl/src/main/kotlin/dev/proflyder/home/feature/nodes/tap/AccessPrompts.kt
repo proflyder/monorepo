@@ -3,7 +3,6 @@ package dev.proflyder.home.feature.nodes.tap
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
-import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.core.ui.NotificationPermission
 import dev.proflyder.home.feature.nodes.connector.AccessSessions
@@ -16,7 +15,6 @@ import dev.proflyder.home.feature.nodes.service.NodeNotifications
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -32,12 +30,11 @@ internal class AccessPrompts(
     private val apps: StockApps,
     private val notifications: NodeNotifications,
     private val permission: NotificationPermission,
-    private val clock: Clock,
+    private val quiet: AccessQuiet,
     private val scope: CoroutineScope,
 ) : AppStartable {
     private val manager by lazy { NotificationManagerCompat.from(context) }
     private val shown = mutableSetOf<String>()
-    private val quietUntil = mutableMapOf<String, Long>()
 
     override fun start() {
         scope.launch { sessions.knocks.collect(::ask) }
@@ -48,7 +45,7 @@ internal class AccessPrompts(
     @Synchronized
     fun answered(nodeId: String) {
         shown -= nodeId
-        quietUntil[nodeId] = clock.elapsedNanos() + QUIET.inWholeNanoseconds
+        quiet.begin(nodeId)
     }
 
     @SuppressLint("MissingPermission")
@@ -60,8 +57,7 @@ internal class AccessPrompts(
         manager.notify(key.nodeId, NOTIFICATION_ID, notifications.accessPrompt(key, record.name))
     }
 
-    private fun isSilenced(nodeId: String): Boolean =
-        nodeId in shown || clock.elapsedNanos() < (quietUntil[nodeId] ?: Long.MIN_VALUE)
+    private fun isSilenced(nodeId: String): Boolean = nodeId in shown || quiet.isOn(nodeId)
 
     private fun canOpen(key: SessionKey): Boolean =
         key !in sessions.state.value && permission.granted() && apps.state(key.appId) == StockAppState.READY
@@ -81,6 +77,5 @@ internal class AccessPrompts(
 
     companion object {
         const val NOTIFICATION_ID = 74
-        private val QUIET = 10.minutes
     }
 }

@@ -14,6 +14,7 @@ import dev.proflyder.home.feature.nodes.enrol.Enroller
 import dev.proflyder.home.feature.nodes.hub.Approval
 import dev.proflyder.home.feature.nodes.hub.ApprovalSigner
 import dev.proflyder.home.feature.nodes.hub.NodeGateway
+import dev.proflyder.home.feature.nodes.hub.isAccepted
 import dev.proflyder.home.feature.nodes.identity.NodeKeys
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import dev.proflyder.home.feature.nodes.model.HistorySlice
@@ -23,6 +24,7 @@ import dev.proflyder.home.feature.nodes.model.NodeGrant
 import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.model.NodeRecord
 import dev.proflyder.home.feature.nodes.model.problemOrNull
+import dev.proflyder.home.feature.nodes.tap.AccessQuiet
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
@@ -54,6 +56,7 @@ internal class NodeBoard(
     private val keys: NodeKeys,
     private val sessions: AccessSessions,
     private val enroller: Enroller,
+    private val quiet: AccessQuiet,
     private val clock: Clock,
     private val scope: CoroutineScope,
     @IoDispatcher private val io: CoroutineDispatcher,
@@ -93,8 +96,7 @@ internal class NodeBoard(
     suspend fun approve(nodeId: String, order: GrantOrder, signer: ApprovalSigner): HubResult<Approval>? {
         val record = record(nodeId) ?: return null
         val result = gateway.approve(record, order, signer)
-        val isAccepted = result is HubResult.Success && result.value is Approval.Accepted
-        if (isAccepted) return result.also { settle(record, order) }
+        if (result.isAccepted) return result.also { settle(record, order) }
         refresh(nodeId)
         return result
     }
@@ -102,6 +104,7 @@ internal class NodeBoard(
     suspend fun closeOwnAccess(nodeId: String, appId: String): Boolean {
         val key = SessionKey(nodeId, appId)
         closing.update { it + key }
+        quiet.begin(nodeId)
         sessions.end(key)
         refresh(nodeId)
         return key !in closing.value
@@ -112,6 +115,7 @@ internal class NodeBoard(
     }
 
     suspend fun lock(nodeId: String): HubResult<Unit>? {
+        quiet.begin(nodeId)
         sessions.endNode(nodeId)
         return inTurn(nodeId) {
             record(nodeId)?.let { gateway.lock(it) }.also { read(nodeId) }
@@ -140,6 +144,7 @@ internal class NodeBoard(
     private suspend fun settle(record: NodeRecord, order: GrantOrder) {
         val isOwn = order.targetClientId == record.clientId
         if (isOwn) closing.update { it - SessionKey(record.id, order.appId) }
+        if (isOwn && order.action == GrantAction.GRANT_ACTION_CLOSE) quiet.begin(record.id)
         if (isOwn && order.action == GrantAction.GRANT_ACTION_REVOKE_CLIENT) forget(record.id) else refresh(record.id)
     }
 

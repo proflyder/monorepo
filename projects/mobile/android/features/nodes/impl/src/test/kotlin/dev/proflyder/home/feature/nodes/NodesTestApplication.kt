@@ -15,7 +15,6 @@ import dev.proflyder.home.core.theme.NotificationAccent
 import dev.proflyder.home.core.theme.R
 import dev.proflyder.home.core.ui.NotificationPermission
 import dev.proflyder.home.core.ui.ViewModelFactoryProvider
-import dev.proflyder.home.feature.nodes.connector.StockAppDoor
 import dev.proflyder.home.feature.nodes.service.EnrolmentService
 import dev.proflyder.home.feature.nodes.service.HomeLinks
 import dev.proflyder.home.feature.nodes.service.NodeAccessService
@@ -41,10 +40,10 @@ class NodesTestApplication : Application(), ViewModelFactoryProvider, AppGraphHo
         override fun granted(): Boolean = isAllowed
     }
     internal val prompts by lazy {
-        AccessPrompts(this, harness.sessions, harness.store, harness.apps, notifications, permission, harness.clock, promptScope)
+        AccessPrompts(this, harness.sessions, harness.store, harness.apps, notifications, permission, harness.quiet, promptScope)
     }
     internal val taps by lazy {
-        NotificationTaps(StockAppDoor(harness.sessions, harness.apps, harness.hold), prompts, harness.requests, links)
+        NotificationTaps(harness.door, prompts, harness.requests, links)
     }
 
     override val viewModelFactory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {

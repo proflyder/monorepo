@@ -1073,6 +1073,10 @@ loopback connector and the screens.
   away when access opens. A tap opens the page and starts the fingerprint prompt for
   the default duration; the request is valid for one minute and one use, and is
   dropped if the machine is offline, locked or already open.
+- Closing by the owner (*Close access*, *Stop all*) counts as a dismissal, otherwise the
+  stock app reconnects and the question appears at once. An end by deadline does not.
+- After access opened from the question, the stock app starts once, if the machine page
+  stays visible and the address and the VPN are ready within 10 seconds.
 - When the app side of a stream ends, the TLS socket is aborted without
   `close_notify`; the guard sees a reset, which is expected.
 
