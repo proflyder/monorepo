@@ -1,12 +1,13 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 
 use super::archive::{Hashing, Kind, unpack, visit};
-use super::components::{self, Component};
-use super::{Manifest, PROGRAMS, supply, version_of};
+use super::components::{self, Component, chosen};
+use super::{Manifest, contents, supply, version_of};
+use crate::agent::Agent;
 use crate::layout::{INCOMING, Root, VERSIONS};
 use crate::provenance::Provenance;
 use crate::system::remove_if_present;
@@ -71,16 +72,54 @@ pub fn stage(
     source: &Source<'_>,
     downloads: &Path,
     provenance: &dyn Provenance,
+    agents: &[Agent],
 ) -> anyhow::Result<Version> {
     let version = source.version()?;
+    with_tree(root, source, downloads, provenance, agents, |tree| {
+        let versions = root.path(VERSIONS);
+        std::fs::create_dir_all(&versions)?;
+        let target = versions.join(version.to_string());
+        if target.exists() {
+            bail!("version {version} is already on this node");
+        }
+        std::fs::rename(tree, &target).context("cannot place the new version")
+    })?;
+    Ok(version)
+}
+
+pub fn complete(
+    root: &Root,
+    source: &Source<'_>,
+    downloads: &Path,
+    provenance: &dyn Provenance,
+    agents: &[Agent],
+) -> anyhow::Result<()> {
+    let installed = root.path(VERSIONS).join(source.version()?.to_string());
+    with_tree(root, source, downloads, provenance, agents, |tree| {
+        for path in contents::lacking(&installed, agents)? {
+            std::fs::rename(tree.join(&path), installed.join(&path))
+                .with_context(|| format!("cannot place {path}"))?;
+        }
+        Ok(())
+    })
+}
+
+fn with_tree(
+    root: &Root,
+    source: &Source<'_>,
+    downloads: &Path,
+    provenance: &dyn Provenance,
+    agents: &[Agent],
+    place: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let incoming = root.path(INCOMING);
     remove_if_present(&incoming)?;
     create_private(&incoming)?;
-    let staged = stage_in(root, source, downloads, provenance, version, &incoming);
+    let placed =
+        build_tree(source, downloads, provenance, agents, &incoming).and_then(|tree| place(&tree));
     let removed = remove_if_present(&incoming);
-    staged?;
-    removed?;
-    Ok(version)
+    placed?;
+    Ok(removed?)
 }
 
 fn create_private(path: &Path) -> std::io::Result<()> {
@@ -89,14 +128,14 @@ fn create_private(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
-fn stage_in(
-    root: &Root,
+fn build_tree(
     source: &Source<'_>,
     downloads: &Path,
     provenance: &dyn Provenance,
-    version: Version,
+    agents: &[Agent],
     incoming: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<PathBuf> {
+    let version = source.version()?;
     let mut copy = File::options()
         .read(true)
         .write(true)
@@ -112,17 +151,16 @@ fn stage_in(
     let tree = incoming.join("tree");
     std::fs::create_dir(&tree)?;
     unpack(&copy, &tree)?;
-    supply::add(&manifest(&tree, version)?.components, downloads, &tree)?;
-    check_tree(&tree)?;
+    let manifest = contents::manifest(&tree)?;
+    ensure!(
+        manifest.version == version,
+        "the manifest is for version {}",
+        manifest.version
+    );
+    supply::add(chosen(&manifest.components, agents), downloads, &tree)?;
+    contents::check(&tree, agents)?;
     set_traversable(&tree)?;
-
-    let versions = root.path(VERSIONS);
-    std::fs::create_dir_all(&versions)?;
-    let target = versions.join(version.to_string());
-    if target.exists() {
-        bail!("version {version} is already on this node");
-    }
-    std::fs::rename(&tree, &target).context("cannot place the new version")
+    Ok(tree)
 }
 
 fn set_traversable(path: &Path) -> std::io::Result<()> {
@@ -131,31 +169,8 @@ fn set_traversable(path: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
-fn manifest(tree: &Path, version: Version) -> anyhow::Result<Manifest> {
-    let text = std::fs::read(tree.join("manifest.json")).context("the bundle has no manifest")?;
-    let manifest: Manifest =
-        serde_json::from_slice(&text).context("the manifest does not parse")?;
-    ensure!(
-        manifest.version == version,
-        "the manifest is for version {}",
-        manifest.version
-    );
-    components::check(&manifest.components)?;
-    Ok(manifest)
-}
-
-fn check_tree(tree: &Path) -> anyhow::Result<()> {
-    let programs = PROGRAMS.iter().map(|program| format!("bin/{program}"));
-    for path in programs.chain(["bin/claude", "bin/codex", "t3/t3"].map(str::to_owned)) {
-        ensure!(tree.join(&path).is_file(), "the bundle has no {path}");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::PathBuf;
-
     use super::super::pack::tests::Workshop;
     use super::*;
 
@@ -203,12 +218,62 @@ pub(crate) mod tests {
         assert!(verify(&source, &provenance).is_ok());
         assert_eq!(listed(&bundle).expect("list"), workshop.components);
         let downloads = workshop.downloads();
-        stage(&root, &source, &downloads, &provenance).expect("stage");
+        stage(&root, &source, &downloads, &provenance, &Agent::ALL).expect("stage");
         assert!(root.path("/opt/node/versions/0.1.2/t3/t3").is_file());
         let claude = root.path("/opt/node/versions/0.1.2/bin/claude");
         assert_eq!(std::fs::read(claude).expect("read"), b"claude");
         assert!(!root.path(INCOMING).exists());
-        assert!(stage(&root, &source, &downloads, &provenance).is_err());
+        assert!(stage(&root, &source, &downloads, &provenance, &Agent::ALL).is_err());
+    }
+
+    #[test]
+    fn only_chosen_agents_are_demanded_and_stored() {
+        let workshop = Workshop::new();
+        let bundle = workshop.pack("0.1.2").expect("pack");
+        let attestation = signed(&bundle);
+        let source = Source {
+            bundle: &bundle,
+            attestation: &attestation,
+        };
+        let downloads = workshop.downloads();
+        let provenance = FakeProvenance { accepts: true };
+        let bin = "/opt/node/versions/0.1.2/bin";
+        for (agents, unused, stored) in [
+            (
+                [Agent::Codex],
+                &["claude"][..],
+                &["codex", "codex-code-mode-host"][..],
+            ),
+            (
+                [Agent::Claude],
+                &["codex", "codexcodemodehost"],
+                &["claude"],
+            ),
+        ] {
+            let (_directory, root) = node();
+            let hidden = tempfile::tempdir().expect("directory");
+            for name in unused {
+                std::fs::rename(downloads.join(name), hidden.path().join(name)).expect("hide");
+            }
+            stage(&root, &source, &downloads, &provenance, &agents).expect("stage");
+            for name in unused {
+                std::fs::rename(hidden.path().join(name), downloads.join(name)).expect("return");
+            }
+            let mut programs: Vec<_> = std::fs::read_dir(root.path(bin))
+                .expect("list")
+                .map(|entry| {
+                    entry
+                        .expect("entry")
+                        .file_name()
+                        .into_string()
+                        .expect("name")
+                })
+                .filter(|name| name.starts_with("claude") || name.starts_with("codex"))
+                .collect();
+            programs.sort();
+            assert_eq!(programs, stored);
+            assert_eq!(listed(&bundle).expect("list"), workshop.components);
+        }
     }
 
     #[test]
@@ -223,7 +288,8 @@ pub(crate) mod tests {
                 bundle,
                 attestation: &attestation,
             };
-            assert!(stage(&root, &source, &downloads, &FakeProvenance { accepts }).is_err());
+            let provenance = FakeProvenance { accepts };
+            assert!(stage(&root, &source, &downloads, &provenance, &Agent::ALL).is_err());
             assert!(
                 !root.path("/opt/node").exists() || {
                     std::fs::read_dir(root.path(VERSIONS))

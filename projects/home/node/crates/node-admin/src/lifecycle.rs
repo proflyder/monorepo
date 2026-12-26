@@ -1,10 +1,12 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 
 use crate::activation::{shared_units, written};
+use crate::agent::Agent;
 use crate::agents::Agents;
-use crate::bundle::stage::{Source, stage};
+use crate::bundle::contents;
+use crate::bundle::stage::{Source, complete, stage};
 use crate::config::NodeConfig;
 use crate::health::Health;
 use crate::instance::Instance;
@@ -39,18 +41,22 @@ impl Lifecycle<'_> {
             installed_version(self.root)?.is_none(),
             "a version is already installed: use update"
         );
-        NodeConfig::load(&self.root.path(CONFIG))?;
-        let version = stage(self.root, source, downloads, provenance)?;
+        let agents = self.config()?.agents;
+        let version = stage(self.root, source, downloads, provenance, &agents)?;
         State::default().save(self.root)?;
         self.switch(version)?;
         Ok((version, self.apply()?))
     }
 
     pub fn apply(&self) -> anyhow::Result<String> {
+        let agents = self.usable_config()?.agents;
+        let installed = self.root.path(CURRENT);
+        contents::require_installed(&installed, &agents)?;
         let created = self.activate()?;
         self.stop()?;
         self.start()?;
         self.health.check(&State::load(self.root)?.enabled())?;
+        contents::remove_others(&installed, &agents)?;
         Ok(created)
     }
 
@@ -63,14 +69,19 @@ impl Lifecycle<'_> {
     ) -> anyhow::Result<Version> {
         let current = self.current()?;
         let wanted = source.version()?;
-        ensure!(wanted != current, "version {current} is already installed");
+        let agents = self.usable_config()?.agents;
+        if wanted == current {
+            self.complete(source, downloads, provenance, options, &agents)?;
+            return Ok(current);
+        }
         ensure!(
             wanted > current || options.allow_downgrade,
             "version {wanted} is older than {current}"
         );
+        contents::require_installed(&self.root.path(CURRENT), &agents)?;
         self.refuse_running_agents(options.force)?;
         let state = State::load(self.root)?;
-        stage(self.root, source, downloads, provenance)?;
+        stage(self.root, source, downloads, provenance, &agents)?;
 
         let copied = self.stop().and_then(|()| self.databases("backup", current));
         if let Err(error) = copied {
@@ -99,6 +110,13 @@ impl Lifecycle<'_> {
             self.version_exists(previous),
             "version {previous} is no longer on this node"
         );
+        let missing =
+            contents::lacking(&self.version_path(previous), &self.usable_config()?.agents)?;
+        ensure!(
+            missing.is_empty(),
+            "version {previous} has no {}: take the agent out of `agents` in node.json to return to it",
+            missing.join(", ")
+        );
         self.refuse_running_agents(force)?;
         self.return_to(
             previous,
@@ -112,7 +130,9 @@ impl Lifecycle<'_> {
 
     pub fn set_assistant(&self, enabled: bool) -> anyhow::Result<()> {
         if enabled {
-            NodeConfig::load(&self.root.path(CONFIG))?.allow_assistant()?;
+            let config = self.config()?;
+            config.allow_assistant()?;
+            contents::require_installed(&self.root.path(CURRENT), &config.agents)?;
         }
         let mut state = State::load(self.root)?;
         state.assistant_enabled = enabled;
@@ -152,6 +172,38 @@ impl Lifecycle<'_> {
             0 => Ok(()),
             count => bail!("{count} agents are running: wait for them or use --force"),
         }
+    }
+
+    fn config(&self) -> anyhow::Result<NodeConfig> {
+        NodeConfig::load(&self.root.path(CONFIG))
+    }
+
+    fn usable_config(&self) -> anyhow::Result<NodeConfig> {
+        let config = self.config()?;
+        if State::load(self.root)?.assistant_enabled {
+            config.allow_assistant()?;
+        }
+        Ok(config)
+    }
+
+    fn complete(
+        &self,
+        source: &Source<'_>,
+        downloads: &Path,
+        provenance: &dyn Provenance,
+        options: UpdateOptions,
+        agents: &[Agent],
+    ) -> anyhow::Result<()> {
+        ensure!(
+            !contents::lacking(&self.root.path(CURRENT), agents)?.is_empty(),
+            "this version is already installed"
+        );
+        ensure!(!options.drill, "a drill needs a bundle of another version");
+        self.refuse_running_agents(options.force)?;
+        complete(self.root, source, downloads, provenance, agents)?;
+        self.apply()
+            .context("the missing programs are in place, but the configuration was not applied")?;
+        Ok(())
     }
 
     fn try_out(
@@ -200,7 +252,7 @@ impl Lifecycle<'_> {
     }
 
     fn start(&self) -> anyhow::Result<()> {
-        let config = NodeConfig::load(&self.root.path(CONFIG))?;
+        let config = self.config()?;
         self.system
             .run("systemctl", &["restart", "node-firewall.service"])?;
         let targets: Vec<_> = State::load(self.root)?
@@ -257,11 +309,15 @@ impl Lifecycle<'_> {
     }
 
     fn version_exists(&self, version: Version) -> bool {
-        self.root.path(&format!("{VERSIONS}/{version}")).is_dir()
+        self.version_path(version).is_dir()
+    }
+
+    fn version_path(&self, version: Version) -> PathBuf {
+        self.root.path(&format!("{VERSIONS}/{version}"))
     }
 
     fn remove_version(&self, version: Version) -> anyhow::Result<()> {
-        remove_if_present(&self.root.path(&format!("{VERSIONS}/{version}")))
+        remove_if_present(&self.version_path(version))
             .with_context(|| format!("cannot remove version {version}"))
     }
 
@@ -282,7 +338,6 @@ impl Lifecycle<'_> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::bundle::pack::tests::Workshop;
@@ -414,6 +469,18 @@ mod tests {
             let mut config: serde_json::Value = serde_json::from_slice(EXAMPLE).expect("config");
             config["assistant"]["targets"] = serde_json::json!({"home": {}});
             std::fs::write(self.root.path(CONFIG), config.to_string()).expect("write");
+        }
+
+        fn choose(&self, agents: &[&str]) {
+            let mut config: serde_json::Value = serde_json::from_slice(EXAMPLE).expect("config");
+            config["agents"] = agents.into();
+            std::fs::write(self.root.path(CONFIG), config.to_string()).expect("write");
+        }
+
+        fn has(&self, version: &str, program: &str) -> bool {
+            self.root
+                .path(&format!("{VERSIONS}/{version}/bin/{program}"))
+                .exists()
         }
 
         fn current(&self) -> String {
@@ -604,6 +671,101 @@ mod tests {
             let state = State::load(&node.root).expect("state");
             assert!(!state.assistant_enabled);
         }
+    }
+
+    #[test]
+    fn an_agent_that_is_no_longer_chosen_is_removed_after_the_check() {
+        let node = Node::installed("0.1.0");
+        node.choose(&["codex"]);
+        *node.health.failures.borrow_mut() = 1;
+        assert!(node.lifecycle().apply().is_err());
+        assert!(node.has("0.1.0", "claude"));
+        node.lifecycle().apply().expect("apply");
+        assert!(!node.has("0.1.0", "claude"));
+        assert!(node.has("0.1.0", "codex") && node.has("0.1.0", "codex-code-mode-host"));
+    }
+
+    #[test]
+    fn an_added_agent_needs_its_programs_before_it_is_applied() {
+        let node = Node::installed("0.1.0");
+        node.choose(&["codex"]);
+        node.lifecycle().apply().expect("apply");
+        node.choose(&["claude", "codex"]);
+        node.system.calls.borrow_mut().clear();
+        let refused = |result: anyhow::Result<String>| {
+            let error = result.expect_err("incomplete").to_string();
+            assert!(
+                error.contains("no bin/claude") && error.contains("node-admin update"),
+                "{error}"
+            );
+            assert!(node.system.calls.borrow().is_empty());
+        };
+        refused(node.lifecycle().apply());
+        refused(
+            node.update("0.1.1", UpdateOptions::default())
+                .map(|_| String::new()),
+        );
+        let drill = UpdateOptions {
+            drill: true,
+            ..UpdateOptions::default()
+        };
+        assert!(node.update("0.1.0", drill).is_err());
+        assert!(
+            node.update_signed("0.1.0", UpdateOptions::default(), false)
+                .is_err()
+        );
+        assert!(!node.has("0.1.0", "claude"));
+        node.update("0.1.0", UpdateOptions::default())
+            .expect("complete");
+        assert!(node.has("0.1.0", "claude"));
+        assert!(node.system.called("node-admin activate"));
+        assert!(!node.system.called("database"));
+        assert_eq!(node.versions(), ["0.1.0"]);
+        assert!(node.update("0.1.0", UpdateOptions::default()).is_err());
+    }
+
+    #[test]
+    fn an_enabled_assistant_without_its_agent_stops_nothing() {
+        let node = Node::installed("0.1.0");
+        node.update("0.1.1", UpdateOptions::default())
+            .expect("update");
+        node.allow_assistant();
+        node.lifecycle().set_assistant(true).expect("enable");
+        node.choose(&["codex"]);
+        node.system.calls.borrow_mut().clear();
+        for result in [
+            node.lifecycle().apply().map(|_| ()),
+            node.update("0.1.2", UpdateOptions::default()).map(|_| ()),
+            node.lifecycle().rollback(false).map(|_| ()),
+        ] {
+            let error = result.expect_err("no agent").to_string();
+            assert!(error.contains("node-admin assistant disable"), "{error}");
+        }
+        assert!(node.system.calls.borrow().is_empty());
+        node.lifecycle().set_assistant(false).expect("disable");
+        node.lifecycle().apply().expect("apply");
+    }
+
+    #[test]
+    fn a_return_to_a_version_without_a_chosen_agent_stops_nothing() {
+        let node = Node::installed("0.1.0");
+        node.choose(&["codex"]);
+        node.lifecycle().apply().expect("apply");
+        node.update("0.1.1", UpdateOptions::default())
+            .expect("update");
+        node.choose(&["claude", "codex"]);
+        node.update("0.1.1", UpdateOptions::default())
+            .expect("complete");
+        node.system.calls.borrow_mut().clear();
+        let error = node.lifecycle().rollback(false).expect_err("incomplete");
+        assert!(
+            error.to_string().contains("0.1.0 has no bin/claude"),
+            "{error}"
+        );
+        assert!(node.system.calls.borrow().is_empty());
+        node.choose(&["codex"]);
+        node.lifecycle().rollback(false).expect("rollback");
+        assert_eq!(node.current(), "0.1.0");
     }
 
     #[test]

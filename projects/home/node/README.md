@@ -32,8 +32,10 @@ a node may be used.
   namespaces because the Codex sandbox and Chromium need them. It also has no
   `RestrictSUIDSGID`: systemd then blocks `openat2`, and the Codex sandbox does not
   start. `NoNewPrivileges` still makes setuid files useless there.
-- Policies and Claude managed settings belong to root. `/etc/t3code/policy.json`
-  on the host is the strict one, so a T3 started by hand gets the assistant limits.
+- Policies, Claude managed settings and Codex settings belong to root.
+  `/etc/t3code/policy.json` on the host is the strict one, so a T3 started by hand
+  gets the assistant limits. T3 refuses an empty list of drivers, so on a node
+  without Claude this file names the chosen agents and keeps the other limits.
 - `node-admin run --instance <i> -- <command>` copies the restrictions from the
   installed T3 unit. The self-check uses it, so it tests what T3 really has.
 
@@ -99,11 +101,39 @@ this folder and, with `RELEASE_VERSION` set, packs the bundle.
 bare wildcards and addresses in host lists are refused. After a change run
 `node-admin apply`, which restarts the services.
 
+`agents` lists the agent programs of the node: `claude`, `codex` or both. T3 offers
+only these, and the programs and settings of the others are not on the node. Without
+the key a node has both, as in version 0.1.54. That version refuses the key, and an
+update from it with the key set fails halfway with the services stopped. Set the key
+after that update, and remove it before a return to 0.1.54.
+
+| Agent | Components | Hosts it needs in `owner.hosts` | Sign-in |
+|---|---|---|---|
+| `claude` | `claude` | `api.anthropic.com`, `platform.claude.com` | token in `owner.env` |
+| `codex` | `codex`, `codexcodemodehost` | `api.openai.com`, `auth.openai.com`, `chatgpt.com` | `codex login` |
+
+The other hosts in the example serve Git and package registries. `node-admin` does
+not compare the lists: remove the hosts of an agent you do not use.
+
+To take an agent away, change `agents` and run `node-admin apply`. After the health
+check it deletes the programs of that agent from the installed version. The previous
+version stays whole for a rollback until the next update removes it. Remove its
+token or session yourself.
+
+To add one, change `agents`, download what `node-admin downloads` lists for the
+bundle of the installed version and run `update` with that bundle. It adds the
+missing programs and applies the configuration; the version and the databases stay.
+Before that `apply` and an update to another version refuse and change nothing.
+
+The assistant may run only Claude, so `assistant enable` refuses on a node without it.
+
 `private_probe_host` is a public name you control that resolves to a private
 address. It is added to the proxy lists so that the self-check can prove the
 refusal comes from the address and not from the list.
 
-`components.json` pins T3, Claude Code and Codex by URL and SHA-256. Upstream
+`components.json` pins T3, Claude Code, Codex and its helper by URL and SHA-256.
+Codex runs no command without `codex-code-mode-host`, a separate file of the same
+release; both must have one version. Upstream
 publishes no attestation for the T3 archive: our signature proves what we pinned,
 not that upstream is clean. For an update take the digest from the vendor's release
 page or manifest.
@@ -111,7 +141,8 @@ page or manifest.
 The bundle holds our programs and this list, not the components themselves. The
 repository and its packages are public, and Claude Code and the Cursor SDK inside the
 T3 archive may not be passed on. `install` and `update` take the files from
-`--downloads` and check each one against the digest in the signed list.
+`--downloads` and check each one against the digest in the signed list. The list is
+always complete; a node takes only the components of its agents.
 
 ## Release
 
@@ -122,14 +153,16 @@ of `deploy-services.yml` builds it again. Nothing installs it by itself.
 
 ## Install
 
-1. In `node.json`, fill in resolvers, repositories and the relay: `relay_address`
-   is an IPv4 address and port, because the guard has no DNS; `relay_key` is the
-   output of `hub-relay key show`; `client_relay_address` goes into invites.
+1. In `node.json`, choose `agents` and fill in resolvers, repositories and the
+   relay: `relay_address` is an IPv4 address and port, because the guard has no DNS;
+   `relay_key` is the output of `hub-relay key show`; `client_relay_address` goes into
+   invites.
 2. Create `/etc/node/credentials` as `root`, 0700, files 0600. All of these are
    made for this node; do not copy an existing login.
-   - Claude: run `claude setup-token` on your own machine and put
+   - Claude, only when chosen: run `claude setup-token` on your own machine and put
      `CLAUDE_CODE_OAUTH_TOKEN=...` into `owner.env`. For the assistant make a
      second token for `assistant.env`. A token lives one year.
+   - Codex, only when chosen: no file here; it signs in after the install.
    - GitHub App: create a private App with *Contents: write*, *Pull requests:
      write* and *Metadata: read*, without *Workflows* and *Administration*. Before
      you install it, add a branch rule that keeps it from merging to the deploy
@@ -139,8 +172,8 @@ of `deploy-services.yml` builds it again. Nothing installs it by itself.
 3. Get the release with `oras pull ghcr.io/proflyder/node-bundle:<version>` and copy
    `node-bundle-<version>.tar.gz` and its attestation to the node. For the first
    install also copy `node-admin`, checked as below; later ones use the installed one.
-4. Download the components: `node-admin downloads` prints a name and an address per
-   line, and each file is saved under its name.
+4. Download the components: `node-admin downloads` reads `agents` from `node.json`
+   on this node and prints a name and an address per line, and each file is saved under its name.
 
 The first `node-admin` cannot check itself. Do it on another machine before the
 program starts anywhere, with `gh` logged in:
@@ -166,9 +199,11 @@ done
 node-admin install --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json --downloads downloads
 runuser -u node-guard -- /opt/node/current/bin/hub-guard join --state-dir /var/lib/node-guard
 systemctl restart node-guard.service
-node-admin run --instance owner -- codex login --device-auth
 node-admin self-check --bundle node-bundle-0.1.1.tar.gz --attestation node-bundle-0.1.1.json
 ```
+
+With Codex, sign in once: `node-admin run --instance owner -- codex login
+--device-auth`. The self-check does not need the sign-in.
 
 `install` prints the node identifier. `join` reads the token of `hub-relay token
 create` from standard input: paste it there, never into an argument, a file or
@@ -196,7 +231,7 @@ Fill in `assistant.targets` first.
 
 | Command | What happens |
 |---|---|
-| `update` | refuses while `claude` or `codex` runs (`--force`) and for an older version (`--allow-downgrade`); stops the apps, copies the T3 databases, switches the version, checks health; on failure restores version and databases |
+| `update` | with the bundle of the installed version only adds missing programs, see [Configuration](#configuration); otherwise refuses while `claude` or `codex` runs (`--force`) and for an older version (`--allow-downgrade`); stops the apps, copies the T3 databases, switches the version, checks health; on failure restores version and databases |
 | `update --drill` | the same with a failure on purpose after the health check; must end on the old version |
 | `rollback --discard-newer-history` | returns to the previous version and its database copy; conversations since the update are lost; works once |
 | `uninstall --yes` | removes accounts, units, rules, tokens and T3 history; projects stay under `/srv/node/<i>/projects`, owned by `root`; `--purge` removes them too |
@@ -206,8 +241,8 @@ Nothing starts an update by itself, and neither the relay nor a client can. The
 current and the previous version stay on disk. The database copy runs as the app
 account, so a link planted by an agent cannot make root read or write elsewhere.
 
-After an uninstall revoke by hand: the Claude tokens, the Codex session, the
-GitHub App key, and the enrolment of the node at the relay and the clients.
+After an uninstall revoke by hand what the node had: the Claude tokens, the Codex
+session, the GitHub App key, and the enrolment of the node at the relay and the clients.
 
 ## Acceptance
 
@@ -233,6 +268,12 @@ non-zero on any `FAIL`. It cannot do these:
 - An unpacked archive may hold only plain files and directories. The bundle is
   copied to a root-only directory before it is hashed, so it cannot change between
   the check and the unpacking.
+- The agent of a component is in the code (`agent.rs`), not in `components.json`. The
+  installed `node-admin` reads the list of the next bundle, and 0.1.54 refuses an
+  unknown field and a hyphen in a name. A component nobody claims goes to every node.
+- The self-check starts `codex-code-mode-host` with an empty input. The helper serves
+  one connection on standard input and ends with code 0 when it closes, without a
+  login or the network.
 - `user@<uid>.service` is masked for the app accounts: a user manager would run
   outside the restrictions of the unit.
 - The egress proxy and the token service log refusals to the journal and have no

@@ -158,6 +158,14 @@ pub(crate) mod tests {
                         into: "bin/codex".to_owned(),
                     },
                 ),
+                (
+                    "codexcodemodehost",
+                    archive(&[("host-linux", EntryType::Regular, b"helper")]),
+                    ContentKind::Member {
+                        member: "host-linux".to_owned(),
+                        into: "bin/codex-code-mode-host".to_owned(),
+                    },
+                ),
             ];
             let components = downloads
                 .into_iter()

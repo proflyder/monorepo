@@ -1,5 +1,6 @@
 {
   "node": "node-a",
+  "agents": ["claude", "codex"],
   "relay_address": "192.0.2.10:7443",
   "relay_key": "abababababababababababababababababababababababababababababababab",
   "client_relay_address": "relay.example.com:7444",

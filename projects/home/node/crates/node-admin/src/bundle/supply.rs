@@ -10,7 +10,11 @@ use super::components::{Component, ContentKind};
 
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
-pub fn add(components: &[Component], downloads: &Path, tree: &Path) -> anyhow::Result<()> {
+pub fn add<'a>(
+    components: impl IntoIterator<Item = &'a Component>,
+    downloads: &Path,
+    tree: &Path,
+) -> anyhow::Result<()> {
     for component in components {
         let checked = checked_copy(component, downloads, tree)?;
         place(component, checked, tree)
@@ -111,6 +115,7 @@ mod tests {
         for (path, contents) in [
             ("bin/claude", "claude"),
             ("bin/codex", "codex"),
+            ("bin/codex-code-mode-host", "helper"),
             ("t3/t3", "server"),
             ("t3/client/index.html", "page"),
         ] {

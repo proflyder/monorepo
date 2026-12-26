@@ -3,6 +3,8 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Agent;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Component {
@@ -19,6 +21,29 @@ pub enum ContentKind {
     Tree { strip: String, into: String },
     Member { member: String, into: String },
     File { into: String },
+}
+
+impl ContentKind {
+    #[must_use]
+    pub fn target(&self) -> &str {
+        match self {
+            Self::Tree { into, .. } | Self::Member { into, .. } | Self::File { into } => into,
+        }
+    }
+}
+
+#[must_use]
+pub fn belongs_to(component: &Component, agents: &[Agent]) -> bool {
+    Agent::owner_of(&component.name).is_none_or(|agent| agents.contains(&agent))
+}
+
+pub fn chosen<'a>(
+    components: &'a [Component],
+    agents: &[Agent],
+) -> impl Iterator<Item = &'a Component> {
+    components
+        .iter()
+        .filter(|component| belongs_to(component, agents))
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Vec<Component>> {
@@ -56,6 +81,17 @@ pub fn check(components: &[Component]) -> anyhow::Result<()> {
             "{name}: sha256 is not a digest"
         );
     }
+    for agent in Agent::ALL {
+        let mut versions = components
+            .iter()
+            .filter(|component| Agent::owner_of(&component.name) == Some(agent))
+            .map(|component| &component.version);
+        let first = versions.next();
+        ensure!(
+            versions.all(|version| Some(version) == first),
+            "{agent}: its components have different versions"
+        );
+    }
     Ok(())
 }
 
@@ -67,7 +103,34 @@ mod tests {
     fn the_pinned_components_are_valid() {
         let components = parse(include_bytes!("../../../../components.json")).expect("components");
         let names: Vec<_> = components.iter().map(|item| item.name.as_str()).collect();
-        assert_eq!(names, ["t3", "claude", "codex"]);
+        assert_eq!(names, ["t3", "claude", "codex", "codexcodemodehost"]);
+    }
+
+    #[test]
+    fn a_program_and_its_helper_have_one_version() {
+        let mut components =
+            parse(include_bytes!("../../../../components.json")).expect("components");
+        let helper = components
+            .iter_mut()
+            .find(|item| item.name == "codexcodemodehost")
+            .expect("helper");
+        helper.url = helper.url.replace(&helper.version, "0.0.1");
+        helper.version = "0.0.1".to_owned();
+        let error = check(&components).expect_err("different versions");
+        assert!(error.to_string().starts_with("codex: "), "{error}");
+    }
+
+    #[test]
+    fn a_component_belongs_to_one_agent_or_to_all() {
+        let components = parse(include_bytes!("../../../../components.json")).expect("components");
+        let names = |agents: &[Agent]| -> Vec<_> {
+            chosen(&components, agents)
+                .map(|item| item.name.as_str())
+                .collect()
+        };
+        assert_eq!(names(&[Agent::Claude]), ["t3", "claude"]);
+        assert_eq!(names(&[Agent::Codex]), ["t3", "codex", "codexcodemodehost"]);
+        assert_eq!(names(&Agent::ALL).len(), components.len());
     }
 
     #[test]
