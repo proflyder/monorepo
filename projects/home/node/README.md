@@ -73,7 +73,7 @@ this folder and, with `RELEASE_VERSION` set, packs the bundle.
   calls for that.
 - `guard.json` is `root:node-guard` 0640. `node-admin` takes the node name and the
   relay and `android_app` from `node.json`, the numeric ids from `passwd` and `group`, and the longest
-  grants from the code: 8 hours for an owner, 1 hour for a viewer, 30 days for the
+  grants from the code: 8 hours for an owner, 1 hour for a viewer, until revoked for the
   assistant. `t3-assistant` is in the file only while the assistant is enabled, and
   it has no `connect`. `hub-guard check-config` must accept the new file before it
   replaces the old one, because the guard rereads it and a damaged file closes all
@@ -89,9 +89,11 @@ this folder and, with `RELEASE_VERSION` set, packs the bundle.
   stored. An empty answer means that the command failed; the reason is in the
   journal. The socket serves 2 connections at a time. More than 12 in a minute stop
   it until `node-admin apply`, so the adapter must wait between attempts.
-- `TARGETS_FILE` is `{"targets": {...}}` from `assistant.targets` in `node.json`,
-  owned by root and readable by the group of the app. The adapter checks the
-  entries. While the map is empty, `node-admin assistant enable` refuses.
+- `TARGETS_FILE` is `{"clients": {...}}` in the format of the
+  [adapter](../../../solutions/agent-hub/adapters/t3-adapter/README.md#allow-list), owned by
+  root and readable by the group of the app. Its content is `assistant.targets` of
+  `node.json`: client id to `limits` and `targets`. While no client has a target,
+  `node-admin assistant enable` refuses.
 - A version refuses a `node.json` with keys it does not know. Before a return to an
   older one remove the keys that came later.
 - An update does not copy guard or adapter state. A version must read the state
@@ -236,7 +238,8 @@ If an install fails at the health check, the files stay for diagnosis: fix
 `node.json` and run `node-admin apply`, or uninstall.
 
 `node-admin assistant enable` starts the assistant instance, `disable` stops it.
-Fill in `assistant.targets` first.
+Enrol the client and fill in `assistant.targets` first; `hub-guard clients` prints its id.
+On a Mac or a Windows PC [`hub assistant`](MAC.md#the-assistant) does both.
 
 ## Update, return, removal
 

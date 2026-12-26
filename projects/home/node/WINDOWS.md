@@ -58,6 +58,9 @@ project. Add the first one in PowerShell, with the installed version in the path
 [Mac](MAC.md#commands), with the same refusals. `start` needs a terminal that lets its
 programs outlive it; it says so when the window does not.
 
+`hub.cmd assistant …` works as on the [Mac](MAC.md#the-assistant), with a Windows path after
+`--folder`.
+
 ## Configuration
 
 `node.json` ([example](windows-node.example.json)) works as on the [Mac](MAC.md#configuration).
@@ -78,7 +81,8 @@ Two things differ:
 ## What remains open
 
 The list of the [Mac](MAC.md#what-remains-open) applies: an agent has all rights of the
-owner, and the guard is not protected from other programs of the owner. In addition:
+owner, one that an assistant started included, and the guard is not protected from other
+programs of the owner. In addition:
 
 - An administrator of the PC can read the files of the node.
 - A process that an agent starts through WMI is outside of the job of the node and stays

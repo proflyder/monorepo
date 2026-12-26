@@ -5,8 +5,8 @@ each with its own process, token, state folder and guard socket:
 
 - `signals` turns events of T3 Code into signals without content. Its token can
   only read.
-- `tasks` carries out the task calls of the assistant role. Its token goes no
-  further than the widest `mode` in the allow list.
+- `tasks` carries out the task calls of the assistant role. Its token goes up to the
+  mode `auto`, never to full access.
 
 Written against T3 Code v0.1.17. The fixtures in `tests/support/t3.rs` follow the
 source of that tag; they were not recorded from a running server.
@@ -28,7 +28,7 @@ socket systemd starts, per connection, with standard output on the socket:
 - `signals`: `t3 auth pairing create --json --ttl 2m --scope orchestration:read`
 - `tasks`: the same with `--scope orchestration:operate` added
 
-The listener must be root; `signals --as-owner`, only in builds for macOS and
+The listener must be root; `--as-owner`, only in builds for macOS and
 Windows, expects the user of the adapter instead. With `Accept=yes` the peer credentials are those of
 PID 1, which opened the socket, and not of the user the service runs as.
 
@@ -38,34 +38,59 @@ token answer follow the access the adapter asked for, not the code. The adapter
 revokes a token whose scopes differ from that access, but the scopes of the unit
 have to be right in the unit.
 
-Allow list for `tasks`, read once at start. The file and its folder belong to
-root and nobody else can write to them:
+### Allow list
+
+`tasks` reads it again for every call, so a change needs no restart. The file and its
+folder belong to root and nobody else can write to them. With `--as-owner` both belong to
+the user of the adapter and nobody else can open them.
 
 ```json
 {
-  "targets": {
-    "home": {
-      "project": "<project id>",
-      "provider": "<provider instance id>",
-      "model": "<model>",
-      "effort": { "option": "effort", "value": "low" },
-      "mode": "auto-accept-edits"
+  "clients": {
+    "<client id>": {
+      "limits": { "running": 2, "starts_per_day": 20, "hours_per_task": 2 },
+      "targets": {
+        "app": {
+          "project": "<project id>",
+          "agents": [
+            {
+              "provider": "<provider instance id>",
+              "model": "<model>",
+              "effort": { "option": "effort", "values": ["low", "high"] }
+            }
+          ],
+          "mode": "auto-accept-edits",
+          "workspace": "worktree"
+        }
+      }
     }
   }
 }
 ```
 
-`mode` is `approval-required`, `auto-accept-edits` or `auto`. Full access does not
-parse. `effort` is optional; its option is named `effort` for Claude and
-`reasoningEffort` for Codex.
+- A client that is not listed sees no target and starts nothing.
+- `limits` and each of its values are optional; the numbers above are the defaults. The
+  highest values are 16, 1000 and 168.
+- The first agent with its first effort is the default. A caller may name only what is
+  listed; anything else is `AGENT_NOT_ALLOWED`.
+- `mode` is `approval-required`, `auto-accept-edits` or `auto`. Full access does not
+  parse.
+- `effort` is optional; its option is named `effort` for Claude and `reasoningEffort`
+  for Codex.
+- `workspace` is `worktree`, the default, for a new working copy, or `project` for the
+  folder of the project itself.
+- A file that is missing or damaged refuses every call with `APP_UNAVAILABLE`. Running
+  tasks keep their time limit.
 
 ## Security rules
 
-- The code can call five tools: launch, list, read, send and interrupt. There is
-  no call that answers a question or an approval.
+- The code can call six tools: the list of projects, and launch, list, read, send and
+  interrupt for threads. There is no call that answers a question or an approval.
+- Before `send` the adapter reads the project and mode of the thread. A thread that the
+  owner moved out of the present target gets no message.
 - `send` is refused while a question or approval is open, and always queues a new
   turn. A question that appears between the check and the send stays open.
-- A client sees only its own tasks. Another client's task looks like an unknown
+- A client sees only its own targets and tasks. Another client's task looks like an unknown
   one.
 - Titles, prompts and answers never reach signals, logs, metrics or SQLite.
   Error texts of T3 Code are dropped too, because they can quote content.
@@ -86,8 +111,8 @@ the agent delegated. What this does not do:
   instance ends it.
 - While the adapter has no connection to the guard, running tasks go on. If access was
   opened again before it is back, it never learns of the gap and the tasks continue.
-- After a restart of the guard there are no grants, so the first message stops all
-  tasks.
+- A target that is taken away does not stop its tasks. They go on within their limits and
+  accept no new message.
 
 ## Code notes
 
@@ -119,14 +144,18 @@ the agent delegated. What this does not do:
 
 ### Tasks
 
-- T3 Code removes duplicate requests only within one client session, and a new
-  token is a new session. A launch is therefore found again by its title, which
-  holds the task id. A lost `send` is repeated only in the same session;
-  otherwise the caller gets `INTERNAL` and should look at the status.
+- The title of a thread is the one the caller gave, or the first 80 characters of the
+  task. The task id is only the `clientRequestId` of the launch.
+- T3 Code removes duplicate requests only within one client session, and a new token is a
+  new session. After a launch without an answer the adapter asks `t3_thread_list` for the
+  same `clientRequestId` and takes the thread it finds. If the token changed in between, it cannot
+  ask: the task is `FAILED`, is never launched a second time, and a thread that T3 Code did
+  create goes on without the adapter. A lost `send` is repeated only in the same session.
+  In both cases the caller gets `INTERNAL`.
 - A launch with an unknown outcome keeps its slot for two minutes.
-- The limits cover all clients of one adapter: 2 unfinished tasks, 20 starts in
-  24 hours, 2 hours per run. A task that waits for the owner still counts. A
-  message to a finished task counts as a start and opens a new two hours.
+- The limits count per client, starts over the last 24 hours. A task that waits for the
+  owner still counts. A message to a finished task counts as a start and begins the time
+  of a task again.
 - The time limit uses the clock since boot. After a restart the rest is computed
   from wall time.
 - The turn counter is in SQLite with the task and with each idempotent call. A `send`

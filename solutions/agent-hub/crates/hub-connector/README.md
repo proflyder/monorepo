@@ -49,7 +49,7 @@ every connection is reset; at the start nothing is known to hold. A second agent
 
 `history <node>` prints the audit log of a node, newest first, with the client an
 action was for; `--before <number>` continues. `status` names the app of the assistant
-with its longest grant, and a clock problem with its source: the node's clock since
+and that its access lasts until it is revoked, and a clock problem with its source: the node's clock since
 boot, the node's date, or a difference of more than 5 minutes to this device.
 
 `forget` removes a node from this device only. The node knows the client until

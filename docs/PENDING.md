@@ -279,6 +279,7 @@ Each stage is its own PR with its own checks; software facts are in
       Claude, so on a Codex-only node it cannot be enabled. The Codex sandbox needs
       user namespaces, which this instance forbids. Decide: allow them there, run
       Codex without its own sandbox, or keep the assistant on nodes with Claude.
+      This concerns only the Linux node.
 - [ ] **One provenance check for all installers.** `release-provenance` serves
       the wallpaper engine and the node package. The code-index README and
       `solutions/windows-logon-provider/fetch.sh` rely on `gh attestation
@@ -299,14 +300,21 @@ Each stage is its own PR with its own checks; software facts are in
       (`projects/home/node/WINDOWS.md`). Not checked: sleep of the computer with an open
       grant, the notification at the end of a turn, access away from home, a forced
       failed update and `remove`.
+- [ ] **Assistant on an owner-run node.** The assistant part of the Mac and Windows nodes
+      is tested with a fake T3. Next, on the Mac: switch it on, enrol one assistant,
+      start a task in a new working copy and in the project folder, open the access
+      from the phone, restart the Mac, revoke.
+- [ ] **Backup of T3 data on owner-run nodes.** The T3 data of the Mac and Windows nodes
+      is in no backup; only an update copies the databases, on the same disk. Decide
+      what to copy and where to.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node
       key is a file; a TPM needs a second `Signer`.
 - [ ] **Try the T3 Code adapter against a real server.** `adapters/t3-adapter` is
-      tested only with a fake built from the v0.1.17 source. Next: run both modes
-      in a lab, check sign-in, a restart with an open approval and a launch in a
-      new worktree.
+      tested only with a fake built from the v0.1.17 source. Next: run `tasks`
+      in a lab, check sign-in, a restart with an open approval, a launch in a
+      new worktree and the lookup of a launch by `clientRequestId`.
 - [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
       off and has run only in tests. Next: egress from the personal agent-host and
       mcp-gateway to the client port of the relay, enrolment in the pods, a check
