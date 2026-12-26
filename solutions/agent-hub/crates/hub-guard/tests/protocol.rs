@@ -147,9 +147,9 @@ async fn a_client_sees_what_its_role_allows() {
     let seen = owner.status().await.assistant_apps;
     let seen: Vec<_> = seen
         .iter()
-        .map(|app| (app.app_id.as_str(), app.max_duration_s))
+        .map(|app| (app.app_id.as_str(), app.max_duration_s, app.until_revoked))
         .collect();
-    assert_eq!(seen, [(TASKS, 720 * HOUR)]);
+    assert_eq!(seen, [(TASKS, 0, true)]);
     let forbidden = DenyCode::DENY_CODE_ROLE_FORBIDDEN;
     assert_eq!(guest.refused(ListClients::default()).await, forbidden);
     assert_eq!(guest.refused(ListHistory::default()).await, forbidden);

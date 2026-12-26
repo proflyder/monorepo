@@ -40,3 +40,5 @@ pub const MAX_HISTORY_PAGE: u32 = 32;
 pub const MAX_TASK_TEXT_BYTES: usize = 12 * 1024;
 pub const MAX_TASK_RESULT_CHARS: usize = 2000;
 pub const MAX_IDEMPOTENCY_KEY_CHARS: usize = 64;
+pub const MAX_TASK_TITLE_CHARS: usize = 200;
+pub const MAX_AGENT_FIELD_CHARS: usize = 64;

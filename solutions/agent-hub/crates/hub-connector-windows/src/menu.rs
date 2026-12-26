@@ -91,8 +91,7 @@ fn node_menu(node: &NodeReport, routes: &[RouteState]) -> Entry {
         entries.push(app_menu(node, app, routes));
     }
     for assistant in &node.assistant_apps {
-        let longest = show_seconds(assistant.max_duration_s);
-        let text = format!("{} for the assistant, up to {longest}", assistant.app);
+        let text = format!("{} for the assistant, until revoked", assistant.app);
         entries.push(Entry::Text(text));
     }
     if node.state == NodeState::Online {
@@ -258,16 +257,16 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_problem_and_the_limit_of_the_assistant_are_visible() {
+    fn a_clock_problem_and_the_app_of_the_assistant_are_visible() {
         let mut report = report(NodeState::Online, None);
         report.nodes[0].clock_problem = Some("the date on the node is wrong".to_owned());
         report.nodes[0].assistant_apps = vec![AssistantReport {
             app: AppId::parse("tasks").expect("application"),
-            max_duration_s: 7200,
+            until_revoked: true,
         }];
         let shown = format!("{:?}", menu(Some(&report), &[]));
         assert!(shown.contains("the date on the node is wrong"));
-        assert!(shown.contains("tasks for the assistant, up to 2 h"));
+        assert!(shown.contains("tasks for the assistant, until revoked"));
     }
 
     #[test]

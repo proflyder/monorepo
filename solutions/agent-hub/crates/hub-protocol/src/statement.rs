@@ -27,6 +27,7 @@ pub struct GrantTerms {
     pub role: Role,
     pub action: GrantAction,
     pub duration_s: u32,
+    pub until_revoked: bool,
     pub nonce: [u8; NONCE_BYTES],
     pub tls_exporter: [u8; EXPORTER_BYTES],
     pub policy_revision: u64,
@@ -49,6 +50,7 @@ impl GrantTerms {
             role: self.role.into(),
             action: self.action.into(),
             duration_s: self.duration_s,
+            until_revoked: self.until_revoked,
             nonce: self.nonce.to_vec(),
             tls_exporter: self.tls_exporter.to_vec(),
             policy_revision: self.policy_revision,
@@ -69,6 +71,7 @@ impl GrantTerms {
             role: statement.role.as_known().ok_or(StatementError::Field)?,
             action: statement.action.as_known().ok_or(StatementError::Field)?,
             duration_s: statement.duration_s,
+            until_revoked: statement.until_revoked,
             nonce: exact(&statement.nonce)?,
             tls_exporter: exact(&statement.tls_exporter)?,
             policy_revision: statement.policy_revision,
@@ -93,7 +96,8 @@ impl GrantTerms {
             && request.action == self.action
             && request.target_client_id == self.target().as_str()
             && request.app_id == self.app.as_ref().map_or("", AppId::as_str)
-            && request.duration_s == self.duration_s;
+            && request.duration_s == self.duration_s
+            && request.until_revoked == self.until_revoked;
         if same {
             Ok(())
         } else {
@@ -102,13 +106,15 @@ impl GrantTerms {
     }
 
     fn check_action(&self) -> Result<(), StatementError> {
-        let timed = (1..=MAX_GRANT_SECONDS).contains(&self.duration_s);
+        let timed = !self.until_revoked && (1..=MAX_GRANT_SECONDS).contains(&self.duration_s);
+        let lasting =
+            self.until_revoked && self.duration_s == 0 && self.role == Role::ROLE_ASSISTANT;
+        let without_term = !self.until_revoked && self.duration_s == 0;
         let fits = match self.action {
-            GrantAction::GRANT_ACTION_OPEN | GrantAction::GRANT_ACTION_RENEW => {
-                self.app.is_some() && timed
-            }
-            GrantAction::GRANT_ACTION_CLOSE => self.app.is_some() && self.duration_s == 0,
-            GrantAction::GRANT_ACTION_REVOKE_CLIENT => self.app.is_none() && self.duration_s == 0,
+            GrantAction::GRANT_ACTION_OPEN => self.app.is_some() && (timed || lasting),
+            GrantAction::GRANT_ACTION_RENEW => self.app.is_some() && timed,
+            GrantAction::GRANT_ACTION_CLOSE => self.app.is_some() && without_term,
+            GrantAction::GRANT_ACTION_REVOKE_CLIENT => self.app.is_none() && without_term,
             GrantAction::GRANT_ACTION_UNSPECIFIED => false,
         };
         if fits && self.role != Role::ROLE_UNSPECIFIED {
@@ -183,6 +189,7 @@ mod tests {
             role: Role::ROLE_OWNER,
             action: GrantAction::GRANT_ACTION_OPEN,
             duration_s: 3600,
+            until_revoked: false,
             nonce: [3; NONCE_BYTES],
             tls_exporter: [4; EXPORTER_BYTES],
             policy_revision: 5,
@@ -238,9 +245,33 @@ mod tests {
             app: None,
             ..close.clone()
         };
+        let lasting = GrantTerms {
+            role: Role::ROLE_ASSISTANT,
+            duration_s: 0,
+            until_revoked: true,
+            ..terms()
+        };
+        let bytes = lasting.encode().expect("statement");
+        assert_eq!(GrantTerms::decode(&bytes), Ok(lasting.clone()));
         assert!(close.encode().is_ok());
         assert!(revoke.encode().is_ok());
         for wrong in [
+            GrantTerms {
+                role: Role::ROLE_OWNER,
+                ..lasting.clone()
+            },
+            GrantTerms {
+                duration_s: 60,
+                ..lasting.clone()
+            },
+            GrantTerms {
+                action: GrantAction::GRANT_ACTION_RENEW,
+                ..lasting
+            },
+            GrantTerms {
+                until_revoked: true,
+                ..close.clone()
+            },
             GrantTerms {
                 duration_s: 0,
                 ..terms()
@@ -298,6 +329,10 @@ mod tests {
             target_client_id: ClientId::from(digest(9)).to_string(),
             ..request()
         };
+        let lasting = ChallengeRequest {
+            until_revoked: true,
+            ..request()
+        };
         let renew = ChallengeRequest {
             action: GrantAction::GRANT_ACTION_RENEW.into(),
             ..request()
@@ -307,6 +342,7 @@ mod tests {
             check(&other_app, 1, 2, 4),
             check(&other_target, 1, 2, 4),
             check(&renew, 1, 2, 4),
+            check(&lasting, 1, 2, 4),
             check(&request(), 9, 2, 4),
             check(&request(), 1, 9, 4),
             check(&request(), 1, 2, 9),

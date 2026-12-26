@@ -1,4 +1,4 @@
-use hub_policy::{Grant, GrantStore as _, Policy as _};
+use hub_policy::{Grant, GrantStore as _, Policy as _, Term};
 use hub_protocol::channel::{
     AppStatus, ClientList, DenyCode, EnrolledClient, Grant as GrantMessage, GrantList,
     HistoryEntry, HistoryPage, ListHistory, NodeStatus, Role,
@@ -15,11 +15,15 @@ impl Access {
     pub fn status(&self, client: &Client) -> NodeStatus {
         let config = self.config.current();
         let app_status = |role: Role, app: &AppId| {
-            let limit = config.rules.max_duration(role, app)?;
+            let (max_duration_s, until_revoked) = match config.rules.longest_term(role, app)? {
+                Term::Timed(longest) => (whole_seconds(longest), false),
+                Term::UntilRevoked => (0, true),
+            };
             Some(AppStatus {
                 app_id: app.to_string(),
                 state: self.app_health.state(app).into(),
-                max_duration_s: whole_seconds(limit),
+                max_duration_s,
+                until_revoked,
                 ..AppStatus::default()
             })
         };
@@ -92,6 +96,7 @@ impl Access {
             app_id: grant.key.app.to_string(),
             role: grant.role.into(),
             remaining_s: whole_seconds(remaining),
+            until_revoked: grant.lasts_until_revoked(),
             opened_at_unix_ms: unix_ms(grant.opened_at),
             open_streams: u32::try_from(self.connections.streams_of(&grant.key))
                 .unwrap_or(u32::MAX),

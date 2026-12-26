@@ -228,7 +228,7 @@ async fn the_status_lists_own_access_new_apps_and_offline_nodes() {
     assert_eq!(shop["apps"][1]["remaining_s"], serde_json::Value::Null);
     assert_eq!(shop["clock_problem"], "the date on the node is wrong");
     assert_eq!(shop["assistant_apps"][0]["app"], "tasks");
-    assert_eq!(shop["assistant_apps"][0]["max_duration_s"], 7200);
+    assert_eq!(shop["assistant_apps"][0]["until_revoked"], true);
     assert_eq!(report["nodes"][1]["alias"], "away");
     assert_eq!(report["nodes"][1]["state"], "offline");
 }
@@ -250,7 +250,7 @@ async fn lock_needs_no_confirmation_and_shows_in_the_status() {
     for line in [
         "work-shop locked, owner",
         "clock: the date on the node is wrong",
-        "tasks for the assistant, up to 2 h",
+        "tasks for the assistant, until revoked",
     ] {
         assert!(status.contains(line), "{status}");
     }

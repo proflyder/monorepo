@@ -32,7 +32,7 @@ pub struct AppReport {
 pub struct AssistantReport {
     #[serde(serialize_with = "as_text")]
     pub app: AppId,
-    pub max_duration_s: u32,
+    pub until_revoked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -91,7 +91,7 @@ impl NodeReport {
             .flat_map(|view| &view.assistant)
             .map(|assistant| AssistantReport {
                 app: assistant.app.clone(),
-                max_duration_s: assistant.max_duration_s,
+                until_revoked: true,
             })
             .collect();
         Self {
@@ -134,10 +134,9 @@ impl fmt::Display for Report {
                 writeln!(formatter, "  {} {} {}", app.app, app.address, access(app))?;
             }
             for assistant in &node.assistant_apps {
-                let longest = show_seconds(assistant.max_duration_s);
                 writeln!(
                     formatter,
-                    "  {} for the assistant, up to {longest}",
+                    "  {} for the assistant, until revoked",
                     assistant.app
                 )?;
             }

@@ -4,7 +4,9 @@ use buffa::Message as _;
 use hub_identity::approval::{self, ApprovalError};
 use hub_identity::entropy::random;
 use hub_policy::challenge::{Asker, CHALLENGE_TTL};
-use hub_policy::{AuditEvent, Grant, GrantKey, GrantStore as _, Policy as _, PolicyQuery};
+use hub_policy::{
+    AuditEvent, End, Grant, GrantKey, GrantStore as _, Policy as _, PolicyQuery, Term,
+};
 use hub_protocol::channel::{
     ApprovalAccepted, AuditAction, Challenge, ChallengeRequest, DenyCode, GrantAction,
     SignedEnvelope,
@@ -37,7 +39,7 @@ struct Wish {
     action: GrantAction,
     target: Client,
     app: Option<AppId>,
-    duration: Duration,
+    term: Term,
 }
 
 impl Access {
@@ -76,6 +78,7 @@ impl Access {
             role: wish.target.role,
             action,
             duration_s: request.duration_s,
+            until_revoked: request.until_revoked,
             nonce,
             tls_exporter: caller.exporter,
             policy_revision: self.config.revision(),
@@ -105,7 +108,7 @@ impl Access {
             action,
             target,
             app,
-            duration: Duration::from_secs(u64::from(request.duration_s)),
+            term: term(request.duration_s, request.until_revoked),
         })
     }
 
@@ -115,7 +118,7 @@ impl Access {
             target: wish.target.role,
             action: wish.action,
             app: wish.app.clone(),
-            duration: wish.duration,
+            term: wish.term,
         })?;
         if !opens(wish.action) {
             return Ok(());
@@ -179,11 +182,11 @@ impl Access {
             action: terms.action,
             target,
             app: terms.app,
-            duration: Duration::from_secs(u64::from(terms.duration_s)),
+            term: term(terms.duration_s, terms.until_revoked),
         };
         self.check(&approver, &wish)?;
         event.evidence = Some(envelope.encode_to_vec());
-        self.carry_out(&approver.id(), wish, event)
+        self.carry_out(&approver.id(), wish, event, envelope)
     }
 
     fn verified_terms(
@@ -223,6 +226,7 @@ impl Access {
         approver: &ClientId,
         wish: Wish,
         event: &AuditEvent,
+        envelope: &SignedEnvelope,
     ) -> Result<ApprovalAccepted, Refusal> {
         let mut accepted = ApprovalAccepted {
             action: wish.action.into(),
@@ -243,7 +247,7 @@ impl Access {
                     self.recorder
                         .refusal(&Some(approver.clone()), event.clone());
                 }
-                self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+                self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT)?;
             }
             (GrantAction::GRANT_ACTION_OPEN | GrantAction::GRANT_ACTION_RENEW, Some(app)) => {
                 self.recorder
@@ -259,9 +263,20 @@ impl Access {
                     role: wish.target.role,
                     opened_at: running
                         .map_or_else(|| self.clock.wall_time(), |grant| grant.opened_at),
-                    deadline: now.saturating_add(wish.duration),
+                    end: match wish.term {
+                        Term::Timed(duration) => End::At(now.saturating_add(duration)),
+                        Term::UntilRevoked => End::Revocation,
+                    },
                     approved_by: approver.clone(),
                 };
+                if grant.lasts_until_revoked() {
+                    self.standing
+                        .add(&grant, envelope.clone())
+                        .map_err(|error| {
+                            tracing::error!(%error, "a grant cannot be stored and stays closed");
+                            DenyCode::DENY_CODE_INTERNAL
+                        })?;
+                }
                 self.grants.put(grant.clone());
                 self.announce_task_grants();
                 accepted.grant = self.grant_message(&grant).into();
@@ -282,7 +297,7 @@ impl Access {
 
     fn revoke(&self, client: &ClientId, mut event: AuditEvent) -> Result<(), Refusal> {
         let closed = self.grants.take_where(|grant| grant.depends_on(client));
-        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+        let ended = self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         let removed = self.clients.remove(client);
         self.connections.end_client(client);
         self.challenges.forget_client(client);
@@ -298,7 +313,7 @@ impl Access {
         };
         event.outcome = result;
         self.recorder.note(event);
-        result.map_err(Refusal::from)
+        result.and(ended).map_err(Refusal::from)
     }
 
     fn refuse(&self, event: AuditEvent, refusal: Refusal) -> Refusal {
@@ -309,6 +324,14 @@ impl Access {
         };
         self.recorder.refusal(&event.client.clone(), event);
         refusal
+    }
+}
+
+const fn term(duration_s: u32, until_revoked: bool) -> Term {
+    if until_revoked {
+        Term::UntilRevoked
+    } else {
+        Term::Timed(Duration::from_secs(duration_s as u64))
     }
 }
 

@@ -26,6 +26,7 @@ message AppStatus {
   string app_id = 1;
   AppState state = 2;
   uint32 max_duration_s = 3;
+  bool until_revoked = 4;
 }
 
 enum ClockFault {

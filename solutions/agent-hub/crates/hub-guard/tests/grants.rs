@@ -176,6 +176,18 @@ async fn a_challenge_follows_the_policy_and_the_client_list() {
             of(assistant(), APP).open(HOUR),
             DenyCode::DENY_CODE_APP_UNKNOWN,
         ),
+        (
+            assistant().open(HOUR),
+            DenyCode::DENY_CODE_DURATION_NOT_ALLOWED,
+        ),
+        (
+            phone().open_until_revoked(),
+            DenyCode::DENY_CODE_DURATION_NOT_ALLOWED,
+        ),
+        (
+            viewer().open_until_revoked(),
+            DenyCode::DENY_CODE_DURATION_NOT_ALLOWED,
+        ),
         (laptop().open(HOUR), DenyCode::DENY_CODE_CLIENT_UNKNOWN),
         (
             phone().wish(GrantAction::GRANT_ACTION_RENEW, HOUR),
@@ -210,7 +222,7 @@ async fn an_owner_opens_and_closes_access_for_other_clients() {
     node.enrol(&assistant()).await;
     owner.approve(&phone(), viewer().open(HOUR)).await;
     owner
-        .approve(&phone(), assistant().open(30 * 24 * HOUR))
+        .approve(&phone(), assistant().open_until_revoked())
         .await;
     assert_eq!(open_grants(&mut owner).await, 2);
     assert_eq!(open_grants(&mut guest).await, 1);

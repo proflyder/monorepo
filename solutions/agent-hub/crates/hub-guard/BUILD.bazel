@@ -115,6 +115,7 @@ rust_test(
         "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
         "//solutions/agent-hub/crates/hub-testing:hub_testing",
         "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:buffa",
         "@crates//:tempfile",
         "@crates//:tokio",
     ],
@@ -235,6 +236,30 @@ rust_test(
 )
 
 rust_test(
+    name = "standing_tests",
+    size = "small",
+    srcs = [
+        "tests/standing.rs",
+        "tests/support/mod.rs",
+    ],
+    crate_root = "tests/standing.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
+    deps = [
+        "//solutions/agent-hub/crates/hub-guard:hub_guard",
+        "//solutions/agent-hub/crates/hub-identity:hub_identity",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+        "//solutions/agent-hub/crates/hub-testing:hub_testing",
+        "//solutions/agent-hub/crates/hub-transport:hub_transport",
+        "@crates//:buffa",
+        "@crates//:data-encoding",
+        "@crates//:tempfile",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
     name = "streams_tests",
     size = "small",
     srcs = [
@@ -275,6 +300,7 @@ rustfmt_test(
         ":enrolment_tests",
         ":grants_tests",
         ":protocol_tests",
+        ":standing_tests",
         ":streams_tests",
     ],
 )
@@ -292,6 +318,7 @@ rust_clippy_test(
         ":enrolment_tests",
         ":grants_tests",
         ":protocol_tests",
+        ":standing_tests",
         ":streams_tests",
     ],
 )
@@ -305,6 +332,7 @@ WINDOWS_TARGETS = [
     ":hub-guard",
     ":hub_guard",
     ":protocol_tests",
+    ":standing_tests",
     ":streams_tests",
     ":unit_tests",
 ]

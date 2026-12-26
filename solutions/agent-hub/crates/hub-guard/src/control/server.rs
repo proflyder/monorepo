@@ -185,11 +185,12 @@ fn answer(access: &Access, config: &LiveConfig, command: Command) -> Reply {
         Command::Status => Ok(Reply::Status(status(access, config))),
         Command::Clients => Ok(Reply::Clients(clients(access))),
         Command::Grants => Ok(Reply::Grants(grants(access))),
-        Command::CloseGrant { client, app } => {
-            ids(&client, &app).map(|(client, app)| Reply::Closed {
-                was_open: access.close_locally(&client, &app),
-            })
-        }
+        Command::CloseGrant { client, app } => ids(&client, &app).and_then(|(client, app)| {
+            access
+                .close_locally(&client, &app)
+                .map(|was_open| Reply::Closed { was_open })
+                .map_err(refused)
+        }),
         Command::Revoke { client } => ClientId::parse(&client)
             .map_err(|error| error.to_string())
             .and_then(|client| access.revoke_locally(&client).map_err(refused))
@@ -266,7 +267,7 @@ fn grants(access: &Access) -> Vec<GrantInfo> {
         .map(|grant| GrantInfo {
             client: grant.client_id,
             app: grant.app_id,
-            remaining_s: grant.remaining_s,
+            remaining_s: (!grant.until_revoked).then_some(grant.remaining_s),
             open_streams: grant.open_streams,
         })
         .collect()

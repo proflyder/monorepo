@@ -1,4 +1,4 @@
-use hub_policy::Policy as _;
+use hub_policy::{Policy as _, Term};
 use hub_protocol::channel::Role;
 
 use super::*;
@@ -21,7 +21,7 @@ apps:
     max_duration_s: {owner: 3600}
   tasks:
     adapter: {uid: 992, gid: 982, modes: [signals, tasks]}
-    max_duration_s: {assistant: 2592000}
+    assistant: until_revoked
 ";
 
 fn app(name: &str) -> AppId {
@@ -50,14 +50,20 @@ fn a_full_configuration_is_read() {
     assert_eq!(
         config
             .rules
-            .max_duration(Role::ROLE_VIEWER, &app("terminal")),
-        Some(Duration::from_secs(3600))
+            .longest_term(Role::ROLE_VIEWER, &app("terminal")),
+        Some(Term::Timed(Duration::from_secs(3600)))
     );
     assert_eq!(
         config
             .rules
-            .max_duration(Role::ROLE_ASSISTANT, &app("terminal")),
+            .longest_term(Role::ROLE_ASSISTANT, &app("terminal")),
         None
+    );
+    assert_eq!(
+        config
+            .rules
+            .longest_term(Role::ROLE_ASSISTANT, &app("tasks")),
+        Some(Term::UntilRevoked)
     );
 }
 
@@ -84,7 +90,12 @@ fn a_doubtful_configuration_is_refused() {
         ("owner: 28800", "owner: -1"),
         ("owner: 28800", "admin: 28800"),
         ("viewer: 3600", "assistant: 3600"),
-        ("{owner: 3600}", "{owner: 3600, assistant: 60}"),
+        (
+            "{owner: 3600}",
+            "{owner: 3600}\n    assistant: until_revoked",
+        ),
+        ("until_revoked", "2592000"),
+        ("owner: 28800", "owner: until_revoked"),
         ("[signals]", "[]"),
         ("[signals]", "[tasks]"),
         ("[signals]", "[other]"),

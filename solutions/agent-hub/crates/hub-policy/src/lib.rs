@@ -16,12 +16,24 @@ pub struct GrantKey {
     pub app: AppId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Term {
+    Timed(Duration),
+    UntilRevoked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    At(BootTime),
+    Revocation,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub key: GrantKey,
     pub role: Role,
     pub opened_at: SystemTime,
-    pub deadline: BootTime,
+    pub end: End,
     pub approved_by: ClientId,
 }
 
@@ -32,8 +44,21 @@ impl Grant {
     }
 
     #[must_use]
+    pub fn is_active(&self, now: BootTime) -> bool {
+        self.lasts_until_revoked() || self.remaining(now).is_some()
+    }
+
+    #[must_use]
+    pub fn lasts_until_revoked(&self) -> bool {
+        self.end == End::Revocation
+    }
+
+    #[must_use]
     pub fn remaining(&self, now: BootTime) -> Option<Duration> {
-        let remaining = self.deadline.saturating_since(now);
+        let End::At(deadline) = self.end else {
+            return None;
+        };
+        let remaining = deadline.saturating_since(now);
         (!remaining.is_zero()).then_some(remaining)
     }
 }
@@ -58,13 +83,13 @@ pub struct PolicyQuery {
     pub target: Role,
     pub action: GrantAction,
     pub app: Option<AppId>,
-    pub duration: Duration,
+    pub term: Term,
 }
 
 pub trait Policy: Send + Sync + 'static {
     fn revision(&self) -> u64;
 
-    fn max_duration(&self, role: Role, app: &AppId) -> Option<Duration>;
+    fn longest_term(&self, role: Role, app: &AppId) -> Option<Term>;
 
     fn check(&self, query: &PolicyQuery) -> Result<(), DenyCode>;
 }
@@ -138,7 +163,7 @@ mod tests {
             },
             role: Role::ROLE_OWNER,
             opened_at: SystemTime::UNIX_EPOCH,
-            deadline,
+            end: End::At(deadline),
         };
         let before = BootTime::since_boot(Duration::from_secs(9));
         assert_eq!(grant.remaining(before), Some(Duration::from_secs(1)));
@@ -147,5 +172,11 @@ mod tests {
             grant.remaining(deadline.saturating_add(Duration::from_secs(1))),
             None
         );
+        let lasting = Grant {
+            end: End::Revocation,
+            ..grant
+        };
+        assert!(lasting.is_active(deadline));
+        assert_eq!(lasting.remaining(before), None);
     }
 }

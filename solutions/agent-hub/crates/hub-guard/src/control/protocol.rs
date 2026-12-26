@@ -88,7 +88,7 @@ pub struct ClientInfo {
 pub struct GrantInfo {
     pub client: String,
     pub app: String,
-    pub remaining_s: u32,
+    pub remaining_s: Option<u32>,
     pub open_streams: u32,
 }
 

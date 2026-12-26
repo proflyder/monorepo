@@ -169,7 +169,7 @@ impl Access {
         let missing = client
             .apps
             .iter()
-            .find(|app| self.config.max_duration(client.role, app).is_none());
+            .find(|app| self.config.longest_term(client.role, app).is_none());
         missing.map_or(Ok(()), |app| Err(OpenError::App(app.clone())))
     }
 
@@ -383,7 +383,8 @@ impl Access {
             Some(&client),
         );
         let closed = self.grants.take_where(|grant| grant.depends_on(id));
-        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT)
+            .map_err(|_| DeskError::NotStored)?;
         self.challenges.forget_client(id);
         self.store_enrolment(event, || self.clients.replace_approval(id, approval))?;
         self.lockout.forget(id);

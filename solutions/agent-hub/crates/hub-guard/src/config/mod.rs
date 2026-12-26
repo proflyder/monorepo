@@ -172,15 +172,22 @@ struct RawAndroidApp {
 struct RawApp {
     connect: Option<String>,
     adapter: Option<AdapterConfig>,
+    #[serde(default)]
     max_duration_s: RawLimits,
+    assistant: Option<RawTerm>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawLimits {
     owner: Option<u64>,
     viewer: Option<u64>,
-    assistant: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawTerm {
+    UntilRevoked,
 }
 
 #[must_use]
@@ -264,14 +271,15 @@ fn parse_app(id: &AppId, raw: RawApp) -> Result<AppConfig, ConfigError> {
     let limits = AppLimits {
         owner: raw.max_duration_s.owner.map(Duration::from_secs),
         viewer: raw.max_duration_s.viewer.map(Duration::from_secs),
-        assistant: raw.max_duration_s.assistant.map(Duration::from_secs),
+        assistant_until_revoked: matches!(raw.assistant, Some(RawTerm::UntilRevoked)),
     };
     let opened = limits.owner.is_some() || limits.viewer.is_some();
-    if (opened && endpoint.is_none()) || (limits.assistant.is_some() && raw.adapter.is_none()) {
+    if (opened && endpoint.is_none()) || (limits.assistant_until_revoked && raw.adapter.is_none()) {
         return Err(ConfigError::Access(id.clone()));
     }
     if let Some(AdapterConfig { modes, .. }) = &raw.adapter
-        && (modes.is_empty() || modes.contains(&AdapterMode::Tasks) != limits.assistant.is_some())
+        && (modes.is_empty()
+            || modes.contains(&AdapterMode::Tasks) != limits.assistant_until_revoked)
     {
         return Err(ConfigError::AdapterModes(id.clone()));
     }
@@ -285,7 +293,7 @@ fn parse_app(id: &AppId, raw: RawApp) -> Result<AppConfig, ConfigError> {
 fn check_assistant(apps: &BTreeMap<AppId, AppConfig>) -> Result<(), ConfigError> {
     let mut assistant = false;
     for (id, app) in apps {
-        if app.limits.assistant.is_some() && std::mem::replace(&mut assistant, true) {
+        if app.limits.assistant_until_revoked && std::mem::replace(&mut assistant, true) {
             return Err(ConfigError::SecondAssistantApp(id.clone()));
         }
     }
