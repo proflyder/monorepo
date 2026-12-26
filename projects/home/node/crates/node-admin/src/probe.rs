@@ -6,13 +6,13 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use clap::ValueEnum;
-use serde::{Deserialize, Serialize};
 
-use crate::agent::Agent;
 use crate::health::answers;
 use crate::instance::Instance;
 use crate::layout::{CURRENT_ADMIN, GITCRED_SOCKET, T3_PORT};
 use crate::render::CLAUDE_SETTINGS;
+use node_release::agent::Agent;
+use node_release::finding::Finding;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const PROXY_PATIENCE: Duration = Duration::from_secs(20);
@@ -71,39 +71,6 @@ pub enum Position {
     App,
     Host,
     Guard,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Outcome {
-    Pass,
-    Fail,
-    Manual,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Finding {
-    pub outcome: Outcome,
-    pub check: String,
-    pub detail: String,
-}
-
-impl Finding {
-    pub fn new(passed: bool, check: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self {
-            outcome: if passed { Outcome::Pass } else { Outcome::Fail },
-            check: check.into(),
-            detail: detail.into(),
-        }
-    }
-
-    pub fn manual(check: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self {
-            outcome: Outcome::Manual,
-            check: check.into(),
-            detail: detail.into(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -368,6 +335,8 @@ fn request_token(socket: &Path, repository: &str) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
+
+    use node_release::finding::Outcome;
 
     use super::*;
 

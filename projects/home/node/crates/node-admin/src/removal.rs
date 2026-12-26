@@ -3,11 +3,12 @@ use anyhow::Context;
 use crate::activation::written;
 use crate::instance::Instance;
 use crate::layout::{
-    ACCOUNTS, ATTESTATION_DIRECTORY, CONFIG_DIRECTORY, GROUP, PASSWD, PREFIX, Root,
-    STATE_DIRECTORY, UNITS,
+    ACCOUNTS, ATTESTATION_DIRECTORY, CONFIG_DIRECTORY, GROUP, PASSWD, PREFIX, STATE_DIRECTORY,
+    UNITS,
 };
 use crate::lifecycle::Lifecycle;
-use crate::system::{System, remove_if_present};
+use node_release::root::Root;
+use node_release::system::{System, remove_if_present};
 
 const DIRECTORIES: &[&str] = &[
     PREFIX,
@@ -144,7 +145,7 @@ mod tests {
     use crate::activation::tests::prepare;
     use crate::agents::Agents;
     use crate::health::Health;
-    use crate::system::tests::FakeSystem;
+    use node_testing::system::FakeSystem;
 
     struct Idle(usize);
 

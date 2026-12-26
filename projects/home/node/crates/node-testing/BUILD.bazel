@@ -1,0 +1,42 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "node_testing",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = [
+        "//projects/home/node/crates/node-release:node_release",
+        "@crates//:anyhow",
+        "@crates//:flate2",
+        "@crates//:tar",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":node_testing",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":node_testing",
+    ],
+)

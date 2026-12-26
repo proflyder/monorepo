@@ -1,9 +1,18 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, ensure};
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::Agent;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Platform {
+    LinuxX64,
+    DarwinArm64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,15 +55,19 @@ pub fn chosen<'a>(
         .filter(|component| belongs_to(component, agents))
 }
 
-pub fn load(path: &Path) -> anyhow::Result<Vec<Component>> {
+pub fn load(path: &Path, platform: Platform) -> anyhow::Result<Vec<Component>> {
     let text = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    parse(&text).with_context(|| format!("invalid {}", path.display()))
+    parse(&text, platform).with_context(|| format!("invalid {}", path.display()))
 }
 
-pub fn parse(text: &[u8]) -> anyhow::Result<Vec<Component>> {
-    let components: Vec<Component> = serde_json::from_slice(text)?;
-    check(&components)?;
-    Ok(components)
+pub fn parse(text: &[u8], platform: Platform) -> anyhow::Result<Vec<Component>> {
+    let mut pinned: BTreeMap<Platform, Vec<Component>> = serde_json::from_slice(text)?;
+    for components in pinned.values() {
+        check(components)?;
+    }
+    pinned
+        .remove(&platform)
+        .with_context(|| format!("no components for {platform:?}"))
 }
 
 pub fn check(components: &[Component]) -> anyhow::Result<()> {
@@ -99,17 +112,24 @@ pub fn check(components: &[Component]) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    const PINNED: &[u8] = include_bytes!("../../../../components.json");
+
     #[test]
     fn the_pinned_components_are_valid() {
-        let components = parse(include_bytes!("../../../../components.json")).expect("components");
+        let components = parse(PINNED, Platform::LinuxX64).expect("components");
         let names: Vec<_> = components.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["t3", "claude", "codex", "codexcodemodehost"]);
+        let mac = parse(PINNED, Platform::DarwinArm64).expect("components");
+        assert_eq!(mac.len(), 1);
+        assert_eq!(
+            (&mac[0].name, &mac[0].version),
+            (&components[0].name, &components[0].version)
+        );
     }
 
     #[test]
     fn a_program_and_its_helper_have_one_version() {
-        let mut components =
-            parse(include_bytes!("../../../../components.json")).expect("components");
+        let mut components = parse(PINNED, Platform::LinuxX64).expect("components");
         let helper = components
             .iter_mut()
             .find(|item| item.name == "codexcodemodehost")
@@ -122,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_component_belongs_to_one_agent_or_to_all() {
-        let components = parse(include_bytes!("../../../../components.json")).expect("components");
+        let components = parse(PINNED, Platform::LinuxX64).expect("components");
         let names = |agents: &[Agent]| -> Vec<_> {
             chosen(&components, agents)
                 .map(|item| item.name.as_str())
@@ -138,18 +158,20 @@ mod tests {
         let digest = "a".repeat(64);
         let item = |url: &str, sha256: &str| {
             format!(
-                r#"[{{"name":"a","version":"1.0","url":"{url}","sha256":"{sha256}","content":{{"file":{{"into":"bin/a"}}}}}}]"#
+                r#"{{"linux-x64":[{{"name":"a","version":"1.0","url":"{url}","sha256":"{sha256}","content":{{"file":{{"into":"bin/a"}}}}}}]}}"#
             )
         };
-        assert!(parse(item("https://example.com/1.0/a", &digest).as_bytes()).is_ok());
+        let read = |text: String| parse(text.as_bytes(), Platform::LinuxX64);
+        assert!(read(item("https://example.com/1.0/a", &digest)).is_ok());
         for text in [
-            "[]".to_owned(),
+            r#"{"linux-x64":[]}"#.to_owned(),
+            "{}".to_owned(),
             item("http://example.com/1.0/a", &digest),
             item("https://example.com/latest/a", &digest),
             item("https://example.com/1.0/a", "abc"),
             item("https://example.com/1.0/a", &"A".repeat(64)),
         ] {
-            assert!(parse(text.as_bytes()).is_err(), "{text}");
+            assert!(read(text.clone()).is_err(), "{text}");
         }
     }
 }

@@ -3,18 +3,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail, ensure};
 
 use crate::activation::{shared_units, written};
-use crate::agent::Agent;
 use crate::agents::Agents;
-use crate::bundle::contents;
-use crate::bundle::stage::{Source, complete, stage};
 use crate::config::NodeConfig;
 use crate::health::Health;
+use crate::installed::require_installed;
 use crate::instance::Instance;
-use crate::layout::{CONFIG, CURRENT, CURRENT_ADMIN, Root, UNITS, VERSIONS};
-use crate::provenance::Provenance;
-use crate::state::{State, installed_version};
-use crate::system::{System, remove_if_present, replace_link};
-use crate::version::Version;
+use crate::layout::{CONFIG, CURRENT, CURRENT_ADMIN, UNITS, VERSIONS};
+use crate::state::State;
+use node_release::agent::Agent;
+use node_release::bundle::contents;
+use node_release::bundle::stage::{Source, complete, stage};
+use node_release::provenance::Provenance;
+use node_release::replacement::{Node, replace};
+use node_release::root::Root;
+use node_release::system::{System, remove_if_present, replace_link};
+use node_release::version::{Version, keep_only, linked};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UpdateOptions {
@@ -38,7 +41,7 @@ impl Lifecycle<'_> {
         provenance: &dyn Provenance,
     ) -> anyhow::Result<(Version, String)> {
         ensure!(
-            installed_version(self.root)?.is_none(),
+            linked(&self.root.path(CURRENT))?.is_none(),
             "a version is already installed: use update"
         );
         let agents = self.config()?.agents;
@@ -51,7 +54,7 @@ impl Lifecycle<'_> {
     pub fn apply(&self) -> anyhow::Result<String> {
         let agents = self.usable_config()?.agents;
         let installed = self.root.path(CURRENT);
-        contents::require_installed(&installed, &agents)?;
+        require_installed(&installed, &agents)?;
         let created = self.activate()?;
         self.stop()?;
         self.start()?;
@@ -78,26 +81,17 @@ impl Lifecycle<'_> {
             wanted > current || options.allow_downgrade,
             "version {wanted} is older than {current}"
         );
-        contents::require_installed(&self.root.path(CURRENT), &agents)?;
+        require_installed(&self.root.path(CURRENT), &agents)?;
         self.refuse_running_agents(options.force)?;
         let state = State::load(self.root)?;
         stage(self.root, source, downloads, provenance, &agents)?;
 
-        let copied = self.stop().and_then(|()| self.databases("backup", current));
-        if let Err(error) = copied {
-            self.start()
-                .context("the update did not begin and the old version did not start")?;
-            self.remove_version(wanted)?;
-            return Err(error.context("the update did not begin"));
-        }
-        if let Err(error) = self.try_out(wanted, current, &state, options.drill) {
-            self.return_to(current, &state).with_context(|| {
-                format!("the update failed ({error:#}) and version {current} did not come back")
-            })?;
-            self.remove_version(wanted)?;
-            return Err(error.context(format!("version {current} is back")));
-        }
-        self.prune(wanted, current)?;
+        replace(
+            &Replaced { node: self, state },
+            current,
+            wanted,
+            options.drill,
+        )?;
         Ok(wanted)
     }
 
@@ -132,7 +126,7 @@ impl Lifecycle<'_> {
         if enabled {
             let config = self.config()?;
             config.allow_assistant()?;
-            contents::require_installed(&self.root.path(CURRENT), &config.agents)?;
+            require_installed(&self.root.path(CURRENT), &config.agents)?;
         }
         let mut state = State::load(self.root)?;
         state.assistant_enabled = enabled;
@@ -161,7 +155,7 @@ impl Lifecycle<'_> {
     }
 
     pub fn current(&self) -> anyhow::Result<Version> {
-        installed_version(self.root)?.context("nothing is installed")
+        linked(&self.root.path(CURRENT))?.context("nothing is installed")
     }
 
     pub fn refuse_running_agents(&self, force: bool) -> anyhow::Result<()> {
@@ -203,18 +197,6 @@ impl Lifecycle<'_> {
         complete(self.root, source, downloads, provenance, agents)?;
         self.apply()
             .context("the missing programs are in place, but the configuration was not applied")?;
-        Ok(())
-    }
-
-    fn try_out(
-        &self,
-        wanted: Version,
-        current: Version,
-        state: &State,
-        drill: bool,
-    ) -> anyhow::Result<()> {
-        self.replace_with(wanted, current, state)?;
-        ensure!(!drill, "drill: a failure was requested");
         Ok(())
     }
 
@@ -322,16 +304,43 @@ impl Lifecycle<'_> {
     }
 
     fn prune(&self, current: Version, previous: Version) -> anyhow::Result<()> {
-        for entry in std::fs::read_dir(self.root.path(VERSIONS))? {
-            let entry = entry?;
-            let kept = [current, previous]
-                .iter()
-                .any(|version| entry.file_name() == version.to_string().as_str());
-            if !kept {
-                remove_if_present(&entry.path())?;
-            }
-        }
+        keep_only(&self.root.path(VERSIONS), &[current, previous])?;
         self.databases("prune", previous)
+    }
+}
+
+struct Replaced<'a> {
+    node: &'a Lifecycle<'a>,
+    state: State,
+}
+
+impl Node for Replaced<'_> {
+    fn stop(&self) -> anyhow::Result<()> {
+        self.node.stop()
+    }
+
+    fn start(&self) -> anyhow::Result<()> {
+        self.node.start()
+    }
+
+    fn back_up(&self, current: Version) -> anyhow::Result<()> {
+        self.node.databases("backup", current)
+    }
+
+    fn move_to(&self, wanted: Version, current: Version) -> anyhow::Result<()> {
+        self.node.replace_with(wanted, current, &self.state)
+    }
+
+    fn return_to(&self, current: Version) -> anyhow::Result<()> {
+        self.node.return_to(current, &self.state)
+    }
+
+    fn remove(&self, version: Version) -> anyhow::Result<()> {
+        self.node.remove_version(version)
+    }
+
+    fn prune(&self, current: Version, previous: Version) -> anyhow::Result<()> {
+        self.node.prune(current, previous)
     }
 }
 
@@ -340,11 +349,11 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
-    use crate::bundle::pack::tests::Workshop;
-    use crate::bundle::stage::tests::{FakeProvenance, signed};
     use crate::config::tests::EXAMPLE;
-    use crate::layout::{FILES, STATE_DIRECTORY};
-    use crate::system::tests::FakeSystem;
+    use crate::layout::{FILES, PRODUCT, STATE_DIRECTORY};
+    use node_testing::system::FakeSystem;
+    use node_testing::workshop::Workshop;
+    use node_testing::workshop::{FakeProvenance, signed};
 
     struct FakeAgents(usize);
 
@@ -402,7 +411,7 @@ mod tests {
             Self {
                 _directory: directory,
                 root,
-                workshop: Workshop::new(),
+                workshop: Workshop::new(&PRODUCT),
                 system: FakeSystem::default(),
                 agents: FakeAgents(0),
                 health: FakeHealth::default(),
@@ -415,6 +424,7 @@ mod tests {
             node.lifecycle()
                 .install(
                     &Source {
+                        product: &PRODUCT,
                         bundle: &bundle,
                         attestation: &attestation,
                     },
@@ -454,6 +464,7 @@ mod tests {
         ) -> anyhow::Result<Version> {
             let (bundle, attestation) = self.bundle(version);
             let source = Source {
+                product: &PRODUCT,
                 bundle: &bundle,
                 attestation: &attestation,
             };
@@ -773,6 +784,7 @@ mod tests {
         let node = Node::installed("0.1.0");
         let (bundle, attestation) = node.bundle("0.1.1");
         let source = Source {
+            product: &PRODUCT,
             bundle: &bundle,
             attestation: &attestation,
         };

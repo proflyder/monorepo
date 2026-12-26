@@ -4,15 +4,12 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use node_egress::hosts::{HostName, HostPattern};
 use node_gitcred::repository::Repository;
-use serde::{Deserialize, Serialize};
+use node_release::connection::{AndroidApp, Connection};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::agent::{Agent, names};
 use crate::instance::Instance;
-
-const MAX_NAME: usize = 40;
-const MAX_PACKAGE: usize = 255;
-const KEY_DIGITS: usize = 64;
+use node_release::agent::{Agent, names};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,13 +26,6 @@ pub struct NodeConfig {
     pub private_probe_host: Option<String>,
     pub owner: OwnerConfig,
     pub assistant: AssistantConfig,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AndroidApp {
-    pub package: String,
-    pub signing_certificate_sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,14 +103,14 @@ impl NodeConfig {
     }
 
     fn check(&self) -> anyhow::Result<()> {
-        ensure!(
-            (1..=MAX_NAME).contains(&self.node.len())
-                && self
-                    .node
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
-            "node must be a short lower-case name"
-        );
+        Connection {
+            node: &self.node,
+            relay_address: self.relay_address,
+            relay_key: &self.relay_key,
+            client_relay_address: &self.client_relay_address,
+            android_app: self.android_app.as_ref(),
+        }
+        .check()?;
         ensure!(
             !self.agents.is_empty(),
             "agents is empty: list at least one of {}",
@@ -135,26 +125,7 @@ impl NodeConfig {
                 <= 1),
             "agents names one agent twice"
         );
-        let relay = self.relay_address.ip();
-        ensure!(
-            self.relay_address.port() > 0 && !relay.is_unspecified() && !relay.is_broadcast(),
-            "relay_address is not an address and a port"
-        );
-        ensure!(
-            is_key(&self.relay_key),
-            "relay_key is not 64 lower-case hexadecimal digits"
-        );
-        ensure!(
-            is_client_address(&self.client_relay_address),
-            "client_relay_address is not a host and a port"
-        );
         ensure!(!self.resolvers.is_empty(), "resolvers is empty");
-        if let Some(app) = &self.android_app {
-            ensure!(
-                is_package(&app.package) && is_key(&app.signing_certificate_sha256),
-                "android_app is not a package name and a SHA-256 in lower-case hexadecimal digits"
-            );
-        }
         if let Some(app) = &self.github_app {
             ensure!(
                 app.app_id > 0 && app.installation_id > 0,
@@ -183,31 +154,6 @@ impl NodeConfig {
         }
         Ok(())
     }
-}
-
-fn is_key(text: &str) -> bool {
-    text.len() == KEY_DIGITS
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn is_package(text: &str) -> bool {
-    text.len() <= MAX_PACKAGE
-        && text.contains('.')
-        && text.split('.').all(|part| {
-            part.starts_with(|first: char| first.is_ascii_alphabetic())
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-}
-
-fn is_client_address(text: &str) -> bool {
-    text.rsplit_once(':').is_some_and(|(host, port)| {
-        port.parse::<u16>().is_ok_and(|port| port > 0)
-            && (HostName::parse(host).is_ok() || host.parse::<Ipv4Addr>().is_ok())
-    })
 }
 
 #[cfg(test)]

@@ -15,22 +15,17 @@ name = "node-admin"
 path = "src/main.rs"
 
 [dependencies]
-android-attestation = { path = "../../../../../packages/rust/android-attestation" }
 anyhow = { workspace = true }
 clap = { workspace = true }
-flate2 = { workspace = true }
-hex = { workspace = true }
 node-egress = { path = "../node-egress" }
 node-gitcred = { path = "../node-gitcred" }
-release-provenance = { path = "../../../../../packages/rust/release-provenance" }
+node-release = { path = "../node-release" }
 rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
-tar = { workspace = true }
-thiserror = { workspace = true }
 
 [dev-dependencies]
+node-testing = { path = "../node-testing" }
 tempfile = { workspace = true }
 
 [lints]

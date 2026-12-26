@@ -33,7 +33,7 @@ fi
 "$BAZEL" build "$CRATES/node-admin:node-admin"
 packer="$ROOT/bazel-bin/projects/home/node/crates/node-admin/node-admin"
 mkdir out/release
-bundle="$("$packer" pack --version "$RELEASE_VERSION" --components components.json \
+bundle="$("$packer" pack --version "$RELEASE_VERSION" --components components.json --platform linux-x64 \
   --programs out/programs --output out)"
 mv "$bundle" out/release/node-bundle.tar.gz
 cp out/programs/node-admin out/release/node-admin

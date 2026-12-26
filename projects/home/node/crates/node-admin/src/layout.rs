@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use node_release::bundle::Product;
+use node_release::revocations::Places;
 
 pub const PREFIX: &str = "/opt/node";
 pub const VERSIONS: &str = "/opt/node/versions";
@@ -24,9 +25,24 @@ pub const GUARD_STATE: &str = "/var/lib/node-guard";
 pub const GUARD_KEY: &str = "/var/lib/node-guard/node.key";
 pub const GUARD_USER: &str = "node-guard";
 pub const GUARD_GROUP: &str = "node-guard";
+pub const PRODUCT: Product = Product {
+    name: "node-bundle",
+    programs: &[
+        "node-admin",
+        "node-egress",
+        "node-gitcred",
+        "hub-guard",
+        "t3-adapter",
+    ],
+    versions: VERSIONS,
+    incoming: INCOMING,
+};
+pub const REVOCATION_PLACES: Places = Places {
+    directory: ATTESTATION_DIRECTORY,
+    list: "/var/lib/hub-guard-attestation/revocations.json",
+    download: "/var/lib/node/revocations.download",
+};
 pub const ATTESTATION_DIRECTORY: &str = "/var/lib/hub-guard-attestation";
-pub const REVOCATIONS: &str = "/var/lib/hub-guard-attestation/revocations.json";
-pub const REVOCATIONS_DOWNLOAD: &str = "/var/lib/node/revocations.download";
 pub const GITCRED_SOCKET: &str = "/run/node/gitcred.sock";
 pub const T3_PORT: u16 = 3773;
 pub const ACCOUNTS: &[&str] = &[
@@ -38,23 +54,3 @@ pub const ACCOUNTS: &[&str] = &[
     "node-door",
 ];
 pub const PROGRAM_DIRECTORIES: &[&str] = &["/opt/node/current/bin", "/opt/node/current/t3"];
-
-#[derive(Clone, Debug)]
-pub struct Root(PathBuf);
-
-impl Root {
-    #[must_use]
-    pub fn system() -> Self {
-        Self(PathBuf::from("/"))
-    }
-
-    #[must_use]
-    pub fn at(directory: &Path) -> Self {
-        Self(directory.to_owned())
-    }
-
-    #[must_use]
-    pub fn path(&self, absolute: &str) -> PathBuf {
-        self.0.join(absolute.trim_start_matches('/'))
-    }
-}

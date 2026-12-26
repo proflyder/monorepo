@@ -662,3 +662,10 @@ decision changes, update this file and `STATE.md`.
 93. **Hub devices get the whole LAN (2026-12).** Every device of the agent hub has
     the same VPN access as the owner's phone. Rejected: firewall rules on CT 102
     that let a new peer reach only the two hub ports.
+94. **A Mac node runs its agents as the owner (2026-12).** `mac-node` in
+    `projects/home/node` puts only the guard under its own account; T3 Code and the
+    agents run in the login session with the programs and logins the owner has.
+    Rejected: an own account for the agents (no keychain, no access to the
+    projects), downloading the agent programs (a second copy to update and sign in),
+    a T3 policy file (it also limits a desktop T3) and an own root daemon for pairing
+    codes (launchd already listens as root).

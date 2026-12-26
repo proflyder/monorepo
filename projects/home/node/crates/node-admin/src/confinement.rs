@@ -1,7 +1,8 @@
 use anyhow::Context;
 
 use crate::instance::Instance;
-use crate::layout::{Root, UNITS};
+use crate::layout::UNITS;
+use node_release::root::Root;
 
 const LOOKUP_IN_THE_UNIT: &str = "/usr/bin/env";
 const OWN_TO_THE_SERVICE: &[&str] = &["Type", "ExecStart", "Restart", "RestartSec", "LogNamespace"];

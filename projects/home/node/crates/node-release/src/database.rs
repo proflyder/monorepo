@@ -14,10 +14,10 @@ pub struct Databases {
 
 impl Databases {
     #[must_use]
-    pub fn new(directory: &Path, version: Version) -> Self {
+    pub fn new(live: &Path, backups: &Path, version: Version) -> Self {
         Self {
-            live: directory.join("home/.t3/userdata"),
-            copy: directory.join("backups").join(version.to_string()),
+            live: live.to_owned(),
+            copy: backups.join(version.to_string()),
         }
     }
 
@@ -30,9 +30,9 @@ impl Databases {
         Ok(())
     }
 
-    pub fn keep_only(directory: &Path, version: Version) -> anyhow::Result<()> {
+    pub fn keep_only(backups: &Path, version: Version) -> anyhow::Result<()> {
         let kept = version.to_string();
-        for entry in std::fs::read_dir(directory.join("backups"))? {
+        for entry in std::fs::read_dir(backups)? {
             let entry = entry?;
             if entry.file_name() != OsStr::new(&kept) {
                 remove_if_present(&entry.path())?;
@@ -91,9 +91,17 @@ fn is_database(name: &OsStr) -> bool {
 mod tests {
     use super::*;
 
+    fn at(directory: &Path, version: &str) -> Databases {
+        Databases::new(
+            &directory.join("userdata"),
+            &directory.join("backups"),
+            version.parse().expect("version"),
+        )
+    }
+
     fn setup() -> (tempfile::TempDir, Databases) {
         let directory = tempfile::tempdir().expect("directory");
-        let databases = Databases::new(directory.path(), "0.1.0".parse().expect("version"));
+        let databases = at(directory.path(), "0.1.0");
         std::fs::create_dir_all(&databases.live).expect("create");
         (directory, databases)
     }
@@ -126,11 +134,9 @@ mod tests {
     fn only_the_newest_copy_is_kept() {
         let (directory, databases) = setup();
         databases.back_up().expect("back up");
+        at(directory.path(), "0.2.0").back_up().expect("back up");
         let next = "0.2.0".parse().expect("version");
-        Databases::new(directory.path(), next)
-            .back_up()
-            .expect("back up");
-        Databases::keep_only(directory.path(), next).expect("prune");
+        Databases::keep_only(&directory.path().join("backups"), next).expect("prune");
         assert!(!databases.copy.exists());
         assert!(directory.path().join("backups/0.2.0").exists());
     }

@@ -1,0 +1,32 @@
+[package]
+name = "node-release"
+description = "Signed bundles, versions and shared installer parts of agent nodes"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "node_release"
+path = "src/lib.rs"
+
+[dependencies]
+android-attestation = { path = "../../../../../packages/rust/android-attestation" }
+anyhow = { workspace = true }
+clap = { workspace = true }
+flate2 = { workspace = true }
+hex = { workspace = true }
+node-egress = { path = "../node-egress" }
+release-provenance = { path = "../../../../../packages/rust/release-provenance" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+node-testing = { path = "../node-testing" }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

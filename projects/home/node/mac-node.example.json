@@ -1,0 +1,17 @@
+{
+  "node": "mac-a",
+  "owner": { "name": "owner", "uid": 501, "gid": 20, "home": "/Users/owner" },
+  "agents": {
+    "claude": "/Users/owner/.local/bin/claude",
+    "codex": "/opt/homebrew/bin/codex"
+  },
+  "path": ["/Users/owner/.local/bin", "/opt/homebrew/bin"],
+  "t3_port": 3783,
+  "relay_address": "192.0.2.10:7443",
+  "relay_key": "abababababababababababababababababababababababababababababababab",
+  "client_relay_address": "relay.example.com:7444",
+  "android_app": {
+    "package": "com.example.app",
+    "signing_certificate_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  }
+}

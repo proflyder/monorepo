@@ -1,12 +1,11 @@
-use std::path::Path;
-
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::instance::Instance;
-use crate::layout::{CURRENT, Root, STATE};
-use crate::system::replace_file;
-use crate::version::Version;
+use crate::layout::STATE;
+use node_release::root::Root;
+use node_release::system::replace_file;
+use node_release::version::Version;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,18 +32,5 @@ impl State {
             .into_iter()
             .filter(|&instance| instance == Instance::Owner || self.assistant_enabled)
             .collect()
-    }
-}
-
-pub fn installed_version(root: &Root) -> anyhow::Result<Option<Version>> {
-    match std::fs::read_link(root.path(CURRENT)) {
-        Ok(target) => target
-            .file_name()
-            .and_then(|name| Path::new(name).to_str())
-            .and_then(|name| name.parse().ok())
-            .map(Some)
-            .context("the current version link is damaged"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context("cannot read the current version link"),
     }
 }
