@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::net::SocketAddrV4;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
@@ -15,7 +14,6 @@ use node_release::connection::AndroidApp;
 use node_release::finding::failed;
 use node_release::provenance::{RELEASE, SignedRelease};
 use node_release::root::Root;
-use node_release::system::System as _;
 use node_release::version::linked;
 use owner_node::check::Check;
 use owner_node::config::{NodeConfig, Owner, T3_PORT};
@@ -24,23 +22,27 @@ use owner_node::discovery::{find, folders, version};
 use owner_node::files::claim;
 use owner_node::launch::text;
 use owner_node::layout::{
-    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, LOCK, NAME, PRODUCT,
+    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, LOCK, MACHINE, NAME, PRODUCT,
+    installed,
 };
 use owner_node::lifecycle::{Lifecycle, UpdateOptions};
 use owner_node::plan::{describe, has_t3_policy};
-use owner_node::process::{Local, Process, clean, wait};
+use owner_node::process::{Local, clean, hand_over, owner_name, refuse_administrator, wait};
+use owner_node::product::product_for;
 use owner_node::record::{Record, open_lock, supervisor};
 use owner_node::removal::{RemovalOptions, remove};
 use owner_node::state::State;
-use owner_node::supervisor::{supervise, watch_over};
+use owner_node::supervisor::supervise;
 use owner_node::{pairing, revocation};
-use rustix::fs::Mode;
+#[cfg(unix)]
+use owner_node::{process::Process, system::supervision::watch_over};
 
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
-const NEW_FILES_WITHOUT: Mode = Mode::RWXG.union(Mode::RWXO);
+#[cfg(windows)]
+const FOLDER_IS_LEFT: u8 = 77;
 
 #[derive(Parser)]
-#[command(name = NAME, about = "Run this Mac as a node of the agent hub", version)]
+#[command(name = NAME, about = format!("Run this {MACHINE} as a node of the agent hub"), version)]
 struct Arguments {
     #[arg(long, help = "Folder of the node; ~/AgentHub when not given")]
     folder: Option<PathBuf>,
@@ -76,7 +78,7 @@ struct Installation {
 
 #[derive(Args)]
 struct Draft {
-    #[arg(long, help = "Short lower-case name of this Mac in the hub")]
+    #[arg(long, help = format!("Short lower-case name of this {MACHINE} in the hub"))]
     node: String,
     #[arg(long)]
     relay_address: SocketAddrV4,
@@ -102,7 +104,7 @@ struct Draft {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "Start the node in the background; it stays off after a restart of the Mac")]
+    #[command(about = format!("Start the node in the background; it stays off after a restart of the {MACHINE}"))]
     Start,
     #[command(about = "Stop the node with all its agents")]
     Stop,
@@ -115,7 +117,7 @@ enum Command {
         #[arg(long)]
         name: String,
     },
-    #[command(about = "Show a code that pairs the T3 app with this Mac")]
+    #[command(about = format!("Show a code that pairs the T3 app with this {MACHINE}"))]
     Pair,
     #[command(about = "Close every grant and refuse new ones")]
     Lock,
@@ -182,8 +184,12 @@ enum Command {
     Pack(Order),
     #[command(hide = true)]
     Supervise,
+    #[cfg(unix)]
     #[command(hide = true)]
     Watch { supervisor: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Interrupt { process: u32 },
     #[command(hide = true)]
     ServePairing,
     #[command(hide = true)]
@@ -229,7 +235,7 @@ fn change_locked(
 
 fn draft(options: Draft) -> anyhow::Result<bool> {
     let home = home()?;
-    let name = Local.run("/usr/bin/id", &["-un"])?.trim().to_owned();
+    let name = owner_name()?;
     let given: BTreeMap<Agent, PathBuf> = [
         (Agent::Claude, options.claude),
         (Agent::Codex, options.codex),
@@ -289,8 +295,7 @@ fn guard(root: &Root, arguments: &[&str]) -> anyhow::Result<bool> {
     let (action, rest) = arguments.split_first().context("no command")?;
     let socket = text(root, CONTROL_SOCKET);
     let arguments = [&[*action, "--control-socket", &socket], rest].concat();
-    Err(clean(root.path(GUARD_PROGRAM), &arguments).exec())
-        .context("cannot start the guard program")
+    hand_over(&mut clean(installed(root, GUARD_PROGRAM)?, &arguments))
 }
 
 fn enrol(root: &Root, name: &str) -> anyhow::Result<bool> {
@@ -435,13 +440,19 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
             installation,
         } => install(root, &config, &installation),
         Command::Pack(order) => {
-            println!("{}", order.fill(&PRODUCT)?.display());
+            println!("{}", order.fill(product_for(order.platform())?)?.display());
             Ok(true)
         }
         Command::Supervise => wait(supervise(root)).map(|()| true),
+        #[cfg(unix)]
         Command::Watch { supervisor } => {
             let supervisor: Process = serde_json::from_str(&supervisor)?;
             wait(watch_over(root, &supervisor)).map(|()| true)
+        }
+        #[cfg(windows)]
+        Command::Interrupt { process } => {
+            windows_owner::console::leave_own_and_interrupt(process)?;
+            Ok(true)
         }
         Command::ServePairing => wait(pairing::serve(root)).map(|()| true),
         Command::KeepRevocations => wait(revocation::keep(root)).map(|()| true),
@@ -449,10 +460,7 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
 }
 
 fn start(arguments: Arguments) -> anyhow::Result<bool> {
-    ensure!(
-        !rustix::process::geteuid().is_root(),
-        "run this without sudo"
-    );
+    refuse_administrator()?;
     let folder = match arguments.folder {
         Some(folder) => std::path::absolute(folder)?,
         None => home()?.join(FOLDER),
@@ -461,8 +469,14 @@ fn start(arguments: Arguments) -> anyhow::Result<bool> {
 }
 
 fn main() -> ExitCode {
-    rustix::process::umask(NEW_FILES_WITHOUT);
-    match start(Arguments::parse()) {
+    #[cfg(unix)]
+    rustix::process::umask(rustix::fs::Mode::RWXG | rustix::fs::Mode::RWXO);
+    let arguments = Arguments::parse();
+    #[cfg(windows)]
+    let removes = matches!(arguments.command, Command::Remove { .. });
+    match start(arguments) {
+        #[cfg(windows)]
+        Ok(true) if removes => ExitCode::from(FOLDER_IS_LEFT),
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {

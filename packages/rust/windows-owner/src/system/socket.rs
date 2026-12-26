@@ -9,6 +9,7 @@ use windows::Win32::Networking::WinSock::{
 };
 
 use super::error::failure;
+pub use super::table::{Listening, listening_on};
 
 const BACKLOG: i32 = 128;
 

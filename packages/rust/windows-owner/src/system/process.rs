@@ -1,28 +1,27 @@
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::SocketAddr;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE};
-use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, STILL_ACTIVE};
+use windows::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
 };
-use windows::Win32::Networking::WinSock::AF_INET;
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
+    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows::core::PWSTR;
 
 use super::error::failure;
 use super::handle::{opened, owned, raw};
 use super::security::sid;
+use super::table::tcp_rows;
 use crate::sid::Sid;
-use crate::tcp::{TcpRow, client_process};
+use crate::tcp::client_process;
 
 const MAX_PATH_UNITS: usize = 32 * 1024;
-const TABLE_ATTEMPTS: usize = 4;
-const TABLE_RESERVE: usize = 64;
+const ENDED: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -30,10 +29,42 @@ pub struct Process {
     pub image_path: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub started: u64,
+    pub image_path: String,
+}
+
+pub fn running(id: u32) -> io::Result<Option<Running>> {
+    let Some(process) = open_present(id, PROCESS_QUERY_LIMITED_INFORMATION)? else {
+        return Ok(None);
+    };
+    if has_ended(&process)? {
+        return Ok(None);
+    }
+    let started = started(&process)?;
+    Ok(image_path(&process).map(|image_path| Running {
+        started,
+        image_path,
+    }))
+}
+
+pub fn end(id: u32, since: u64) -> io::Result<()> {
+    let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
+    let Some(process) = open_present(id, rights)? else {
+        return Ok(());
+    };
+    if has_ended(&process)? || started(&process)? != since {
+        return Ok(());
+    }
+    // SAFETY: the handle is open and has the right to end the process.
+    unsafe { TerminateProcess(raw(&process), ENDED) }.map_err(|error| failure(&error))
+}
+
 #[must_use]
 pub fn at_the_other_end(client: SocketAddr, listener: SocketAddr) -> Option<Process> {
     let id = client_process(&tcp_rows()?, client, listener)?;
-    let process = open(id).ok()?;
+    let process = open(id, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
     let found = Process {
         user_sid: user_sid(&process).ok()?,
         image_path: image_path(&process)?,
@@ -46,58 +77,54 @@ pub fn own_sid() -> io::Result<Sid> {
     process_sid(unsafe { GetCurrentProcess() })
 }
 
-fn open(id: u32) -> io::Result<OwnedHandle> {
-    // SAFETY: the call takes no pointers and returns a new handle.
-    unsafe { owned(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id)) }
-}
-
-fn tcp_rows() -> Option<Vec<TcpRow>> {
-    let row_bytes = size_of::<MIB_TCPROW_OWNER_PID>();
-    let mut bytes = 0;
-    for _ in 0..TABLE_ATTEMPTS {
-        let mut buffer = vec![0_u32; (bytes as usize).div_ceil(4) + TABLE_RESERVE];
-        bytes = u32::try_from(buffer.len() * 4).ok()?;
-        // SAFETY: the length is the size of the live buffer.
-        let result = unsafe {
-            GetExtendedTcpTable(
-                Some(buffer.as_mut_ptr().cast()),
-                &raw mut bytes,
-                false,
-                AF_INET.0.into(),
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            )
-        };
-        if result == ERROR_INSUFFICIENT_BUFFER.0 {
-            continue;
-        }
-        if result != 0 {
-            return None;
-        }
-        let (count, rows) = buffer.split_first()?;
-        let rows = rows
-            .chunks_exact(row_bytes / 4)
-            .take(*count as usize)
-            .map(row);
-        return Some(rows.collect());
-    }
-    None
-}
-
-fn row(words: &[u32]) -> TcpRow {
-    let address = |address: u32, port: u32| {
-        let [first, second, ..] = port.to_ne_bytes();
-        SocketAddrV4::new(
-            Ipv4Addr::from(address.to_ne_bytes()),
-            u16::from_be_bytes([first, second]),
+pub fn is_elevated() -> io::Result<bool> {
+    // SAFETY: the pseudo handle is always valid and the call stores a new handle.
+    let token =
+        opened(|token| unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token) })?;
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = u32::try_from(size_of_val(&elevation)).map_err(io::Error::other)?;
+    // SAFETY: the pointer and the length describe a live local of the type that this class fills.
+    unsafe {
+        GetTokenInformation(
+            raw(&token),
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            length,
+            &raw mut length,
         )
-    };
-    TcpRow {
-        established: i32::try_from(words[0]) == Ok(MIB_TCP_STATE_ESTAB.0),
-        local: address(words[1], words[2]),
-        remote: address(words[3], words[4]),
-        process: words[5],
     }
+    .map_err(|error| failure(&error))?;
+    Ok(elevation.TokenIsElevated != 0)
+}
+
+fn open(id: u32, rights: PROCESS_ACCESS_RIGHTS) -> io::Result<OwnedHandle> {
+    // SAFETY: the call takes no pointers and returns a new handle.
+    unsafe { owned(OpenProcess(rights, false, id)) }
+}
+
+fn open_present(id: u32, rights: PROCESS_ACCESS_RIGHTS) -> io::Result<Option<OwnedHandle>> {
+    let absent = Some(ERROR_INVALID_PARAMETER.0.cast_signed());
+    match open(id, rights) {
+        Err(error) if error.raw_os_error() == absent => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+fn has_ended(process: &OwnedHandle) -> io::Result<bool> {
+    let mut code = 0;
+    // SAFETY: the handle is open and the result goes to a live local.
+    unsafe { GetExitCodeProcess(raw(process), &raw mut code) }.map_err(|error| failure(&error))?;
+    Ok(code != STILL_ACTIVE.0.cast_unsigned())
+}
+
+fn started(process: &OwnedHandle) -> io::Result<u64> {
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: the handle is open and all results go to live locals.
+    unsafe { GetProcessTimes(raw(process), created, exited, kernel, user) }
+        .map_err(|error| failure(&error))?;
+    let created = times[0];
+    Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
 }
 
 fn image_path(process: &OwnedHandle) -> Option<String> {

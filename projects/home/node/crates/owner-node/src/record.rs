@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs::File;
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -10,8 +9,9 @@ use node_release::system::replace_file;
 use serde::{Deserialize, Serialize};
 
 use crate::launch::Part;
-use crate::layout::{RECORD, SUPERVISOR_LOCK};
+use crate::layout::{RECORD, SUPERVISOR_LOCK, SUPERVISOR_PROCESS};
 use crate::process::Process;
+use crate::system::files::private;
 
 const PATIENCE: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(50);
@@ -47,45 +47,43 @@ impl Record {
 }
 
 pub fn open_lock(root: &Root, path: &str) -> anyhow::Result<File> {
-    OpenOptions::new()
+    private()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
         .open(root.path(path))
         .with_context(|| format!("cannot open {}", root.path(path).display()))
 }
 
 pub fn hold_supervisor_lock(root: &Root) -> anyhow::Result<Option<File>> {
-    let mut file = open_lock(root, SUPERVISOR_LOCK)?;
+    let lock = open_lock(root, SUPERVISOR_LOCK)?;
     let deadline = Instant::now() + PATIENCE;
-    while file.try_lock().is_err() {
+    while lock.try_lock().is_err() {
         if Instant::now() > deadline {
             return Ok(None);
         }
         std::thread::sleep(PAUSE);
     }
-    file.set_len(0)?;
-    write!(file, "{}", std::process::id())?;
-    file.sync_all()?;
-    Ok(Some(file))
+    let mut own = open_lock(root, SUPERVISOR_PROCESS)?;
+    own.set_len(0)?;
+    write!(own, "{}", std::process::id())?;
+    own.sync_all()?;
+    Ok(Some(lock))
 }
 
 pub fn supervisor(root: &Root) -> anyhow::Result<Option<u32>> {
     if !root.path(SUPERVISOR_LOCK).try_exists()? {
         return Ok(None);
     }
-    let mut file = open_lock(root, SUPERVISOR_LOCK)?;
+    let lock = open_lock(root, SUPERVISOR_LOCK)?;
     let deadline = Instant::now() + PATIENCE;
     while Instant::now() < deadline {
-        if file.try_lock_shared().is_ok() {
+        if lock.try_lock_shared().is_ok() {
             return Ok(None);
         }
-        let mut text = String::new();
-        file.rewind()?;
-        file.read_to_string(&mut text)?;
-        if let Ok(id) = text.trim().parse() {
+        let named = std::fs::read_to_string(root.path(SUPERVISOR_PROCESS)).unwrap_or_default();
+        if let Ok(id) = named.trim().parse() {
             return Ok(Some(id));
         }
         std::thread::sleep(PAUSE);

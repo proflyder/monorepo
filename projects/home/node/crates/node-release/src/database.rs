@@ -56,7 +56,7 @@ impl Databases {
 
 fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
     std::fs::copy(from, to).with_context(|| format!("cannot copy {}", from.display()))?;
-    Ok(std::fs::File::open(to)?.sync_all()?)
+    Ok(std::fs::File::options().write(true).open(to)?.sync_all()?)
 }
 
 fn databases(directory: &Path) -> anyhow::Result<Vec<String>> {
@@ -149,6 +149,7 @@ mod tests {
         assert!(databases.live.join("statev2.sqlite").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_is_not_followed() {
         let (directory, databases) = setup();

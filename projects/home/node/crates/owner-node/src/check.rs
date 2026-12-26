@@ -10,14 +10,13 @@ use crate::control::{answers, guard_answers};
 use crate::discovery::is_program;
 use crate::files::altered;
 use crate::launch::Part;
-use crate::layout::T3_POLICY;
+use crate::layout::{MACHINE, T3_POLICY};
 use crate::pairing::probe;
 use crate::plan::has_t3_policy;
 use crate::record::{Record, supervisor};
 use crate::revocation::fresh;
 use crate::state::State;
-
-const LSOF: &str = "/usr/sbin/lsof";
+use crate::system::port::only_listener;
 
 pub struct Check<'a> {
     pub root: &'a Root,
@@ -62,7 +61,9 @@ impl Check<'_> {
         }
         findings.push(Finding::manual(
             "pause",
-            "open a session on the phone, let the Mac sleep past the end of the grant, wake it: the phone must be cut off",
+            format!(
+                "open a session on the phone, let the {MACHINE} sleep past the end of the grant, wake it: the phone must be cut off"
+            ),
         ));
         findings
     }
@@ -84,15 +85,8 @@ impl Check<'_> {
     }
 
     fn listener(&self, record: &Record) -> Finding {
-        let port = format!("-iTCP:{}", self.config.t3_port);
-        let listening = self
-            .system
-            .run(LSOF, &["-nP", "-a", &port, "-sTCP:LISTEN", "-Fpn"])
-            .map_err(anyhow::Error::from)
-            .and_then(|text| {
-                let family: Vec<u32> = record.family.iter().map(|process| process.id).collect();
-                only_listener(&text, &family, &self.config.origin())
-            });
+        let family: Vec<u32> = record.family.iter().map(|process| process.id).collect();
+        let listening = only_listener(self.system, self.config.t3_port, &family);
         result(
             "only T3 of the hub has the port, on loopback",
             listening.map(|()| self.config.origin()),
@@ -144,28 +138,6 @@ fn result(check: &str, outcome: anyhow::Result<String>) -> Finding {
     }
 }
 
-fn only_listener(text: &str, family: &[u32], origin: &str) -> anyhow::Result<()> {
-    let mut processes = 0;
-    for line in text.lines() {
-        let ours = match line.split_at_checked(1) {
-            Some(("p", process)) => {
-                processes += 1;
-                process
-                    .parse()
-                    .is_ok_and(|process| family.contains(&process))
-            }
-            Some(("n", address)) => address == origin,
-            _ => true,
-        };
-        ensure!(
-            ours,
-            "the port belongs to another process or is open to the network"
-        );
-    }
-    ensure!(processes == 1, "{processes} processes listen");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use node_release::finding::{Outcome, failed};
@@ -175,26 +147,12 @@ mod tests {
     use crate::config::tests::example;
 
     #[test]
-    fn a_foreign_or_open_listener_is_found() {
-        let origin = "127.0.0.1:3783";
-        assert!(only_listener("p70\nf20\nn127.0.0.1:3783\n", &[69, 70], origin).is_ok());
-        for text in [
-            "p71\nf20\nn127.0.0.1:3783\n",
-            "p70\nf20\nn*:3783\n",
-            "p70\nf20\nn127.0.0.1:3783\np71\nf3\nn*:3783\n",
-            "",
-        ] {
-            assert!(only_listener(text, &[70], origin).is_err(), "{text}");
-        }
-    }
-
-    #[test]
     fn an_empty_folder_does_not_pass() {
         let directory = tempfile::tempdir().expect("directory");
         let mut config = example();
         config.t3_port = 1;
         for program in config.agents.values_mut() {
-            *program = "/nonexistent/agent".into();
+            *program = directory.path().join("missing");
         }
         let findings = Check {
             root: &Root::at(directory.path()),

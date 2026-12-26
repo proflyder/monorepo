@@ -1,0 +1,137 @@
+use std::io::Read as _;
+use std::process::{Child, Command, ExitStatus, Stdio};
+
+use anyhow::Context;
+use node_release::root::Root;
+use tokio::signal::unix::{Signal, SignalKind, signal};
+
+use super::environment::marker;
+use super::process::{Family, find, heirs, table};
+use crate::launch::{Part, open_log, own_program};
+use crate::process::Process;
+use crate::record::Record;
+
+pub struct Group(Family);
+
+impl Group {
+    pub fn start(command: &mut Command) -> anyhow::Result<(Child, Self)> {
+        let child = command.spawn()?;
+        let family = Family::of(find(child.id())?);
+        Ok((child, Self(family)))
+    }
+
+    #[must_use]
+    pub fn members(&self) -> Vec<Process> {
+        self.0.members()
+    }
+
+    pub async fn end(self, root: &Root, part: Part) -> anyhow::Result<()> {
+        let mut family = self.0;
+        if part == Part::T3 {
+            family = family.with(heirs(&marker(root))?);
+        }
+        family.end().await
+    }
+}
+
+pub fn look<'a>(groups: impl Iterator<Item = &'a mut Group>) -> anyhow::Result<()> {
+    let table = table()?;
+    for group in groups {
+        group.0.refresh(&table);
+    }
+    Ok(())
+}
+
+pub async fn end_all(
+    root: &Root,
+    running: impl Iterator<Item = (Child, Group)>,
+) -> anyhow::Result<()> {
+    let (mut children, groups): (Vec<_>, Vec<_>) = running.unzip();
+    let all = groups.iter().flat_map(Group::members);
+    let ended = Family::of(all).with(heirs(&marker(root))?).end().await;
+    for child in &mut children {
+        child.try_wait()?;
+    }
+    ended
+}
+
+#[must_use]
+pub fn explain(status: ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+
+    match status.signal() {
+        Some(9) => "killed by macOS, a security program or a person".to_owned(),
+        _ => status.to_string(),
+    }
+}
+
+pub fn leave_the_terminal() -> anyhow::Result<()> {
+    let _already_leader = rustix::process::setsid();
+    Ok(())
+}
+
+pub struct Host {
+    own: Option<Process>,
+    watcher: Child,
+    terminated: Signal,
+    interrupted: Signal,
+}
+
+impl Host {
+    pub fn new(root: &Root) -> anyhow::Result<Self> {
+        let own = find(std::process::id())?;
+        Ok(Self {
+            watcher: watch(root, own.as_ref())?,
+            own,
+            terminated: signal(SignalKind::terminate())?,
+            interrupted: signal(SignalKind::interrupt())?,
+        })
+    }
+
+    #[must_use]
+    pub const fn own(&self) -> Option<&Process> {
+        self.own.as_ref()
+    }
+
+    pub async fn asked_to_stop(&mut self) {
+        tokio::select! {
+            _ = self.terminated.recv() => {}
+            _ = self.interrupted.recv() => {}
+        }
+    }
+
+    pub fn keep_watched(&mut self, root: &Root) -> anyhow::Result<()> {
+        if self.watcher.try_wait()?.is_some() {
+            self.watcher = watch(root, self.own.as_ref())?;
+        }
+        Ok(())
+    }
+}
+
+fn watch(root: &Root, supervisor: Option<&Process>) -> anyhow::Result<Child> {
+    let supervisor = supervisor.context("the supervisor is not in the process list")?;
+    let log = open_log(root, "supervisor")?;
+    own_program(root, "watch")?
+        .command()
+        .arg(serde_json::to_string(supervisor)?)
+        .stdin(Stdio::piped())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+        .context("cannot start the watcher")
+}
+
+pub async fn watch_over(root: &Root, supervisor: &Process) -> anyhow::Result<()> {
+    leave_the_terminal()?;
+    let mut nothing = Vec::new();
+    std::io::stdin().read_to_end(&mut nothing)?;
+    let record = Record::load(root)?;
+    if record.supervisor.as_ref() == Some(supervisor) {
+        println!("the supervisor is gone, its parts are stopped");
+        Family::of(record.family)
+            .with(heirs(&marker(root))?)
+            .end()
+            .await?;
+    }
+    Ok(())
+}

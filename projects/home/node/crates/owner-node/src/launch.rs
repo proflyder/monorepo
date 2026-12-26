@@ -1,5 +1,4 @@
-use std::fs::{DirBuilder, File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -9,15 +8,15 @@ use node_release::system::replace_file;
 use serde::{Deserialize, Serialize};
 
 use crate::config::NodeConfig;
-use crate::environment::{self, Variables};
+use crate::environment::{self, Variables, neutral_folder};
 use crate::layout::{
     ADAPTER_PROGRAM, ADAPTER_STATE, ADAPTERS, CONTROL_SOCKET, GUARD_CONFIG, GUARD_PROGRAM,
-    GUARD_STATE, LOGS, PROGRAM, REVOCATIONS, T3_DATA, T3_PROGRAM, T3_SETTINGS,
+    GUARD_STATE, LOGS, PROGRAM, REVOCATIONS, T3_DATA, T3_PROGRAM, T3_SETTINGS, installed,
 };
 use crate::process::clean;
 use crate::settings;
+use crate::system::files::{create_directories, private};
 
-const PRIVATE_DIRECTORY: u32 = 0o700;
 const PRIVATE_FILE: u32 = 0o600;
 const LARGEST_LOG: u64 = 10 * 1024 * 1024;
 
@@ -78,26 +77,24 @@ pub fn text(root: &Root, path: &str) -> String {
     root.path(path).display().to_string()
 }
 
-#[must_use]
-pub fn own_program(root: &Root, action: &str) -> Launch {
-    Launch {
-        program: root.path(PROGRAM),
+pub fn own_program(root: &Root, action: &str) -> anyhow::Result<Launch> {
+    Ok(Launch {
+        program: installed(root, PROGRAM)?,
         arguments: vec![
             "--folder".to_owned(),
             root.base().display().to_string(),
             action.to_owned(),
         ],
         variables: Variables::new(),
-        folder: PathBuf::from("/"),
-    }
+        folder: neutral_folder(),
+    })
 }
 
-#[must_use]
-pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> Launch {
+pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<Launch> {
     let path = |path: &str| text(root, path);
-    match part {
+    Ok(match part {
         Part::Guard => Launch {
-            program: root.path(GUARD_PROGRAM),
+            program: installed(root, GUARD_PROGRAM)?,
             arguments: [
                 "serve",
                 "--as-owner",
@@ -115,10 +112,10 @@ pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> Launch {
             .map(str::to_owned)
             .to_vec(),
             variables: Variables::new(),
-            folder: PathBuf::from("/"),
+            folder: neutral_folder(),
         },
         Part::T3 => Launch {
-            program: root.path(T3_PROGRAM),
+            program: installed(root, T3_PROGRAM)?,
             arguments: [
                 "serve",
                 "--host",
@@ -133,28 +130,31 @@ pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> Launch {
             folder: config.owner.home.clone(),
         },
         Part::Adapter => Launch {
-            program: root.path(ADAPTER_PROGRAM),
+            program: installed(root, ADAPTER_PROGRAM)?,
             arguments: vec!["signals".to_owned(), "--as-owner".to_owned()],
-            variables: environment::adapter(root, config),
-            folder: PathBuf::from("/"),
+            variables: environment::adapter(root, config)?,
+            folder: neutral_folder(),
         },
-        Part::Pairing => own_program(root, "serve-pairing"),
-        Part::Revocations => own_program(root, "keep-revocations"),
-    }
+        Part::Pairing => own_program(root, "serve-pairing")?,
+        Part::Revocations => own_program(root, "keep-revocations")?,
+    })
 }
 
-#[must_use]
-pub fn pairing_code(root: &Root, config: &NodeConfig, arguments: &[&str]) -> Launch {
-    Launch {
-        program: root.path(T3_PROGRAM),
+pub fn pairing_code(
+    root: &Root,
+    config: &NodeConfig,
+    arguments: &[&str],
+) -> anyhow::Result<Launch> {
+    Ok(Launch {
+        program: installed(root, T3_PROGRAM)?,
         arguments: ["auth", "pairing", "create"]
             .iter()
             .chain(arguments)
             .map(|&part| part.to_owned())
             .collect(),
         variables: environment::pairing(root, config),
-        folder: PathBuf::from("/"),
-    }
+        folder: neutral_folder(),
+    })
 }
 
 pub fn prepare(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<()> {
@@ -180,11 +180,7 @@ fn write_settings(path: &Path, config: &NodeConfig) -> anyhow::Result<()> {
 }
 
 pub fn private_directory(path: &Path) -> anyhow::Result<()> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(PRIVATE_DIRECTORY)
-        .create(path)
-        .with_context(|| format!("cannot create {}", path.display()))
+    create_directories(path).with_context(|| format!("cannot create {}", path.display()))
 }
 
 pub fn open_log(root: &Root, name: &str) -> anyhow::Result<File> {
@@ -194,44 +190,51 @@ pub fn open_log(root: &Root, name: &str) -> anyhow::Result<File> {
     if path.metadata().is_ok_and(|log| log.len() > LARGEST_LOG) {
         std::fs::rename(&path, folder.join(format!("{name}.old.log")))?;
     }
-    OpenOptions::new()
+    private()
         .append(true)
         .create(true)
-        .mode(PRIVATE_FILE)
         .open(&path)
         .with_context(|| format!("cannot open {}", path.display()))
 }
 
 #[cfg(test)]
-mod tests {
-    use std::os::unix::fs::MetadataExt;
+pub(crate) mod tests {
+    use node_release::version::point_to;
 
     use super::*;
     use crate::config::tests::example;
+    use crate::layout::CURRENT;
 
-    fn root() -> Root {
-        Root::at(Path::new("/Users/owner/AgentHub"))
+    pub fn installed_root() -> (tempfile::TempDir, Root) {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = Root::at(directory.path());
+        let version = "0.1.0".parse().expect("version");
+        point_to(&root.path(CURRENT), version).expect("point");
+        (directory, root)
     }
 
     #[test]
     fn t3_listens_on_loopback_only_and_starts_in_the_home_folder() {
-        let launch = launch(Part::T3, &root(), &example());
+        let (_directory, root) = installed_root();
+        let launch = launch(Part::T3, &root, &example()).expect("launch");
         assert_eq!(
             launch.arguments.join(" "),
             "serve --host 127.0.0.1 --port 3783 --no-browser"
         );
-        assert_eq!(launch.folder, Path::new("/Users/owner"));
+        assert_eq!(launch.folder, example().owner.home);
     }
 
     #[test]
     fn every_program_and_every_path_is_in_the_own_folder() {
+        let (_directory, root) = installed_root();
         for part in Part::ALL {
-            let launch = launch(part, &root(), &example());
-            assert!(launch.program.starts_with("/Users/owner/AgentHub"));
-            for argument in &launch.arguments {
+            let launch = launch(part, &root, &example()).expect("launch");
+            assert!(launch.program.starts_with(root.base()));
+            for argument in launch.arguments.iter().map(Path::new) {
                 assert!(
-                    !argument.starts_with('/') || argument.starts_with("/Users/owner/AgentHub"),
-                    "{argument}"
+                    !argument.is_absolute() || argument.starts_with(root.base()),
+                    "{}",
+                    argument.display()
                 );
             }
         }
@@ -242,7 +245,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("directory");
         let root = Root::at(directory.path());
         let log = open_log(&root, "t3").expect("open");
-        assert_eq!(log.metadata().expect("metadata").mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            assert_eq!(log.metadata().expect("metadata").mode() & 0o777, 0o600);
+        }
         log.set_len(LARGEST_LOG + 1).expect("grow");
         let log = open_log(&root, "t3").expect("again");
         assert_eq!(log.metadata().expect("metadata").len(), 0);

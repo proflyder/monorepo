@@ -1,17 +1,19 @@
 use std::io;
+use std::mem::offset_of;
 use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::os::windows::process::CommandExt as _;
 use std::process::{Child, Command};
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_MORE_DATA, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT,
     JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenThread, ResumeThread,
@@ -21,6 +23,11 @@ use windows::core::{BOOL, PCWSTR};
 
 use super::error::failure;
 use super::handle::{owned, raw};
+
+const FIRST_ROOM: usize = 64;
+const HEADER_WORDS: usize =
+    offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+const ENDED: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Breakaway {
@@ -76,10 +83,50 @@ impl Job {
         Ok(child)
     }
 
+    pub fn processes(&self) -> io::Result<Vec<u32>> {
+        let mut room = FIRST_ROOM;
+        loop {
+            let mut buffer = vec![0_usize; HEADER_WORDS + room];
+            let length = u32::try_from(size_of_val(&buffer[..])).map_err(io::Error::other)?;
+            // SAFETY: the pointer and the length describe the live buffer, which is aligned for the structure.
+            let result = unsafe {
+                QueryInformationJobObject(
+                    Some(raw(&self.0)),
+                    JobObjectBasicProcessIdList,
+                    buffer.as_mut_ptr().cast(),
+                    length,
+                    None,
+                )
+            };
+            match result.map_err(|error| failure(&error)) {
+                Err(error) if is_too_small(&error) => room *= 2,
+                Err(error) => return Err(error),
+                Ok(()) => {
+                    // SAFETY: the call succeeded, so the buffer starts with this structure.
+                    let count = unsafe {
+                        (*buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>())
+                            .NumberOfProcessIdsInList
+                    };
+                    let ids = buffer[HEADER_WORDS..].iter().take(count as usize);
+                    return Ok(ids.filter_map(|&id| u32::try_from(id).ok()).collect());
+                }
+            }
+        }
+    }
+
+    pub fn end(&self) -> io::Result<()> {
+        // SAFETY: the handle is open for the duration of the call.
+        unsafe { TerminateJobObject(raw(&self.0), ENDED) }.map_err(|error| failure(&error))
+    }
+
     fn hold(&self, process: HANDLE) -> io::Result<()> {
         // SAFETY: both handles are open for the duration of the call.
         unsafe { AssignProcessToJobObject(raw(&self.0), process) }.map_err(|error| failure(&error))
     }
+}
+
+fn is_too_small(error: &io::Error) -> bool {
+    error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_MORE_DATA.0)
 }
 
 pub fn this_process_ends_with_its_job() -> io::Result<bool> {

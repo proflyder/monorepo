@@ -19,10 +19,15 @@ android-attestation = { path = "../../../../../packages/rust/android-attestation
 anyhow = { workspace = true }
 clap = { workspace = true }
 node-release = { path = "../node-release" }
-rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-owner = { path = "../../../../../packages/rust/windows-owner" }
 
 [dev-dependencies]
 node-testing = { path = "../node-testing" }

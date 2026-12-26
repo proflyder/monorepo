@@ -1,24 +1,21 @@
-use std::fs::Permissions;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use anyhow::{Context, ensure};
 use node_release::root::Root;
-use node_release::system::{System, replace_file, replace_link};
+use node_release::system::{System, replace_file};
 use serde_json::json;
 
 use crate::config::NodeConfig;
 use crate::launch::{private_directory, text};
 use crate::layout::{
-    ADAPTER_STATE, ADAPTERS, APP, BACKUPS, COMMAND, CONFIG, GUARD_CONFIG, GUARD_DIRECTORY,
-    GUARD_KEY, GUARD_PROGRAM, GUARD_STATE, LOGS, NAME, SHELL, SHELL_DIRECTORY, SIGNALS_SOCKET,
-    SOCKETS, STATE_DIRECTORY, T3_HOME, TEMPORARY, VERSIONS,
+    ADAPTER_STATE, ADAPTERS, APP, BACKUPS, CONFIG, GUARD_CONFIG, GUARD_DIRECTORY, GUARD_KEY,
+    GUARD_PROGRAM, GUARD_STATE, LOGS, SOCKETS, STATE_DIRECTORY, T3_HOME, TEMPORARY, VERSIONS,
+    installed,
 };
+use crate::system::files::{adapter_account, check_place, is_closed, own_entries, own_folder};
 
 const OWNER_GRANT_SECONDS: u32 = 8 * 60 * 60;
 const VIEWER_GRANT_SECONDS: u32 = 60 * 60;
-const OTHERS: u32 = 0o077;
-const LONGEST_SOCKET: usize = 103;
 
 pub const FOLDERS: &[(&str, &str)] = &[
     (VERSIONS, "programs, the current and the previous version"),
@@ -27,7 +24,11 @@ pub const FOLDERS: &[(&str, &str)] = &[
     (GUARD_STATE, "node key, clients and audit log"),
     (SOCKETS, "sockets between the parts"),
     (ADAPTERS, "socket between guard and adapter"),
-    (SHELL_DIRECTORY, "shell that hides the profile from T3"),
+    #[cfg(unix)]
+    (
+        crate::system::layout::SHELL_DIRECTORY,
+        "shell that hides the profile from T3",
+    ),
     (T3_HOME, "conversations and settings of T3"),
     (ADAPTER_STATE, "state of the adapter"),
     (BACKUPS, "copy of the T3 databases before an update"),
@@ -42,7 +43,7 @@ pub struct Entry {
 }
 
 pub fn files(config: &NodeConfig) -> anyhow::Result<Vec<Entry>> {
-    Ok(vec![
+    let mut files = vec![
         Entry {
             path: CONFIG,
             mode: 0o600,
@@ -53,15 +54,14 @@ pub fn files(config: &NodeConfig) -> anyhow::Result<Vec<Entry>> {
             mode: 0o600,
             text: guard_config(config)?,
         },
-        Entry {
-            path: SHELL,
-            mode: 0o700,
-            text: include_str!("../templates/zsh").to_owned(),
-        },
-    ])
+    ];
+    files.extend(own_entries());
+    Ok(files)
 }
 
 fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
+    let mut adapter = adapter_account();
+    adapter["modes"] = json!(["signals"]);
     let mut value = json!({
         "node_name": config.node,
         "relay_address": config.relay_address,
@@ -69,11 +69,7 @@ fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
         "client_relay_address": config.client_relay_address,
         "apps": {APP: {
             "connect": format!("tcp:{}", config.origin()),
-            "adapter": {
-                "uid": rustix::process::geteuid().as_raw(),
-                "gid": rustix::process::getegid().as_raw(),
-                "modes": ["signals"],
-            },
+            "adapter": adapter,
             "max_duration_s": {
                 "owner": OWNER_GRANT_SECONDS,
                 "viewer": VIEWER_GRANT_SECONDS,
@@ -88,11 +84,7 @@ fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
 
 pub fn claim(root: &Root) -> anyhow::Result<()> {
     let folder = root.base();
-    ensure!(
-        text(root, SIGNALS_SOCKET).len() <= LONGEST_SOCKET,
-        "the path of {} is too long for sockets",
-        folder.display()
-    );
+    check_place(root)?;
     match folder.symlink_metadata() {
         Ok(metadata) => ensure!(
             metadata.is_dir() && (root.path(VERSIONS).is_dir() || is_empty(folder)?),
@@ -102,8 +94,7 @@ pub fn claim(root: &Root) -> anyhow::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error).context("cannot look at the folder"),
     }
-    private_directory(folder)?;
-    std::fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+    own_folder(folder)?;
     for path in [VERSIONS, STATE_DIRECTORY] {
         private_directory(&root.path(path))?;
     }
@@ -118,7 +109,7 @@ pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::R
     for (path, _) in FOLDERS {
         private_directory(&root.path(path))?;
     }
-    let guard = text(root, GUARD_PROGRAM);
+    let guard = installed(root, GUARD_PROGRAM)?.display().to_string();
     for entry in files(config)? {
         let check = |staged: &Path| match (entry.path, staged.to_str()) {
             (GUARD_CONFIG, Some(staged)) => system
@@ -135,7 +126,8 @@ pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::R
         )
         .with_context(|| format!("cannot write {}", root.path(entry.path).display()))?;
     }
-    replace_link(&root.path(COMMAND), &format!("current/bin/{NAME}"))?;
+    #[cfg(unix)]
+    crate::system::files::link_command(root)?;
     if root.path(GUARD_KEY).symlink_metadata().is_err() {
         system
             .run(&guard, &["init", "--state-dir", &text(root, GUARD_STATE)])
@@ -146,21 +138,17 @@ pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::R
 
 pub fn altered(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<String>> {
     let mut altered = Vec::new();
-    let closed = |path: &Path| {
-        path.symlink_metadata()
-            .is_ok_and(|metadata| metadata.mode() & OTHERS == 0 && !metadata.is_symlink())
-    };
     let folders = FOLDERS.iter().map(|&(path, _)| root.path(path));
     altered.extend(
         folders
             .chain([root.base().to_owned(), root.path(GUARD_KEY)])
-            .filter(|path| !closed(path))
+            .filter(|path| !is_closed(path))
             .map(|path| path.display().to_string()),
     );
     for entry in files(config)? {
         let same = std::fs::read(root.path(entry.path))
             .is_ok_and(|content| content == entry.text.as_bytes());
-        if !same || !closed(&root.path(entry.path)) {
+        if !same || !is_closed(&root.path(entry.path)) {
             altered.push(text(root, entry.path));
         }
     }
@@ -168,17 +156,15 @@ pub fn altered(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<String>> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use node_testing::system::FakeSystem;
 
     use super::*;
     use crate::config::tests::example;
+    use crate::system::files::tests::{open_to_others, short_directory};
 
-    fn claimed() -> (tempfile::TempDir, Root) {
-        let directory = tempfile::Builder::new()
-            .prefix("hub")
-            .tempdir_in("/tmp")
-            .expect("directory");
+    pub fn claimed() -> (tempfile::TempDir, Root) {
+        let directory = short_directory();
         let root = Root::at(&directory.path().join("AgentHub"));
         claim(&root).expect("claim");
         (directory, root)
@@ -192,11 +178,10 @@ mod tests {
         assert!(system.called("check-config --as-owner"));
         assert!(system.called("hub-guard init --state-dir"));
         std::fs::write(root.path(GUARD_KEY), "key").expect("key");
-        std::fs::set_permissions(root.path(GUARD_KEY), Permissions::from_mode(0o600))
-            .expect("mode");
+        #[cfg(unix)]
+        crate::system::files::tests::close(&root.path(GUARD_KEY));
         assert!(altered(&root, &example()).expect("altered").is_empty());
-        std::fs::set_permissions(root.path(GUARD_CONFIG), Permissions::from_mode(0o644))
-            .expect("mode");
+        open_to_others(&root.path(GUARD_CONFIG));
         assert_eq!(altered(&root, &example()).expect("altered").len(), 1);
     }
 
@@ -228,10 +213,6 @@ mod tests {
         std::fs::create_dir(foreign.base()).expect("create");
         std::fs::write(foreign.path("/notes"), "text").expect("write");
         assert!(claim(&foreign).is_err());
-        let link = directory.path().join("link");
-        std::os::unix::fs::symlink(root.base(), &link).expect("link");
-        assert!(claim(&Root::at(&link)).is_err());
-        assert!(claim(&Root::at(&directory.path().join("x".repeat(90)))).is_err());
     }
 
     #[test]
@@ -242,18 +223,5 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[APP]["connect"], "tcp:127.0.0.1:3783");
         assert_eq!(apps[APP]["adapter"]["modes"], json!(["signals"]));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_shell_of_t3_does_not_read_the_profile_of_the_owner() {
-        let (directory, root) = claimed();
-        write(&root, &FakeSystem::default(), &example()).expect("write");
-        std::fs::write(directory.path().join(".zprofile"), "export SECRET=1\n").expect("write");
-        let mut command =
-            crate::process::clean(root.path(SHELL), &["-ilc", "echo \"$PATH:$SECRET\""]);
-        command.env("HOME", directory.path());
-        let text = node_release::system::complete(&mut command).expect("run");
-        assert_eq!(text, format!("{}:\n", crate::layout::SYSTEM_PATH));
     }
 }

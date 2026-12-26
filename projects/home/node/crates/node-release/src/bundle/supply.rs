@@ -1,12 +1,12 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use anyhow::{Context, ensure};
 
 use super::archive::{Hashing, Kind, relative, visit};
 use super::components::{Component, ContentKind};
+use crate::system::create_unpacked;
 
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -34,12 +34,7 @@ fn checked_copy(component: &Component, downloads: &Path, tree: &Path) -> anyhow:
         })?
         .take(MAX_BYTES);
     let path = tree.join(".download");
-    let mut copy = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)?;
+    let mut copy = create_unpacked(&path, false)?;
     std::fs::remove_file(&path)?;
     std::io::copy(&mut source, &mut copy).with_context(|| format!("cannot copy {name}"))?;
     copy.seek(SeekFrom::Start(0))?;
@@ -86,11 +81,7 @@ fn write(tree: &Path, into: &Path, executable: bool, from: &mut dyn Read) -> any
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(if executable { 0o755 } else { 0o644 })
-        .open(&target)
+    let mut file = create_unpacked(&target, executable)
         .with_context(|| format!("cannot create {}", into.display()))?;
     std::io::copy(from, &mut file)?;
     Ok(())

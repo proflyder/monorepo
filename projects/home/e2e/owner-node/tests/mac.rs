@@ -5,10 +5,8 @@ use std::process::Command;
 
 use agent_hub_e2e::relay::{RelayProcess, relay_key};
 use owner_node::layout::{T3_DATA, T3_WORKTREES};
-use owner_node::process::signal;
 use owner_node::record::Record;
-use owner_node_e2e::{Lab, contained, eventually, processes};
-use rustix::process::Signal;
+use owner_node_e2e::{Lab, contained, end, eventually, processes};
 
 fn numbers(record: &Record) -> Vec<Option<u32>> {
     let parts = record.parts.values();
@@ -42,7 +40,7 @@ fn the_parts_live_and_die_with_the_supervisor() {
 
         lab.start_agent();
         for part in numbers(&first).into_iter().flatten() {
-            signal(part, Signal::KILL);
+            end(part);
         }
         let restarted = eventually(|| {
             let record = lab.record();
@@ -57,7 +55,7 @@ fn the_parts_live_and_die_with_the_supervisor() {
         let known = eventually(|| lab.record().family.len() == numbers(&first).len() + 1);
         assert!(known, "{:?}", lab.record());
         let supervisor = lab.record().supervisor.expect("supervisor");
-        signal(supervisor.id, Signal::KILL);
+        end(supervisor.id);
         assert!(
             eventually(|| processes(&lab.folder).is_empty()),
             "{:?}",

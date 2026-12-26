@@ -7,13 +7,13 @@ use node_release::database::Databases;
 use node_release::provenance::Provenance;
 use node_release::replacement::{Node, replace};
 use node_release::root::Root;
-use node_release::system::{System, remove_if_present, replace_link};
-use node_release::version::{Version, keep_only, linked};
+use node_release::system::{System, remove_if_present};
+use node_release::version::{Version, keep_only, linked, point_to};
 
 use crate::config::NodeConfig;
 use crate::control::Control;
 use crate::files::{claim, write};
-use crate::layout::{BACKUPS, CONFIG, CURRENT, JOIN_TOKEN, T3_DATA, VERSIONS};
+use crate::layout::{BACKUPS, CONFIG, CURRENT, JOIN_TOKEN, MACHINE, T3_DATA, VERSIONS};
 use crate::state::State;
 
 const JOIN_ATTEMPTS: u32 = 60;
@@ -99,7 +99,7 @@ impl Lifecycle<'_> {
             .context("there is no previous version to return to")?;
         ensure!(
             self.version_path(previous).is_dir(),
-            "version {previous} is no longer on this Mac"
+            "version {previous} is no longer on this {MACHINE}"
         );
         self.refuse_running_agents(force)?;
         let state = State {
@@ -179,8 +179,7 @@ impl Lifecycle<'_> {
     }
 
     fn switch(&self, version: Version) -> anyhow::Result<()> {
-        replace_link(&self.root.path(CURRENT), &format!("versions/{version}"))
-            .context("cannot switch the current version")
+        point_to(&self.root.path(CURRENT), version).context("cannot switch the current version")
     }
 
     fn return_to(&self, version: Version, state: State) -> anyhow::Result<()> {
@@ -257,6 +256,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::tests::example;
     use crate::layout::{COMMAND, GUARD_STATE, PRODUCT};
+    use crate::system::files::tests::short_directory;
 
     #[derive(Default)]
     pub struct FakeControl {
@@ -307,10 +307,7 @@ pub(crate) mod tests {
 
     impl Fixture {
         pub fn new() -> Self {
-            let directory = tempfile::Builder::new()
-                .prefix("hub")
-                .tempdir_in("/tmp")
-                .expect("directory");
+            let directory = short_directory();
             let mut workshop = Workshop::new(&PRODUCT);
             workshop.components.truncate(1);
             Self {

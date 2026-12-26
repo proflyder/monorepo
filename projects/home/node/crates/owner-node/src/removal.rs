@@ -1,9 +1,9 @@
 use anyhow::{Context, ensure};
 use node_release::root::Root;
-use node_release::system::remove_if_present;
 
 use crate::layout::{T3_WORKTREES, VERSIONS};
 use crate::lifecycle::Lifecycle;
+use crate::system::files::remove_folder;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RemovalOptions {
@@ -25,7 +25,7 @@ pub fn remove(node: &Lifecycle<'_>, options: RemovalOptions) -> anyhow::Result<(
     );
     node.refuse_running_agents(options.force)?;
     node.control.stop()?;
-    remove_if_present(root.base()).context("cannot remove the folder")
+    remove_folder(root).context("cannot remove the folder")
 }
 
 fn has_worktrees(root: &Root) -> anyhow::Result<bool> {

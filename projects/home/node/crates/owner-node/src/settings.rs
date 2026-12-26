@@ -77,7 +77,7 @@ mod tests {
         assert_eq!(claude["enabled"], true);
         assert_eq!(
             claude["config"]["binaryPath"],
-            "/Users/owner/.local/bin/claude"
+            json!(config.agents[&Agent::Claude])
         );
     }
 

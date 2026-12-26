@@ -104,7 +104,7 @@ gets a permission error.
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
 - The guard and the adapter accept only root as their administrator. `--as-owner`, which
-  exists only in builds for macOS, puts the own user in its place.
+  exists only in builds for macOS and Windows, puts the own user in its place.
 - T3 gets a fixed list of variables (`environment.rs`), so a token, a proxy or an SSH
   agent of a terminal does not reach the agents. T3 also reads the login shell for its
   `PATH`; `SHELL` points to a small script that answers this one question without the

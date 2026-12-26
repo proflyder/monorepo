@@ -23,6 +23,10 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tar = { workspace = true }
 thiserror = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-owner = { path = "../../../../../packages/rust/windows-owner" }
 
 [dev-dependencies]
 node-testing = { path = "../node-testing" }

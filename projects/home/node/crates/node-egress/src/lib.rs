@@ -1,3 +1,4 @@
+#[cfg(unix)]
 pub mod activation;
 pub mod address;
 pub mod hosts;

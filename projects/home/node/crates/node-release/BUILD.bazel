@@ -16,7 +16,11 @@ DEPS = [
     "@crates//:sha2",
     "@crates//:tar",
     "@crates//:thiserror",
-]
+    "@crates//:zip",
+] + select({
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "//conditions:default": [],
+})
 
 rust_library(
     name = "node_release",
@@ -90,4 +94,29 @@ rust_clippy_test(
         ":supply_test",
         ":unit_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":archive_test",
+    ":node_release",
+    ":pack_test",
+    ":stage_test",
+    ":supply_test",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

@@ -8,11 +8,13 @@ DEPS = [
     "//projects/home/node/crates/node-release:node_release",
     "@crates//:anyhow",
     "@crates//:clap",
-    "@crates//:rustix",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:tokio",
-]
+] + select({
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "//conditions:default": ["@crates//:rustix"],
+})
 
 rust_library(
     name = "owner_node_lib",
@@ -40,7 +42,10 @@ rust_binary(
 rust_test(
     name = "unit_tests",
     size = "small",
-    compile_data = glob(["templates/*"]) + ["//projects/home/node:mac-node.example.json"],
+    compile_data = glob(["templates/*"]) + [
+        "//projects/home/node:mac-node.example.json",
+        "//projects/home/node:windows-node.example.json",
+    ],
     crate = ":owner_node_lib",
     edition = "2024",
     lint_config = ":workspace_lints",
@@ -74,4 +79,26 @@ rust_clippy_test(
         ":owner_node_lib",
         ":unit_tests",
     ],
+)
+
+WINDOWS_TARGETS = [
+    ":owner-node",
+    ":owner_node_lib",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

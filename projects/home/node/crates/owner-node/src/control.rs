@@ -1,19 +1,18 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use node_release::root::Root;
 use node_release::system::{System as _, complete};
-use rustix::process::Signal;
 
 use crate::config::NodeConfig;
-use crate::environment::marker;
-use crate::launch::{Part, open_log, own_program, text};
-use crate::layout::{CONTROL_SOCKET, GUARD_PROGRAM, GUARD_STATE};
-use crate::process::{Family, Local, agents_below, clean, heirs, signal, table, wait};
+use crate::launch::{open_log, own_program, text};
+use crate::layout::{CONTROL_SOCKET, GUARD_PROGRAM, GUARD_STATE, installed};
+use crate::process::{Local, clean, wait};
 use crate::record::{Record, supervisor};
+use crate::system::process::{agents, ask_to_end, end_leftovers, force_to_end, start_supervisor};
 
 const HEALTHY_WITHIN: Duration = Duration::from_secs(60);
 const SETTLE: Duration = Duration::from_secs(5);
@@ -42,13 +41,13 @@ impl Control for Background<'_> {
     fn start(&self, config: &NodeConfig) -> anyhow::Result<()> {
         self.end_leftovers()?;
         let log = open_log(self.0, "supervisor")?;
-        own_program(self.0, "supervise")
-            .command()
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()
-            .context("cannot start the supervisor")?;
-        if let Err(error) = self.healthy(config) {
+        let mut child = start_supervisor(
+            own_program(self.0, "supervise")?
+                .command()
+                .stdout(log.try_clone()?)
+                .stderr(log),
+        )?;
+        if let Err(error) = self.healthy(config, &mut child) {
             self.stop()
                 .with_context(|| format!("a part failed ({error:#}) and the rest did not stop"))?;
             return Err(error.context("everything is stopped again"));
@@ -58,9 +57,9 @@ impl Control for Background<'_> {
 
     fn stop(&self) -> anyhow::Result<()> {
         if let Some(process) = supervisor(self.0)? {
-            signal(process, Signal::TERM);
-            if !self.gone_within(STOPPED_WITHIN)? {
-                signal(process, Signal::KILL);
+            let asked = ask_to_end(self.0, process);
+            if asked.is_err() || !self.gone_within(STOPPED_WITHIN)? {
+                force_to_end(&Record::load(self.0)?, process)?;
                 ensure!(
                     self.gone_within(STOPPED_WITHIN)?,
                     "process {process} does not end"
@@ -74,21 +73,13 @@ impl Control for Background<'_> {
         if !self.is_running()? {
             return Ok(0);
         }
-        let record = Record::load(self.0)?;
-        let t3 = record
-            .parts
-            .get(&Part::T3)
-            .and_then(|part| part.process.as_ref());
-        Ok(match t3 {
-            Some(t3) => agents_below(&table()?, t3),
-            None => 0,
-        })
+        agents(&Record::load(self.0)?)
     }
 
     fn take_token(&self) -> anyhow::Result<()> {
         complete(
             clean(
-                self.0.path(GUARD_PROGRAM),
+                installed(self.0, GUARD_PROGRAM)?,
                 &["join", "--state-dir", &text(self.0, GUARD_STATE)],
             )
             .stdin(Stdio::inherit()),
@@ -102,8 +93,7 @@ impl Background<'_> {
     fn end_leftovers(&self) -> anyhow::Result<()> {
         let record = Record::load(self.0)?;
         if record != Record::default() {
-            let heirs = heirs(&marker(self.0))?;
-            wait(Family::of(record.family).with(heirs).end())?;
+            wait(end_leftovers(self.0, record.family))?;
             Record::default().save(self.0)?;
         }
         Ok(())
@@ -120,9 +110,17 @@ impl Background<'_> {
         Ok(true)
     }
 
-    fn healthy(&self, config: &NodeConfig) -> anyhow::Result<()> {
+    fn healthy(&self, config: &NodeConfig, child: &mut Child) -> anyhow::Result<()> {
         let started = Instant::now();
         while let Err(error) = self.once(config) {
+            if let Some(status) = child.try_wait()? {
+                #[cfg(windows)]
+                ensure!(
+                    !crate::system::supervision::was_refused(status),
+                    crate::system::supervision::KEPT_BY_TERMINAL
+                );
+                ensure!(status.success(), "the supervisor ended with {status}");
+            }
             if started.elapsed() > HEALTHY_WITHIN || self.gives_up()? {
                 return Err(error);
             }
@@ -172,7 +170,7 @@ impl Background<'_> {
 pub fn guard_answers(root: &Root) -> anyhow::Result<String> {
     Local
         .run(
-            &text(root, GUARD_PROGRAM),
+            &installed(root, GUARD_PROGRAM)?.display().to_string(),
             &["status", "--control-socket", &text(root, CONTROL_SOCKET)],
         )
         .context("the guard does not answer")

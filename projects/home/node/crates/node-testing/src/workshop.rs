@@ -31,12 +31,13 @@ impl Workshop {
             let path = directory.path().join("programs").join(program);
             std::fs::write(path, program).expect("write");
         }
+        let server = format!("t3-1/{}", product.server.trim_start_matches("t3/"));
         let downloads = [
             (
                 "t3",
                 archive(&[
                     ("t3-1", EntryType::Directory, b""),
-                    ("t3-1/t3", EntryType::Regular, b"server"),
+                    (&server, EntryType::Regular, b"server"),
                     ("t3-1/client/index.html", EntryType::Regular, b"page"),
                 ]),
                 ContentKind::Tree {

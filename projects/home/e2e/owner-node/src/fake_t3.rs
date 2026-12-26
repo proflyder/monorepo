@@ -10,6 +10,7 @@ const ANSWER: &str =
 const MISSING: &str = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
 
 fn agent() -> ! {
+    #[cfg(unix)]
     rustix::process::setsid().expect("own session");
     loop {
         std::thread::sleep(Duration::from_secs(60));
@@ -19,7 +20,7 @@ fn agent() -> ! {
 fn start_agent() {
     let path = std::env::var_os("PATH").expect("PATH");
     let program = std::env::split_paths(&path)
-        .map(|folder| folder.join("claude"))
+        .map(|folder| folder.join(format!("claude{}", std::env::consts::EXE_SUFFIX)))
         .find(|program| program.exists());
     let mut child = Command::new(program.expect("claude"))
         .stdin(Stdio::null())
@@ -77,7 +78,7 @@ fn serve(program: &Path, arguments: &[String]) -> ExitCode {
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().collect();
     if Path::new(&arguments[0])
-        .file_name()
+        .file_stem()
         .is_some_and(|name| name == "claude")
     {
         agent();

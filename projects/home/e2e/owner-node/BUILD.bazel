@@ -11,24 +11,38 @@ PROGRAMS = {
     "T3_ADAPTER_BIN": "//solutions/agent-hub/adapters/t3-adapter:t3-adapter",
 }
 
+WINDOWS = ["@platforms//os:windows"]
+
+MAC = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 DEPS = [
     "//packages/rust/android-attestation:android_attestation",
-    "//projects/home/e2e/agent-hub:agent_hub_e2e",
-    "//projects/home/node/crates/owner-node:owner_node_lib",
     "//projects/home/node/crates/node-release:node_release",
     "//projects/home/node/crates/node-testing:node_testing",
+    "//projects/home/node/crates/owner-node:owner_node_lib",
     "@crates//:anyhow",
-    "@crates//:hex",
-    "@crates//:rustix",
-    "@crates//:tar",
     "@crates//:tempfile",
-    "@crates//:tokio",
-]
+] + select({
+    "@platforms//os:windows": ["//packages/rust/windows-owner:windows_owner"],
+    "//conditions:default": [
+        "//projects/home/e2e/agent-hub:agent_hub_e2e",
+        "@crates//:hex",
+        "@crates//:rustix",
+        "@crates//:tar",
+        "@crates//:tokio",
+    ],
+})
 
 rust_library(
     name = "owner_node_e2e",
     testonly = True,
-    srcs = ["src/lib.rs"],
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/fake_t3.rs"],
+    ),
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS,
@@ -40,18 +54,32 @@ rust_binary(
     srcs = ["src/fake_t3.rs"],
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = ["@crates//:rustix"],
+    deps = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["@crates//:rustix"],
+    }),
 )
 
 rust_test(
     name = "owner_node_tests",
     size = "medium",
-    srcs = ["tests/owner_node.rs"],
+    srcs = ["tests/mac.rs"],
     data = PROGRAMS.values(),
     edition = "2024",
     env = {name: "$(rootpath {})".format(target) for name, target in PROGRAMS.items()},
     lint_config = ":workspace_lints",
     tags = ["no-sandbox"],
+    target_compatible_with = MAC,
+    deps = DEPS + [":owner_node_e2e"],
+)
+
+rust_test(
+    name = "windows_tests",
+    size = "medium",
+    srcs = ["tests/windows.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = WINDOWS,
     deps = DEPS + [":owner_node_e2e"],
 )
 
@@ -79,4 +107,26 @@ rust_clippy_test(
     size = "small",
     testonly = True,
     targets = TARGETS,
+)
+
+WINDOWS_TARGETS = [
+    ":fake-t3",
+    ":owner_node_e2e",
+    ":windows_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
 )

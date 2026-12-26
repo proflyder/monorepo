@@ -3792,6 +3792,8 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "windows-owner",
+ "zip",
 ]
 
 [[package]]
@@ -3803,6 +3805,7 @@ dependencies = [
  "node-release",
  "tar",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -4319,6 +4322,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-owner",
 ]
 
 [[package]]
@@ -4336,6 +4340,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "windows-owner",
 ]
 
 [[package]]

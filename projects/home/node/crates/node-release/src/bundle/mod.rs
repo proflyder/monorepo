@@ -14,6 +14,7 @@ use crate::version::Version;
 pub struct Product {
     pub name: &'static str,
     pub programs: &'static [&'static str],
+    pub server: &'static str,
     pub versions: &'static str,
     pub incoming: &'static str,
 }

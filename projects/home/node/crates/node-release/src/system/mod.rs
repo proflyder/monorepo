@@ -1,7 +1,26 @@
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+pub use unix::{
+    create_private, create_private_directory, create_unpacked, move_tree, remove_if_present,
+    replace_link,
+};
+#[cfg(windows)]
+pub use windows::{
+    create_private, create_private_directory, create_unpacked, move_tree, remove_if_present,
+};
+
+#[cfg(unix)]
+use unix::set_mode;
+#[cfg(windows)]
+use windows::set_mode;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
@@ -73,24 +92,14 @@ fn write_staged(
     mode: u32,
     prepare: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(staged)?;
+    let mut file = create_private(staged)?;
     file.write_all(contents)?;
     prepare(staged)?;
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+    set_mode(&file, mode)?;
     file.sync_all()
 }
 
-pub fn replace_link(path: &Path, target: &str) -> std::io::Result<()> {
-    let staged = staging(path)?;
-    symlink(target, &staged)?;
-    std::fs::rename(&staged, path)
-}
-
-pub fn remove_if_present(path: &Path) -> std::io::Result<()> {
+fn remove(path: &Path) -> std::io::Result<()> {
     let removed = match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
         Ok(_) => std::fs::remove_file(path),
@@ -108,15 +117,13 @@ mod tests {
 
     #[test]
     fn a_file_is_replaced_as_a_whole_with_its_mode() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("file");
         std::fs::write(&path, "old").expect("write");
         replace_file(&path, b"new", 0o640, |_| Ok(())).expect("replace");
         assert_eq!(std::fs::read(&path).expect("read"), b"new");
-        let mode = path.metadata().expect("metadata").permissions().mode();
-        assert_eq!(mode & 0o777, 0o640);
+        #[cfg(unix)]
+        assert_eq!(unix::mode(&path) & 0o777, 0o640);
         replace_file(&path, b"lost", 0o640, |_| {
             Err(std::io::ErrorKind::PermissionDenied.into())
         })
@@ -128,6 +135,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).expect("read"), b"new");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_is_removed_without_its_target() {
         let directory = tempfile::tempdir().expect("directory");

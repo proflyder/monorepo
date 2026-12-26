@@ -27,6 +27,11 @@ pub struct Order {
 }
 
 impl Order {
+    #[must_use]
+    pub const fn platform(&self) -> Platform {
+        self.platform
+    }
+
     pub fn fill(&self, product: &Product) -> anyhow::Result<PathBuf> {
         pack(
             &Inputs {

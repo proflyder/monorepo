@@ -4,4 +4,5 @@ exports_files([
     "components.json",
     "mac-node.example.json",
     "node.example.json",
+    "windows-node.example.json",
 ])

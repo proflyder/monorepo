@@ -39,5 +39,14 @@
       "sha256": "602fd5e77515e30f04c9f1b08b7e2ea6f4a1cd8a32b4f375d0d669dd030f8cec",
       "content": { "tree": { "strip": "t3-0.1.17-darwin-arm64", "into": "t3" } }
     }
+  ],
+  "win32-x64": [
+    {
+      "name": "t3",
+      "version": "0.1.17",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-win32-x64.zip",
+      "sha256": "9ac0650518e96406ea44c5d81dc5ab4e6baf31637a054fdf0e7ddf00bb18295a",
+      "content": { "tree": { "strip": "t3-0.1.17-win32-x64", "into": "t3" } }
+    }
   ]
 }

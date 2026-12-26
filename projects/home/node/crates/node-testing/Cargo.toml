@@ -16,6 +16,7 @@ flate2 = { workspace = true }
 node-release = { path = "../node-release" }
 tar = { workspace = true }
 tempfile = { workspace = true }
+zip = { workspace = true }
 
 [lints]
 workspace = true

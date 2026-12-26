@@ -10,7 +10,7 @@ use super::{Manifest, Product, contents, supply};
 use crate::agent::Agent;
 use crate::provenance::Provenance;
 use crate::root::Root;
-use crate::system::remove_if_present;
+use crate::system::{create_private_directory, move_tree, remove_if_present};
 use crate::version::Version;
 
 const MAX_ATTESTATION: u64 = 4 * 1024 * 1024;
@@ -88,7 +88,7 @@ pub fn stage(
         if target.exists() {
             bail!("version {version} is already on this node");
         }
-        std::fs::rename(tree, &target).context("cannot place the new version")
+        move_tree(tree, &target).context("cannot place the new version")
     })?;
     Ok(version)
 }
@@ -122,18 +122,12 @@ fn with_tree(
 ) -> anyhow::Result<()> {
     let incoming = root.path(source.product.incoming);
     remove_if_present(&incoming)?;
-    create_private(&incoming)?;
+    create_private_directory(&incoming)?;
     let placed =
         build_tree(source, downloads, provenance, agents, &incoming).and_then(|tree| place(&tree));
     let removed = remove_if_present(&incoming);
     placed?;
     Ok(removed?)
-}
-
-fn create_private(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
 fn build_tree(
@@ -167,12 +161,5 @@ fn build_tree(
     );
     supply::add(chosen(&manifest.components, agents), downloads, &tree)?;
     contents::check(&tree, source.product, agents)?;
-    set_traversable(&tree)?;
     Ok(tree)
-}
-
-fn set_traversable(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }

@@ -12,6 +12,7 @@ use crate::agent::Agent;
 pub enum Platform {
     LinuxX64,
     DarwinArm64,
+    Win32X64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,12 +120,14 @@ mod tests {
         let components = parse(PINNED, Platform::LinuxX64).expect("components");
         let names: Vec<_> = components.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["t3", "claude", "codex", "codexcodemodehost"]);
-        let mac = parse(PINNED, Platform::DarwinArm64).expect("components");
-        assert_eq!(mac.len(), 1);
-        assert_eq!(
-            (&mac[0].name, &mac[0].version),
-            (&components[0].name, &components[0].version)
-        );
+        for platform in [Platform::DarwinArm64, Platform::Win32X64] {
+            let other = parse(PINNED, platform).expect("components");
+            assert_eq!(other.len(), 1);
+            assert_eq!(
+                (&other[0].name, &other[0].version),
+                (&components[0].name, &components[0].version)
+            );
+        }
     }
 
     #[test]
