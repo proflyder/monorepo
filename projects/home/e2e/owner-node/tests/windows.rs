@@ -78,6 +78,36 @@ fn the_parts_live_and_die_with_the_supervisor() {
 }
 
 #[test]
+fn the_assistant_comes_and_goes_beside_a_running_t3() {
+    let test = "the_assistant_comes_and_goes_beside_a_running_t3";
+    contained(test, |lab| {
+        installed(lab);
+        lab.hub(&["start"]).expect("started");
+        let first = numbers(&lab.record());
+        for _ in 0..2 {
+            lab.hub(&["assistant", "on"]).expect("is on");
+        }
+        let with_the_assistant = numbers(&lab.record());
+        assert_eq!(with_the_assistant.iter().flatten().count(), 7);
+        assert!(first.iter().all(|part| with_the_assistant.contains(part)));
+        lab.update("0.2.0", false, false).expect("update");
+        lab.hub(&["status"]).expect("assistant on");
+        let updated = numbers(&lab.record());
+        assert_eq!(updated.iter().flatten().count(), 7);
+        for _ in 0..2 {
+            lab.hub(&["assistant", "off"]).expect("is off");
+        }
+        let left = numbers(&lab.record());
+        assert_eq!(left.iter().flatten().count(), 5);
+        assert!(
+            left.iter()
+                .all(|part| updated.contains(part) || part.is_none())
+        );
+        lab.hub(&["remove"]).expect("removed");
+    });
+}
+
+#[test]
 fn the_checks_see_a_node_without_a_relay() {
     contained("the_checks_see_a_node_without_a_relay", |lab| {
         installed(lab);

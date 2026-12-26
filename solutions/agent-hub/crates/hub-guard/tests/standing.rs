@@ -9,7 +9,7 @@ use hub_guard::config::ConfigSource as _;
 use hub_guard::control::{Command, Reply};
 use hub_identity::file::replace_private;
 use hub_protocol::channel::guard_frame::Response;
-use hub_protocol::channel::{ChallengeRequest, GrantAction, ListGrants};
+use hub_protocol::channel::{GrantAction, ListGrants};
 
 use support::*;
 
@@ -255,7 +255,7 @@ async fn a_grant_that_cannot_be_stored_does_not_open() {
         let mode = std::fs::Permissions::from_mode(mode);
         std::fs::set_permissions(node.directory.path(), mode).expect("mode");
     };
-    let wish: ChallengeRequest = assistant().open_until_revoked();
+    let wish = assistant().open_until_revoked();
     let envelope = phone().sign(&owner.challenge(wish).await);
     mode(0o500);
     let answer = owner.ask(envelope).await;

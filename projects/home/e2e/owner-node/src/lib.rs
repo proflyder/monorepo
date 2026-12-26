@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use agent_hub_e2e::relay::{RelayProcess, relay_key};
 use android_attestation::RevocationList;
 use node_release::agent::Agent;
 use node_release::bundle::stage::Source;
@@ -13,7 +14,7 @@ use node_release::version::{Version, linked};
 use node_testing::workshop::{FakeProvenance, Workshop, signed};
 use owner_node::config::{NodeConfig, Owner};
 use owner_node::control::Background;
-use owner_node::layout::{COMMAND, CURRENT, PRODUCT, REVOCATIONS, T3_PROGRAM};
+use owner_node::layout::{COMMAND, CURRENT, PRODUCT, REVOCATIONS, T3_DATA, T3_PROGRAM};
 use owner_node::lifecycle::{Lifecycle, UpdateOptions};
 use owner_node::process::Local;
 use owner_node::record::Record;
@@ -130,6 +131,14 @@ impl Lab {
             client_relay_address: "relay.example.com:7444".to_owned(),
             android_app: None,
         }
+    }
+
+    #[must_use]
+    pub fn config_for(&self, relay: &RelayProcess) -> NodeConfig {
+        let SocketAddr::V4(address) = relay.ports.nodes else {
+            panic!("no IPv4 address");
+        };
+        self.config(address, hex::encode(relay_key().as_bytes()))
     }
 
     #[must_use]
@@ -262,6 +271,13 @@ impl Lab {
         let mut answer = String::new();
         stream.read_to_string(&mut answer).expect("answer");
         assert!(eventually(|| self.agents() == 1), "no agent");
+    }
+
+    #[must_use]
+    pub fn calls(&self, tool: &str) -> usize {
+        let calls = std::fs::read_to_string(self.root.path(T3_DATA).join("calls"));
+        let calls = calls.unwrap_or_default();
+        calls.lines().filter(|line| line.starts_with(tool)).count()
     }
 
     #[must_use]

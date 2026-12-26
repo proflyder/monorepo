@@ -12,16 +12,18 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "fake-t3"
-path = "src/fake_t3.rs"
+path = "src/fake_t3/main.rs"
 
 [dependencies]
 agent-hub-e2e = { path = "../agent-hub" }
 android-attestation = { path = "../../../../packages/rust/android-attestation" }
 anyhow = { workspace = true }
 hex = { workspace = true }
+hub-protocol = { path = "../../../../solutions/agent-hub/crates/hub-protocol" }
 owner-node = { path = "../../node/crates/owner-node" }
 node-release = { path = "../../node/crates/node-release" }
 node-testing = { path = "../../node/crates/node-testing" }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 
