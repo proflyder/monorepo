@@ -33,6 +33,13 @@ on:
         required: false
         default: ""
         type: string
+      windows_test:
+        description: >-
+          Optional command, run from workdir in Git Bash on a Windows runner
+          with the directory of the built artifact as its argument (script kind)
+        required: false
+        default: ""
+        type: string
       artifacts:
         description: Space separated artifact paths, relative to workdir (script kind)
         required: false
@@ -226,6 +233,29 @@ jobs:
         env:
           TEST_COMMAND: ${{ inputs.macos_test }}
         run: bash -eu -o pipefail -c "$TEST_COMMAND \"\$1\"" -- "$RUNNER_TEMP/artifact"
+
+  windows-test:
+    name: windows test / ${{ inputs.unit }}
+    needs: native
+    if: inputs.windows_test != ''
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: ${{ inputs.workdir }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.unit }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Test ${{ inputs.unit }} on Windows
+        working-directory: ${{ inputs.workdir }}
+        shell: bash
+        env:
+          TEST_COMMAND: ${{ inputs.windows_test }}
+        run: bash -eu -o pipefail -c "$TEST_COMMAND \"\$1\"" -- "$(cygpath -u "$RUNNER_TEMP")/artifact"
 
   pulsar-build:
     name: native / pulsar-build (${{ matrix.arch }})

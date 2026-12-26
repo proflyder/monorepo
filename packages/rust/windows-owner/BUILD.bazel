@@ -1,0 +1,87 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+WINDOWS = ["@platforms//os:windows"]
+
+DEPS = select({
+    "@platforms//os:windows": [
+        "@crates//:thiserror",
+        "@crates//:tokio",
+        "@crates//:windows",
+    ],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "windows_owner",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":windows_owner",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "owner-probe",
+    testonly = True,
+    srcs = ["src/bin/owner_probe.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = WINDOWS,
+    deps = DEPS + [":windows_owner"],
+)
+
+rust_test(
+    name = "system_tests",
+    size = "medium",
+    srcs = glob(["tests/system/**/*.rs"]),
+    crate_root = "tests/system/main.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = WINDOWS,
+    deps = DEPS + [
+        ":windows_owner",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+WINDOWS_TARGETS = [
+    ":owner-probe",
+    ":system_tests",
+    ":windows_owner",
+]
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    testonly = True,
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = WINDOWS_TARGETS,
+)

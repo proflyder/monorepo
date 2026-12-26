@@ -56,10 +56,9 @@ modules run on any host.
 
 ## Code notes
 
-- `unsafe` is only in `src/system/`. Everything that decides is outside it, behind
+- `unsafe` is only in `src/system/` and in the shared crate `windows-owner`, which looks
+  up the owner of a connection. Everything that decides is outside it, behind
   `ProcessLookup`, `Authenticator` and `Ui`.
-- Listeners use `SO_EXCLUSIVEADDRUSE`. Without it another program could bind the
-  same address and take over connections.
 - Every approval is verified on the PC before it is sent, so a wrong form of the
   signature shows up here and not as a refusal of the node.
 - A credential that Windows can sync to other devices is refused.

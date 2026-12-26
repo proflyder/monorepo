@@ -1,9 +1,8 @@
 mod consent;
 mod hello;
 mod keys;
-mod process;
+mod lookup;
 mod program;
-mod socket;
 mod text;
 mod tpm;
 mod tray;

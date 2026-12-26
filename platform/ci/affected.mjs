@@ -159,6 +159,7 @@ export function normalizeConfig(data, label = "units") {
       nativeBuild: String(native.build ?? ""),
       nativeTest: String(native.test ?? ""),
       nativeMacosTest: String(native.macos_test ?? ""),
+      nativeWindowsTest: String(native.windows_test ?? ""),
       nativeArtifacts: list(native.artifacts),
       nativeChecksums: String(native.checksums ?? ""),
       deployImages: list(deploy.images),
@@ -2243,6 +2244,7 @@ export function matrixEntries(route_, config) {
     build: unit.nativeBuild,
     test: unit.nativeTest,
     macos_test: nativeOwnChange(unit, ...nativeChange) ? unit.nativeMacosTest : "",
+    windows_test: nativeOwnChange(unit, ...nativeChange) ? unit.nativeWindowsTest : "",
     artifacts: space(unit.nativeArtifacts),
     checksums: unit.nativeChecksums,
   }));

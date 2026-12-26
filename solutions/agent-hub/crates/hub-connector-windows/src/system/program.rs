@@ -16,11 +16,11 @@ use hub_identity::signer::KeyStore as _;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use windows_owner::process::own_sid;
 
 use super::consent::MessageConsent;
 use super::keys::DeviceKeys;
-use super::process::{SystemProcesses, own_sid};
-use super::socket::ExclusiveBinder;
+use super::lookup::{ExclusiveBinder, SystemProcesses};
 use super::tray::Tray;
 use crate::controller::Controller;
 use crate::notice::{RefusalNotices, Ui as _};
@@ -91,7 +91,7 @@ fn agent(
 ) -> Result<Agent<TcpDialers>, Failure> {
     let owner = ProcessOwnerCheck {
         lookup: SystemProcesses,
-        user_sid: own_sid().ok_or("the own user cannot be determined")?,
+        user_sid: own_sid()?,
         programs: Programs::new(directory),
     };
     let channels = toolkit.channels.clone();

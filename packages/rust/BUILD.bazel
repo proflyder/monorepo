@@ -46,6 +46,8 @@ _ALL_TARGETS = [
     "//packages/rust/voice-contract:voice_contract",
     "//packages/rust/wakegrant-protocol:wakegrant_protocol",
     "//packages/rust/wakegrant-protocol:protocol_tests",
+    "//packages/rust/windows-owner:unit_tests",
+    "//packages/rust/windows-owner:windows_owner",
 ]
 
 rustfmt_test(

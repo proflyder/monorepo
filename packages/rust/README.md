@@ -34,6 +34,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `forced-ssh` | one-exec SSH client for a forced command with pinned `known_hosts` |
 | `voice-contract` | serde types of the mcp-gateway voice API `/v1/voice/*` |
 | `wakegrant-protocol` | portable wakegrant wire layer, no I/O, builds for Windows ([PROTOCOL](../contracts/wakegrant/PROTOCOL.md)) |
+| `windows-owner` | Windows jobs, consoles, pipes and sockets checked against the user who runs the program ([README](windows-owner/README.md)) |
 
 ## Code notes
 

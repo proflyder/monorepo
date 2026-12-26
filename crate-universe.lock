@@ -1,5 +1,5 @@
 {
-  "checksum": "0d2792fd16cd1df90645785d241dcc910a602a5453ae8a959fd2657616c1bde5",
+  "checksum": "367326ed509f13859b135841f61e7a2396bf8cfc89bf91ff700852c8089d3928",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -35257,10 +35257,13 @@
           "Win32_System_DataExchange",
           "Win32_System_Diagnostics",
           "Win32_System_Diagnostics_Debug",
+          "Win32_System_Diagnostics_ToolHelp",
+          "Win32_System_JobObjects",
           "Win32_System_Kernel",
           "Win32_System_LibraryLoader",
           "Win32_System_Memory",
           "Win32_System_Performance",
+          "Win32_System_Pipes",
           "Win32_System_Power",
           "Win32_System_ProcessStatus",
           "Win32_System_Registry",
@@ -35649,6 +35652,57 @@
         }
       ],
       "version": "0.3.1"
+    },
+    "windows-owner 0.1.0": {
+      "common_attrs": {
+        "deps": {
+          "common": [],
+          "selects": {
+            "cfg(windows)": [
+              {
+                "id": "thiserror 2.0.21",
+                "target": "thiserror"
+              },
+              {
+                "id": "tokio 1.54.1",
+                "target": "tokio"
+              },
+              {
+                "id": "windows 0.62.2",
+                "target": "windows"
+              }
+            ]
+          }
+        },
+        "deps_dev": {
+          "common": [],
+          "selects": {
+            "cfg(windows)": [
+              {
+                "id": "tempfile 3.27.0",
+                "target": "tempfile"
+              }
+            ]
+          }
+        },
+        "edition": "2024"
+      },
+      "library_target_name": "windows_owner",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "windows-owner",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_owner",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
     },
     "windows-result 0.4.1": {
       "common_attrs": {
@@ -38747,6 +38801,7 @@
     "voicestream 0.1.0": "projects/station/tools/voice-recorder/helper",
     "wakegrant 0.1.0": "solutions/wakegrant/crates/wakegrant",
     "wakegrant-protocol 0.1.0": "packages/rust/wakegrant-protocol",
-    "wallpaper-engine 0.1.0": "solutions/bulb/engine/core"
+    "wallpaper-engine 0.1.0": "solutions/bulb/engine/core",
+    "windows-owner 0.1.0": "packages/rust/windows-owner"
   }
 }

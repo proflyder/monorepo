@@ -102,6 +102,7 @@ export function nativeEntry(unit) {
     build: unit.nativeBuild,
     test: unit.nativeTest,
     macos_test: unit.nativeMacosTest,
+    windows_test: unit.nativeWindowsTest,
     artifacts: unit.nativeArtifacts.join(" "),
     checksums: unit.nativeChecksums,
     publish_repository: unit.nativePublishRepository,
