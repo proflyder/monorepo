@@ -42,11 +42,12 @@
     <string name="nodes_renew_access">Renew access</string>
     <string name="nodes_close_access">Close access</string>
     <string name="nodes_close_for">Close access to %1$s</string>
+    <string name="nodes_revoke_access">Revoke access</string>
     <string name="nodes_close_pending">Closed on this phone. The machine did not confirm; the app will repeat the request on the next connection.</string>
     <string name="nodes_open_until">Open until %1$s</string>
     <string name="nodes_assistant_missing">No app for the assistant</string>
-    <string name="nodes_up_to">up to %1$s</string>
-    <string name="nodes_assistant_note">The assistant can start and follow only its own tasks.</string>
+    <string name="nodes_until_revoked">Until revoked</string>
+    <string name="nodes_assistant_note">The assistant can start and follow only its own tasks. The access has no end date and survives a restart of the machine, until you revoke it.</string>
     <string name="nodes_forget">Forget this machine</string>
     <string name="nodes_forget_hint">Deletes its keys from this phone</string>
     <string name="nodes_forget_question">Delete the keys of this machine from the phone? The machine keeps this phone in its client list until you remove it there.</string>
@@ -106,6 +107,7 @@
     <string name="nodes_prompt_app">App: %1$s</string>
     <string name="nodes_prompt_role">Allows: %1$s</string>
     <string name="nodes_prompt_duration">Duration: %1$s</string>
+    <string name="nodes_prompt_until_revoked">until revoked</string>
     <string name="nodes_problem_offline">The machine is not reachable</string>
     <string name="nodes_problem_node_offline">The machine is offline</string>
     <string name="nodes_problem_other_key">The machine answered with another key. The connection is closed.</string>

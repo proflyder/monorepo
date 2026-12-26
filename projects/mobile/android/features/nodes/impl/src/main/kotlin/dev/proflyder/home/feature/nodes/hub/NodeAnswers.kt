@@ -7,6 +7,7 @@ import agenthub.proto.channel.v1.Grant
 import agenthub.proto.channel.v1.HistoryEntry
 import agenthub.proto.channel.v1.HistoryPage
 import agenthub.proto.channel.v1.NodeStatus
+import agenthub.proto.channel.v1.Role
 import agenthub.protocol.KeyIds
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.feature.nodes.model.ClockTrouble
@@ -35,6 +36,7 @@ internal class NodeAnswers(private val clock: Clock) {
         appId = grant.appId,
         role = grant.role,
         deadlineNanos = clock.elapsedNanos() + grant.remainingS.coerceAtLeast(0).seconds.inWholeNanoseconds,
+        isUntilRevoked = grant.untilRevoked && grant.role == Role.ROLE_ASSISTANT,
     )
 
     fun client(client: EnrolledClient): NodeClient =
@@ -46,7 +48,7 @@ internal class NodeAnswers(private val clock: Clock) {
     private fun apps(statuses: List<AppStatus>): List<NodeApp> = statuses.filter { KeyIds.isAppId(it.appId) }.map(::app)
 
     private fun app(status: AppStatus): NodeApp =
-        NodeApp(status.appId, status.state == AppState.APP_STATE_RUNNING, status.maxDurationS.coerceAtLeast(0))
+        NodeApp(status.appId, status.state == AppState.APP_STATE_RUNNING, status.maxDurationS.coerceAtLeast(0), status.untilRevoked)
 
     private fun line(entry: HistoryEntry): HistoryLine = HistoryLine(
         sequence = entry.sequence,

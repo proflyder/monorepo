@@ -9,14 +9,13 @@ import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.ClockTrouble
-import dev.proflyder.home.feature.nodes.model.NodeApp
+import dev.proflyder.home.feature.nodes.model.NodeGrant
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import java.util.Date
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 internal class NodeTexts(val context: Context) {
     fun app(appId: String): String = if (appId == T3_APP_ID) text(R.string.nodes_app_t3) else appId
@@ -61,7 +60,10 @@ internal class NodeTexts(val context: Context) {
         is ClockTrouble.Difference -> text(R.string.nodes_clock_difference, duration(trouble.span))
     }
 
-    fun limit(app: NodeApp): String = text(R.string.nodes_up_to, duration(app.maxSeconds.seconds))
+    fun term(grants: List<NodeGrant>, nowNanos: Long): String? {
+        if (grants.any { it.isUntilRevoked }) return text(R.string.nodes_until_revoked)
+        return grants.maxOfOrNull { it.left(nowNanos) }?.let(::duration)
+    }
 
     fun problem(problem: NodeProblem): String = text(
         when (problem) {

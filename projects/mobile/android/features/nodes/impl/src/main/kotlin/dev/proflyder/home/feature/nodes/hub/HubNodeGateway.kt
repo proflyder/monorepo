@@ -100,6 +100,7 @@ internal class HubNodeGateway(
             .setTargetClientId(order.targetClientId)
             .setAppId(order.appId)
             .setDurationS(order.seconds)
+            .setUntilRevoked(order.isUntilRevoked)
             .build()
 
         suspend fun run(signer: ApprovalSigner): HubResult<Approval> =
@@ -147,7 +148,8 @@ internal class HubNodeGateway(
         private fun isOrderedGrant(answer: ApprovalAccepted): Boolean {
             val grant = answer.grant
             val isSame = grant.clientId == order.targetClientId && grant.appId == order.appId
-            return isSame && grant.remainingS in 1..order.seconds
+            val hasTerm = if (order.isUntilRevoked) grant.remainingS == 0 else grant.remainingS in 1..order.seconds
+            return isSame && hasTerm && grant.untilRevoked == order.isUntilRevoked
         }
     }
 

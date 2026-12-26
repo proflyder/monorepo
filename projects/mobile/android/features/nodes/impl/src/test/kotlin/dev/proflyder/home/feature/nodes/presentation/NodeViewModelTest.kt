@@ -321,13 +321,12 @@ class NodeViewModelTest {
     }
 
     @Test
-    fun theAssistantGetsItsOwnTimeAndAClientCanBeClosedAndRemoved() = runBlocking {
+    fun theAssistantGetsAccessUntilRevokedAndAClientCanBeClosedAndRemoved() = runBlocking {
         read()
         gateway.clients = HubResult.Success(listOf(assistant))
         viewModel.dispatch(NodeIntent.ShowTab(NodeTab.CLIENTS))
         state { it.clients.items == listOf(assistant) }
         viewModel.dispatch(NodeIntent.ToggleClient(assistant.id))
-        viewModel.dispatch(NodeIntent.ChooseAssistantTime(30 * 24 * HOUR))
         viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
         state { it.isFree && gateway.orders.size == 1 }
         viewModel.dispatch(NodeIntent.CloseForClient(assistant.id, ASSISTANT_APP_ID))
@@ -338,7 +337,7 @@ class NodeViewModelTest {
         state { it.isFree && gateway.orders.size == 3 }
 
         val expected = listOf(
-            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID, 30 * 24 * HOUR),
+            GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID, isUntilRevoked = true),
             GrantOrder(GrantAction.GRANT_ACTION_CLOSE, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID),
             GrantOrder(GrantAction.GRANT_ACTION_REVOKE_CLIENT, assistant.id, Role.ROLE_ASSISTANT),
         )
@@ -382,18 +381,15 @@ class NodeViewModelTest {
     }
 
     @Test
-    fun theAssistantTimeFollowsTheLimitAndNeedsAnApp() = runBlocking {
-        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = listOf(NodeFixtures.assistantApp(2 * HOUR))))
-        read()
-        viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
-        state { it.isFree && gateway.orders.size == 1 }
-        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, assistant.id, Role.ROLE_ASSISTANT, ASSISTANT_APP_ID, 2 * HOUR), gateway.orders.single())
-
-        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = emptyList()))
-        viewModel.dispatch(NodeIntent.Refresh)
-        state { it.assistantApp == null && !it.isPulled }
-        viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
-        assertEquals(1, gateway.orders.size)
+    fun aMachineWithoutLastingAccessGetsNoOrderForTheAssistant() = runBlocking {
+        val timed = NodeFixtures.assistantApp().copy(maxSeconds = 2 * HOUR, isUntilRevoked = false)
+        listOf(emptyList(), listOf(timed)).forEach { apps ->
+            gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = apps))
+            viewModel.dispatch(NodeIntent.Refresh)
+            state { it.node?.live?.reading?.assistantApps == apps && !it.isPulled }
+            viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
+        }
+        assertTrue(gateway.orders.isEmpty())
     }
 
     private suspend fun read() {

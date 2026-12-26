@@ -87,7 +87,6 @@ internal class NodeViewModel(
             is NodeIntent.ShowTab -> showTab(intent.tab)
             is NodeIntent.ChooseApp -> chooseApp(intent.appId)
             is NodeIntent.ChooseTime -> updateState { copy(seconds = intent.seconds) }
-            is NodeIntent.ChooseAssistantTime -> updateState { copy(assistantSeconds = intent.seconds) }
             is NodeIntent.ToggleClient -> toggleClient(intent.clientId)
             is NodeIntent.Signed -> signer.finish(intent.result)
             NodeIntent.Refresh -> refresh()
@@ -250,9 +249,9 @@ internal class NodeViewModel(
     }
 
     private fun openForClient(clientId: String) {
-        val app = currentState.assistantApp ?: return
-        val seconds = currentState.chosenAssistantTime ?: return
-        order(NodeWork.FOR_CLIENT, GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, Role.ROLE_ASSISTANT, app.id, seconds))
+        val app = currentState.assistantApp?.takeIf { it.isUntilRevoked } ?: return
+        val order = GrantOrder(GrantAction.GRANT_ACTION_OPEN, clientId, Role.ROLE_ASSISTANT, app.id, isUntilRevoked = true)
+        order(NodeWork.FOR_CLIENT, order)
     }
 
     private fun closeForClient(intent: NodeIntent.CloseForClient) {
