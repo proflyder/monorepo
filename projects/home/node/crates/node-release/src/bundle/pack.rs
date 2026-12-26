@@ -3,13 +3,42 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
+use clap::Args;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use tar::{Builder, EntryType, Header};
 
-use super::components::Component;
+use super::components::{self, Component, Platform};
 use super::{Manifest, Product};
 use crate::version::Version;
+
+#[derive(Args)]
+pub struct Order {
+    #[arg(long)]
+    version: Version,
+    #[arg(long)]
+    components: PathBuf,
+    #[arg(long, value_enum)]
+    platform: Platform,
+    #[arg(long)]
+    programs: PathBuf,
+    #[arg(long)]
+    output: PathBuf,
+}
+
+impl Order {
+    pub fn fill(&self, product: &Product) -> anyhow::Result<PathBuf> {
+        pack(
+            &Inputs {
+                product,
+                version: self.version,
+                components: &components::load(&self.components, self.platform)?,
+                programs: &self.programs,
+            },
+            &self.output,
+        )
+    }
+}
 
 pub struct Inputs<'a> {
     pub product: &'a Product,

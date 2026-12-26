@@ -15,6 +15,7 @@ DEPS = [
     "//solutions/agent-hub/crates/hub-transport:hub_transport",
     "@crates//:axum",
     "@crates//:buffa",
+    "@crates//:clap",
     "@crates//:data-encoding",
     "@crates//:hex",
     "@crates//:prometheus-client",
@@ -30,6 +31,10 @@ DEPS = [
     "@crates//:zeroize",
 ] + select({
     "@platforms//os:linux": ["@crates//:rustix"],
+    "@platforms//os:macos": [
+        "@crates//:libc",
+        "@crates//:rustix",
+    ],
     "@platforms//os:windows": ["@crates//:windows-link"],
     "//conditions:default": ["@crates//:libc"],
 })

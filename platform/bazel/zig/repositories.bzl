@@ -69,7 +69,7 @@ for arg in "${argv[@]}"; do
 done
 target_args=({args})
 if [ "$probe" = 1 ]; then target_args=(); fi
-{musl_link}exec "$DIR/zig" "$subcommand" ${target_args[@]+"${target_args[@]}"} "${argv[@]}"
+{platform_steps}exec "$DIR/zig" "$subcommand" ${target_args[@]+"${target_args[@]}"} "${argv[@]}"
 """
 
 _DLLTOOL_WRAPPER = """#!/bin/bash
@@ -88,6 +88,108 @@ _WINDOWS_ARGS = """    -Wl,*.def) argv+=("${1#-Wl,}"); shift ;;
 
 _MACOS_ARGS = """    -mmacosx-version-min=*|-Wl,-oso_prefix,*) shift ;;
 """
+
+_MACOS_STUBS = "lib/macos-stubs"
+
+_MACOS_LIBRARIES = {
+    "CoreFoundation.framework/CoreFoundation.tbd": struct(
+        install_name = "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        symbols = [
+            "_CFArrayCreate",
+            "_CFDataCreate",
+            "_CFDateCreate",
+            "_CFErrorCopyDescription",
+            "_CFErrorGetCode",
+            "_CFRelease",
+            "_CFStringCreateWithBytes",
+            "_CFStringGetBytes",
+            "_CFStringGetCStringPtr",
+            "_CFStringGetLength",
+            "_kCFAbsoluteTimeIntervalSince1970",
+            "_kCFAllocatorDefault",
+            "_kCFTypeArrayCallBacks",
+        ],
+    ),
+    "Security.framework/Security.tbd": struct(
+        install_name = "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        symbols = [
+            "_SecCertificateCopySubjectSummary",
+            "_SecCertificateCreateWithData",
+            "_SecCopyErrorMessageString",
+            "_SecPolicyCreateSSL",
+            "_SecTrustCreateWithCertificates",
+            "_SecTrustEvaluateWithError",
+            "_SecTrustSetAnchorCertificates",
+            "_SecTrustSetAnchorCertificatesOnly",
+            "_SecTrustSetOCSPResponse",
+            "_SecTrustSetVerifyDate",
+        ],
+    ),
+    "libiconv.tbd": struct(
+        install_name = "/usr/lib/libiconv.2.dylib",
+        symbols = [
+            "_iconv",
+            "_iconv_close",
+            "_iconv_open",
+        ],
+    ),
+}
+
+_MACOS_STUB = """--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '{install_name}'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ {symbols} ]
+...
+"""
+
+_MACOS_EXTRA = """if [ "$has_compile" = 0 ] && [ "$probe" = 0 ]; then
+  argv+=("-L$DIR/{stubs}" "-F$DIR/{stubs}")
+fi
+assembly=""
+for arg in "${{argv[@]}}"; do
+  case "$arg" in
+    *.S|*.s) if [ "$has_compile" = 1 ]; then assembly=$arg; fi ;;
+  esac
+done
+if [ -n "$assembly" ]; then
+  plain=$(mktemp -d "${{TMPDIR:-/tmp}}/zig-assembly.XXXXXX")
+  trap 'rm -rf "$plain"' EXIT
+  preprocess=()
+  compile=()
+  output=0
+  for arg in "${{argv[@]}}"; do
+    if [ "$arg" = "$assembly" ]; then
+      preprocess+=("$arg")
+      compile+=("$plain/source.s")
+      continue
+    fi
+    compile+=("$arg")
+    if [ "$output" = 1 ]; then output=0; continue; fi
+    case "$arg" in
+      -c) ;;
+      -o) output=1 ;;
+      *) preprocess+=("$arg") ;;
+    esac
+  done
+  "$DIR/zig" cc "${{target_args[@]}}" "${{preprocess[@]}}" -E -o "$plain/full.s"
+  sed -e 's/\\.cfi_[^%;]*//g' "$plain/full.s" > "$plain/source.s"
+  "$DIR/zig" cc "${{target_args[@]}}" "${{compile[@]}}" -g0
+  exit
+fi
+"""
+
+def _generate_macos_stubs(ctx):
+    for path, library in _MACOS_LIBRARIES.items():
+        ctx.file(
+            "{}/{}".format(_MACOS_STUBS, path),
+            _MACOS_STUB.format(
+                install_name = library.install_name,
+                symbols = ", ".join(library.symbols),
+            ),
+        )
 
 _DROPPED_ARGS = {
     "macos_aarch64": _MACOS_ARGS,
@@ -131,6 +233,7 @@ def _zig_sdk_repository_impl(ctx):
 
     ctx.template("toolchain.bzl", Label("//platform/bazel/zig:toolchain.bzl"), {})
     _generate_wrappers(ctx)
+    _generate_macos_stubs(ctx)
     ctx.file(
         "BUILD.bazel",
         _BUILD_FILE.replace("{sdk_root}", str(ctx.path(""))),
@@ -172,9 +275,9 @@ _WRAPPERS = [
 def _generate_wrappers(ctx):
     for prefix, name, subcommand, args in _WRAPPERS:
         platform_args = _DROPPED_ARGS.get(prefix, "")
-        musl_link = ""
+        platform_steps = ""
         if prefix == "x86_64_musl" and name in ("cc", "cpp"):
-            musl_link = """has_compile=0
+            platform_steps = """has_compile=0
 for arg in "${argv[@]}"; do
   case "$arg" in
     -c|-E|-S) has_compile=1 ;;
@@ -184,12 +287,14 @@ if [ "$has_compile" = 0 ]; then
   argv+=("-nostdlib")
 fi
 """
+        if prefix == "macos_aarch64" and name in ("cc", "cpp"):
+            platform_steps = _MACOS_EXTRA.format(stubs = _MACOS_STUBS)
         ctx.file(
             "tool_{}_{}".format(prefix, name),
             _WRAPPER.replace("{subcommand}", subcommand)
             .replace("{args}", args)
             .replace("{platform_args}", platform_args)
-            .replace("{musl_link}", musl_link),
+            .replace("{platform_steps}", platform_steps),
             executable = True,
         )
     ctx.file(

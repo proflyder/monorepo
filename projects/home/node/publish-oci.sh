@@ -2,7 +2,8 @@
 set -euo pipefail
 
 DEFAULT_REPOSITORY="ghcr.io/proflyder/node-bundle"
-REPOSITORY="${OCI_REPOSITORY:-$DEFAULT_REPOSITORY}"
+REPOSITORY="${PUBLISH_REPOSITORY:-$DEFAULT_REPOSITORY}"
+PRODUCT="${REPOSITORY##*/}"
 SOURCE_DIR=""
 VERSION=""
 REPLACE=0
@@ -21,6 +22,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "$PRODUCT" in
+  node-bundle) ADMIN=node-admin ;;
+  mac-node-bundle) ADMIN=mac-node ;;
+  *) die "no product is published to $REPOSITORY" ;;
+esac
 [[ -d "$SOURCE_DIR" ]] || die "source directory not found: '$SOURCE_DIR'"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be MAJOR.MINOR.PATCH, got '$VERSION'"
 commit="${GITHUB_SHA:-}"
@@ -28,16 +34,16 @@ commit="${GITHUB_SHA:-}"
 command -v oras >/dev/null 2>&1 || die "oras is required on PATH"
 
 cd "$SOURCE_DIR"
-for file in node-bundle.tar.gz node-admin SHA256SUMS; do
+for file in "$PRODUCT.tar.gz" "$ADMIN" SHA256SUMS; do
   [[ -f "$file" ]] || die "missing $file in $SOURCE_DIR"
 done
 sha256sum -c --quiet SHA256SUMS
 
-FILES=("node-bundle-$VERSION.tar.gz" node-admin)
-mv node-bundle.tar.gz "${FILES[0]}"
+FILES=("$PRODUCT-$VERSION.tar.gz" "$ADMIN")
+mv "$PRODUCT.tar.gz" "${FILES[0]}"
 sha256sum "${FILES[@]}" > SHA256SUMS
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/node-bundle-publish.XXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/$PRODUCT-publish.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 is_published() {
@@ -62,8 +68,8 @@ else
   done
   owner="${REPOSITORY#*/}"
   oras push "$REPOSITORY:$VERSION" \
-    --artifact-type "application/vnd.${owner%%/*}.node-bundle.v1" \
-    --annotation "org.opencontainers.image.title=node-bundle" \
+    --artifact-type "application/vnd.${owner%%/*}.$PRODUCT.v1" \
+    --annotation "org.opencontainers.image.title=$PRODUCT" \
     --annotation "org.opencontainers.image.version=$VERSION" \
     --annotation "org.opencontainers.image.revision=$commit" \
     --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}" \

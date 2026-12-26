@@ -5,8 +5,8 @@ Shared toolchains and platforms for the root `MODULE.bazel`.
 - `zig/`: hermetic zig 0.14.1 cc toolchain and the
   `//platform/bazel/zig:<arch>_linux` platforms for the station (Pulsar, BLE
   gateway).
-  `aarch64_macos` there is for programs that need only libSystem: no
-  frameworks, no C++, no dylibs.
+  `aarch64_macos` there is for programs that need only libSystem and the stubs in
+  `_MACOS_LIBRARIES`: no other frameworks, no C++, no dylibs.
 - `windows/`: the `x86_64_windows` platform for the Windows logon provider.
 - `rust/musl_binary.bzl`, `oci/`: static musl binaries and service images;
   `//platform/bazel:linux_amd64` is the image target platform.
@@ -32,5 +32,12 @@ under `zig/**` or `windows/**` selects only the native units; anything else in
   because the pinned target already has it, `-oso_prefix` because zig does not know
   it and it only shortens debug paths. Zig 0.14 also rejects
   `-exported_symbols_list`, so proc macros and dylibs cannot be linked for macOS.
+- `zig/repositories.bzl`, `_MACOS_LIBRARIES`: zig has no Apple SDK. The stubs name the
+  system library and the symbols our crates call, so the linker can record them.
+  When a crate calls another one, the link fails with its name: add it here.
+- `zig/repositories.bzl`, `_MACOS_EXTRA`: assembly for macOS is compiled without `.cfi_*`.
+  The linker of zig 0.14 crashes on unwind records of functions that have only a
+  local label, as in `aws-lc-sys`. Assembly never panics, so only backtraces that start
+  inside it get shorter.
 - `zig/repositories.bzl`: `ctx.os.name` on macOS is `mac os x`, not the spelling
   in the zig archive name. `nm`/`gcov` are unused, but Bazel needs a valid path.

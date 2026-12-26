@@ -3472,6 +3472,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mac-node-e2e"
+version = "0.1.0"
+dependencies = [
+ "agent-hub-e2e",
+ "android-attestation",
+ "anyhow",
+ "hex",
+ "mac-node",
+ "node-release",
+ "node-testing",
+ "rustix 1.1.6",
+ "tar",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "macro_rules_attribute"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

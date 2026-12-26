@@ -9,7 +9,7 @@ use node_release::agent::Agent;
 use node_release::system::complete;
 
 use crate::environment::search_path;
-use crate::host::clean;
+use crate::process::clean;
 
 const HOME_FOLDERS: &[&str] = &[".local/bin", ".claude/local"];
 const SHARED_FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
@@ -94,9 +94,8 @@ fn interpreter(program: &Path) -> anyhow::Result<Option<String>> {
 }
 
 pub fn version(program: &Path, home: &Path, path: &[PathBuf]) -> anyhow::Result<String> {
-    let name = program.to_str().context("the path is not text")?;
     let text = complete(
-        clean(name, &["--version"])
+        clean(program, &["--version"])
             .env("HOME", home)
             .env("PATH", search_path(path))
             .stdin(Stdio::null()),

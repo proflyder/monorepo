@@ -7,7 +7,6 @@ use node_release::agent::Agent;
 use node_release::connection::{AndroidApp, Connection};
 use serde::{Deserialize, Serialize};
 
-const FIRST_PERSON: u32 = 501;
 const FIRST_OPEN_PORT: u16 = 1024;
 const DESKTOP_T3_PORT: u16 = 3773;
 pub const T3_PORT: u16 = 3783;
@@ -16,8 +15,6 @@ pub const T3_PORT: u16 = 3783;
 #[serde(deny_unknown_fields)]
 pub struct Owner {
     pub name: String,
-    pub uid: u32,
-    pub gid: u32,
     pub home: PathBuf,
 }
 
@@ -68,7 +65,7 @@ impl MacConfig {
         }
         .check()?;
         ensure!(
-            is_account(&self.owner.name) && self.owner.uid >= FIRST_PERSON && self.owner.gid > 0,
+            is_account(&self.owner.name),
             "owner is not the account of a person"
         );
         ensure!(is_plain(&self.owner.home), "owner.home is not a folder");
@@ -138,10 +135,9 @@ pub(crate) mod tests {
 
     #[test]
     fn values_that_could_widen_access_are_refused() {
-        let edits: [fn(&mut Value); 14] = [
+        let edits: [fn(&mut Value); 13] = [
             |value| value["extra"] = 1.into(),
-            |value| value["owner"]["uid"] = 0.into(),
-            |value| value["owner"]["uid"] = 70.into(),
+            |value| value["owner"]["uid"] = 501.into(),
             |value| value["owner"]["name"] = "_agentnode".into(),
             |value| value["owner"]["name"] = "a b".into(),
             |value| value["owner"]["home"] = "Users/owner".into(),

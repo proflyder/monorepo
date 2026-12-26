@@ -56,6 +56,7 @@ test("deploy images and native publish repositories of units.mjs are considered"
     "home-deploy",
     "hub-relay",
     "intercom",
+    "mac-node-bundle",
     "mcp-gateway",
     "node-bundle",
     "phone-push",

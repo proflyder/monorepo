@@ -1,17 +1,22 @@
 use std::path::PathBuf;
 
+use node_release::root::Root;
+
 use crate::config::MacConfig;
-use crate::layout::{ADAPTER_STATE, PAIRING_SOCKET, SHELL, SIGNALS_SOCKET, SYSTEM_PATH, T3_HOME};
+use crate::launch::text;
+use crate::layout::{
+    ADAPTER_STATE, PAIRING_SOCKET, SHELL, SIGNALS_SOCKET, SYSTEM_PATH, T3_HOME, TEMPORARY,
+};
 
 pub type Variables = Vec<(&'static str, String)>;
 
-fn personal(config: &MacConfig, temporary: &str) -> Variables {
+fn personal(root: &Root, config: &MacConfig) -> Variables {
     vec![
         ("HOME", config.owner.home.display().to_string()),
         ("USER", config.owner.name.clone()),
         ("LOGNAME", config.owner.name.clone()),
         ("LANG", "en_US.UTF-8".to_owned()),
-        ("TMPDIR", temporary.to_owned()),
+        ("TMPDIR", text(root, TEMPORARY)),
     ]
 }
 
@@ -26,13 +31,18 @@ pub fn search_path(folders: &[PathBuf]) -> String {
 }
 
 #[must_use]
-pub fn t3(config: &MacConfig, temporary: &str) -> Variables {
-    let mut variables = personal(config, temporary);
+pub fn marker(root: &Root) -> String {
+    format!("T3CODE_HOME={}", text(root, T3_HOME))
+}
+
+#[must_use]
+pub fn t3(root: &Root, config: &MacConfig) -> Variables {
+    let mut variables = personal(root, config);
     variables.extend([
         ("PATH", search_path(&config.path)),
-        ("SHELL", SHELL.to_owned()),
+        ("SHELL", text(root, SHELL)),
         ("T3CODE_ENVIRONMENT_LABEL", config.node.clone()),
-        ("T3CODE_HOME", T3_HOME.to_owned()),
+        ("T3CODE_HOME", text(root, T3_HOME)),
         ("T3CODE_NO_BROWSER", "true".to_owned()),
         ("T3CODE_TELEMETRY_ENABLED", "false".to_owned()),
         ("T3CODE_TERMINAL_SHELL", "/bin/zsh".to_owned()),
@@ -41,36 +51,38 @@ pub fn t3(config: &MacConfig, temporary: &str) -> Variables {
 }
 
 #[must_use]
-pub fn pairing(config: &MacConfig, temporary: &str) -> Variables {
-    let mut variables = personal(config, temporary);
+pub fn pairing(root: &Root, config: &MacConfig) -> Variables {
+    let mut variables = personal(root, config);
     variables.extend([
         ("PATH", SYSTEM_PATH.to_owned()),
-        ("T3CODE_HOME", T3_HOME.to_owned()),
+        ("T3CODE_HOME", text(root, T3_HOME)),
         ("T3CODE_TELEMETRY_ENABLED", "false".to_owned()),
     ]);
     variables
 }
 
 #[must_use]
-pub fn adapter(config: &MacConfig, guard: u32) -> Variables {
+pub fn adapter(root: &Root, config: &MacConfig) -> Variables {
     vec![
         ("PATH", SYSTEM_PATH.to_owned()),
         ("T3_ORIGIN", format!("http://{}", config.origin())),
-        ("PAIRING_SOCKET", PAIRING_SOCKET.to_owned()),
-        ("GUARD_SOCKET", SIGNALS_SOCKET.to_owned()),
-        ("GUARD_UID", guard.to_string()),
-        ("STATE_DIR", ADAPTER_STATE.to_owned()),
+        ("PAIRING_SOCKET", text(root, PAIRING_SOCKET)),
+        ("GUARD_SOCKET", text(root, SIGNALS_SOCKET)),
+        ("GUARD_UID", rustix::process::geteuid().as_raw().to_string()),
+        ("STATE_DIR", text(root, ADAPTER_STATE)),
     ]
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::config::tests::example;
 
     #[test]
     fn t3_gets_a_fixed_list_of_variables() {
-        let variables = t3(&example(), "/tmp/t");
+        let variables = t3(&Root::at(Path::new("/base")), &example());
         let names: Vec<_> = variables.iter().map(|&(name, _)| name).collect();
         assert_eq!(
             names,

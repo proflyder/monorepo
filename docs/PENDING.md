@@ -290,12 +290,13 @@ Each stage is its own PR with its own checks; software facts are in
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
-- [ ] **Mac node.** `mac-node` is tested without launchd and accounts
-      (`projects/home/node/MAC.md`). Next: a release for `aarch64-apple-darwin` (the
-      zig toolchain has no stubs for `libiconv`, Security and CoreFoundation) and
-      `mise run hub:mac-install`; then the owner installs it and checks the socket of
-      launchd, the keychain logins, a forced failed update, a grant across sleep and
-      `uninstall` with `leftovers`.
+- [ ] **Mac node.** Tested with a fake T3 and a local relay
+      (`projects/home/node/MAC.md`). Next: make the new GHCR package `mac-node-bundle`
+      public, then the owner installs it and checks the real T3 with the keychain logins
+      of the agents, a phone, a forced failed update, a grant across sleep and `remove`.
+- [ ] **Unstable guard test.** `a_repeated_lock_is_written_once_per_change` in
+      `hub-guard/tests/control.rs` fails in about 2 of 30 runs with one lock record too
+      many after the unlock (`--runs_per_test=30`), and it has failed in CI.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node

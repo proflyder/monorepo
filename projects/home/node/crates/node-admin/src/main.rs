@@ -21,8 +21,8 @@ use node_admin::removal::{leftovers, uninstall};
 use node_admin::state::State;
 use node_admin::system::Linux;
 use node_release::agent::Agent;
-use node_release::bundle::components::{self, Platform, chosen};
-use node_release::bundle::pack::{Inputs, pack};
+use node_release::bundle::components::chosen;
+use node_release::bundle::pack::Order;
 use node_release::bundle::stage::{Source, listed, verify};
 use node_release::database::Databases;
 use node_release::finding::failed;
@@ -80,18 +80,7 @@ enum DatabaseAction {
 #[derive(Subcommand)]
 enum Command {
     #[command(about = "Build a bundle from local programs and the list of pinned components")]
-    Pack {
-        #[arg(long)]
-        version: Version,
-        #[arg(long)]
-        components: PathBuf,
-        #[arg(long, value_enum)]
-        platform: Platform,
-        #[arg(long)]
-        programs: PathBuf,
-        #[arg(long)]
-        output: PathBuf,
-    },
+    Pack(Order),
     #[command(about = "List the files that this node needs from a bundle: name and URL")]
     Downloads {
         #[arg(long)]
@@ -288,23 +277,8 @@ fn database(
 
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
-        Command::Pack {
-            version,
-            components,
-            platform,
-            programs,
-            output,
-        } => {
-            let path = pack(
-                &Inputs {
-                    product: &PRODUCT,
-                    version,
-                    components: &components::load(&components, platform)?,
-                    programs: &programs,
-                },
-                &output,
-            )?;
-            println!("{}", path.display());
+        Command::Pack(order) => {
+            println!("{}", order.fill(&PRODUCT)?.display());
             Ok(true)
         }
         Command::Downloads { bundle } => {

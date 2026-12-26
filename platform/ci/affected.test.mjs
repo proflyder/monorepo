@@ -420,11 +420,12 @@ test("real repo: native workflow change runs native units without releasing them
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false, false, false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
@@ -516,6 +517,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -527,6 +529,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
       ["code-index-release", false],
       ["bulb-engine-windows", false],
       ["node-bundle", false],
+      ["mac-node-bundle", false],
       ["logon-provider", false],
       ["pulsar", false],
     ],
@@ -2093,6 +2096,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2175,6 +2179,7 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2190,6 +2195,7 @@ test("platform bazel routing: windows patches reach only native", () => {
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2223,6 +2229,7 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
     "code-index-release",
     "bulb-engine-windows",
     "node-bundle",
+    "mac-node-bundle",
     "logon-provider",
     "pulsar",
   ]);
@@ -2362,7 +2369,7 @@ test("real repo: markdown inside a native unit does not release it when every un
     }),
   );
   const native = affected.matrixEntries(result, config).native;
-  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "node-bundle", "pulsar"]);
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "code-index-release", "hub-connector-windows", "logon-provider", "mac-node-bundle", "node-bundle", "pulsar"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
 

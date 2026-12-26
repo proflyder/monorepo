@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +8,8 @@ from pathlib import Path
 
 PUBLISH = Path(__file__).resolve().parent / "publish-oci.sh"
 VERSION = "0.1.7"
-BUNDLE = f"node-bundle-{VERSION}.tar.gz"
+LINUX = ("node-bundle", "node-admin")
+MAC = ("mac-node-bundle", "mac-node")
 
 ORAS = """#!/usr/bin/env bash
 set -euo pipefail
@@ -40,21 +42,23 @@ class PublishTests(unittest.TestCase):
             (tools / name).write_text(text)
             (tools / name).chmod(0o755)
 
-    def publish(self, content: str, *arguments: str, damaged: bool = False, **env: str) -> tuple[int, str]:
+    def publish(self, content: str, *arguments: str, damaged: bool = False, files: tuple[str, str] = LINUX, **env: str) -> tuple[int, str]:
         source = Path(tempfile.mkdtemp(dir=self.root))
         sums = ""
-        for name in ("node-bundle.tar.gz", "node-admin"):
+        product, admin = files
+        for name in (f"{product}.tar.gz", admin):
             (source / name).write_text(content)
             sums += f"{hashlib.sha256(content.encode()).hexdigest()}  {name}\n"
         (source / "SHA256SUMS").write_text(sums)
         if damaged:
-            (source / "node-admin").write_text("damaged")
+            (source / admin).write_text("damaged")
         done = subprocess.run(
             [str(PUBLISH), "--source-dir", str(source), "--version", VERSION, *arguments],
             env={
                 "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
                 "GITHUB_SHA": "a" * 40,
                 "GITHUB_OUTPUT": str(self.root / "output"),
+                "PUBLISH_REPOSITORY": f"ghcr.io/proflyder/{product}",
                 "REGISTRY": str(self.registry),
                 **env,
             },
@@ -67,13 +71,24 @@ class PublishTests(unittest.TestCase):
     def pushes(self) -> int:
         return (self.registry / "calls").read_text().count("push ")
 
-    def test_the_bundle_is_published_under_its_versioned_name(self) -> None:
-        code, output = self.publish("first")
-        self.assertEqual(code, 0, output)
-        published = self.registry / VERSION
-        self.assertEqual((published / BUNDLE).read_text(), "first")
-        self.assertIn(BUNDLE, (published / "SHA256SUMS").read_text())
-        self.assertIn("digest=sha256:abc", (self.root / "output").read_text())
+    def test_each_bundle_is_published_under_its_versioned_name(self) -> None:
+        for product, admin in (LINUX, MAC):
+            with self.subTest(product=product):
+                code, output = self.publish(product, files=(product, admin))
+                self.assertEqual(code, 0, output)
+                published = self.registry / VERSION
+                bundle = f"{product}-{VERSION}.tar.gz"
+                self.assertEqual((published / bundle).read_text(), product)
+                self.assertIn(bundle, (published / "SHA256SUMS").read_text())
+                self.assertIn(f"  {admin}", (published / "SHA256SUMS").read_text())
+                self.assertIn(f"push ghcr.io/proflyder/{product}:{VERSION}", (self.registry / "calls").read_text())
+                self.assertIn("digest=sha256:abc", (self.root / "output").read_text())
+                shutil.rmtree(published)
+
+    def test_files_of_another_product_are_not_published(self) -> None:
+        code, output = self.publish("x", files=MAC, PUBLISH_REPOSITORY="ghcr.io/proflyder/node-bundle")
+        self.assertEqual((code, self.pushes()), (1, 0), output)
+        self.assertIn("missing node-bundle.tar.gz", output)
 
     def test_a_published_version_changes_only_on_request(self) -> None:
         self.assertEqual(self.publish("first")[0], 0)

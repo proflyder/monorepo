@@ -30,7 +30,7 @@ test("rebuild: --all selects images and native units", () => {
   const plan = rebuild.plan(config, { all: true, groups: [], units: "" });
   assert.deepEqual(plan.ids, rebuild.deployableIds(config));
   assert.ok(plan.images.some((entry) => entry.id === "scheduler"));
-  assert.deepEqual(plan.native.map((entry) => entry.id), ["code-index-release", "bulb-engine-windows", "node-bundle", "logon-provider", "pulsar"]);
+  assert.deepEqual(plan.native.map((entry) => entry.id), ["code-index-release", "bulb-engine-windows", "node-bundle", "mac-node-bundle", "logon-provider", "pulsar"]);
 });
 
 test("rebuild: a group rebuilds only its units", () => {
