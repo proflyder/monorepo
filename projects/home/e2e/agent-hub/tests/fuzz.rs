@@ -187,6 +187,9 @@ apps:
   terminal:
     connect: tcp:127.0.0.1:8080
     max_duration_s: {owner: 28800, viewer: 3600}
+  tasks:
+    adapter: {uid: 501, gid: 20, modes: [tasks]}
+    assistant: until_revoked
 ";
 
 async fn node_on(relay: &RelayProcess) -> TestNode {

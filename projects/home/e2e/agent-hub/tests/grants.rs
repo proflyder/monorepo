@@ -269,11 +269,16 @@ async fn an_assistant_key_never_acts_as_an_owner() {
     let Lab { node, _relay } = lab().await;
     let mut owner = node.enrol(&phone()).await;
     let mut key = node.enrol(&assistant(4)).await;
-    let wish = assistant(4).wish(GrantAction::GRANT_ACTION_OPEN, TASKS, HOUR);
-    owner.approve(&phone(), wish).await;
     let forbidden = DenyCode::DENY_CODE_ROLE_FORBIDDEN;
+    let timed = assistant(4).wish(GrantAction::GRANT_ACTION_OPEN, TASKS, HOUR);
+    for wish in [timed, phone().lasting(APP), assistant(4).lasting(APP)] {
+        let answer = owner.ask(wish).await;
+        assert!(matches!(answer, Response::Denied(_)), "{answer:?}");
+    }
+    owner.approve(&phone(), assistant(4).lasting(TASKS)).await;
     for wish in [
         assistant(4).wish(GrantAction::GRANT_ACTION_OPEN, APP, HOUR),
+        assistant(4).lasting(TASKS),
         assistant(4).wish(GrantAction::GRANT_ACTION_RENEW, TASKS, HOUR),
         phone().opening(HOUR),
         phone().revoking(),
