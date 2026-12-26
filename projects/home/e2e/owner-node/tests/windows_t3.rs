@@ -12,13 +12,14 @@ use node_release::bundle::archive::Hashing;
 use node_release::bundle::components::{self, Platform};
 use node_release::bundle::pack::{Inputs, pack};
 use node_testing::workshop::{FakeProvenance, signed};
-use owner_node::layout::{LOGS, PRODUCT, T3_DATA};
+use owner_node::layout::{BACKUPS, LOGS, PRODUCT, T3_DATA};
 use owner_node::system::setup::{Dialogue, Downloads, Setup};
 use owner_node_e2e::{Lab, contained, processes, program};
 use tokio::runtime::Runtime;
 
 const PINNED: &[u8] = include_bytes!("../../../node/components.json");
 const POLITE: Duration = Duration::from_secs(9);
+const DATABASE: &str = "statev2.sqlite";
 const DATABASE_HEADER: &[u8] = b"SQLite format 3";
 
 struct Release {
@@ -117,11 +118,10 @@ fn set_up(lab: &Lab, version: &str, release: &Release, owner: &Owner<'_>) -> any
     .run()
 }
 
-fn assert_closed_in_order(lab: &Lab) {
-    let database = lab.root.path(T3_DATA).join("state.sqlite");
-    let content = std::fs::read(&database).expect("database");
+fn assert_whole(folder: &Path) {
+    let content = std::fs::read(folder.join(DATABASE)).expect("database");
     assert!(content.starts_with(DATABASE_HEADER));
-    let journal = database.with_extension("sqlite-wal");
+    let journal = folder.join(format!("{DATABASE}-wal"));
     assert!(
         journal.metadata().map_or(0, |journal| journal.len()) == 0,
         "T3 did not close its database"
@@ -163,13 +163,14 @@ fn a_node_with_the_real_t3_lives_its_whole_life() {
         lab.hub(&["stop"]).expect("stopped");
         assert!(asked.elapsed() < POLITE, "T3 had to be forced");
         assert!(processes(&lab.folder).is_empty());
-        assert_closed_in_order(lab);
+        assert_whole(&lab.root.path(T3_DATA));
 
         set_up(lab, "0.1.0", &first, &owner).expect("start again");
         let second = Release::new("0.2.0");
         set_up(lab, "0.2.0", &second, &owner).expect("update");
         assert_eq!(owner.invited.get(), 2, "a joined node needs no invitation");
         assert_eq!(lab.version(), "0.2.0");
+        assert_whole(&lab.root.path(BACKUPS).join("0.1.0"));
         let older = set_up(lab, "0.1.0", &first, &owner).expect_err("older");
         assert!(older.to_string().contains("use rollback"), "{older:#}");
 
