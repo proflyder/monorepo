@@ -10,6 +10,7 @@ import dev.proflyder.home.core.presentation.TextBinder
 import dev.proflyder.home.core.presentation.bindText
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
+import dev.proflyder.home.feature.nodes.enrol.groupedCode
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.impl.databinding.FragmentEnrolBinding
@@ -58,13 +59,9 @@ internal class EnrolView(private val binding: FragmentEnrolBinding, private val 
         enrolForm.isVisible = !state.isWorking
         enrolProgress.isVisible = state.isWorking
         enrolCodeGroup.isVisible = state.code != null
-        enrolCode.text = state.code?.chunked(CODE_GROUP)?.joinToString(" ")
+        enrolCode.text = state.code?.let(::groupedCode)
         enrolStep.text = texts.step(state)
         enrolStart.isEnabled = state.canStart
-    }
-
-    private companion object {
-        const val CODE_GROUP = 4
     }
 }
 
@@ -93,6 +90,8 @@ internal class EnrolTexts(private val texts: NodeTexts) {
         is EnrolOutcome.Refused -> texts.problem(outcome.problem)
         EnrolOutcome.NoKeys -> texts.text(R.string.nodes_enrol_no_keys)
         EnrolOutcome.TooManyNodes -> texts.text(R.string.nodes_enrol_too_many)
+        EnrolOutcome.ConnectionLost -> texts.text(R.string.nodes_enrol_lost)
+        EnrolOutcome.Expired -> texts.text(R.string.nodes_enrol_expired)
         is EnrolOutcome.Done, EnrolOutcome.NotSaved -> texts.text(R.string.nodes_not_saved)
     }
 }

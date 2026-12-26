@@ -75,6 +75,9 @@ internal class NodeBoard(
         scope.launch { sessions.refusals.collect(::refresh) }
     }
 
+    fun snapshot(nodeId: String): NodeSnapshot? =
+        record(nodeId)?.let { NodeSnapshot(it, live.value[it.id] ?: NodeLive()) }
+
     suspend fun refreshAll() = coroutineScope {
         records().map { async { refresh(it.id) } }.awaitAll()
         Unit

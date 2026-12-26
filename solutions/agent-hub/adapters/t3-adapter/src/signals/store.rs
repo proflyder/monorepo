@@ -45,6 +45,13 @@ pub struct QueuedSignal {
     pub occurred_at_ms: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    Ready(QueuedSignal),
+    Held(Duration),
+    Empty,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Differences {
     pub revision: i64,
@@ -180,6 +187,7 @@ impl SignalStore {
                 None if known => {
                     touch(tx, &thread)?;
                     tx.execute("DELETE FROM waits WHERE thread_id = ?1", [thread.as_str()])?;
+                    withdraw(tx, &thread)?;
                     let kind = SignalKind::SIGNAL_KIND_RESOLVED;
                     enqueue(tx, &thread, kind, now, now, &mut change)?;
                     if matches!(state.activity, Activity::Failed | Activity::Stopped) {
@@ -198,21 +206,39 @@ impl SignalStore {
         self.write(move |tx| trim(tx, now)).await
     }
 
-    pub async fn next(&self) -> Result<Option<QueuedSignal>, SqliteError> {
-        self.write(|tx| {
-            tx.query_row(
-                "SELECT signal_id, kind, ref, occurred FROM queue ORDER BY seq LIMIT 1",
-                [],
-                |row| {
-                    Ok(QueuedSignal {
-                        id: row.get(0)?,
-                        kind: SignalKind::from_i32(row.get(1)?).unwrap_or_default(),
-                        reference: row.get(2)?,
-                        occurred_at_ms: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
+    pub async fn next(&self, now: i64, hold: Duration) -> Result<Next, SqliteError> {
+        self.write(move |tx| {
+            let hold = millis(hold);
+            let held = "kind IN (3, 4) AND queued <= ?1 AND queued > ?1 - ?2";
+            let ready = tx
+                .query_row(
+                    &format!(
+                        "SELECT signal_id, kind, ref, occurred FROM queue
+                         WHERE NOT ({held}) ORDER BY seq LIMIT 1"
+                    ),
+                    [now, hold],
+                    |row| {
+                        Ok(QueuedSignal {
+                            id: row.get(0)?,
+                            kind: SignalKind::from_i32(row.get(1)?).unwrap_or_default(),
+                            reference: row.get(2)?,
+                            occurred_at_ms: row.get(3)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if let Some(signal) = ready {
+                return Ok(Next::Ready(signal));
+            }
+            let first: Option<i64> = tx.query_row(
+                &format!("SELECT MIN(queued) FROM queue WHERE {held}"),
+                [now, hold],
+                |row| row.get(0),
+            )?;
+            Ok(first.map_or(Next::Empty, |queued| {
+                let left = queued.saturating_add(hold).saturating_sub(now);
+                Next::Held(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
+            }))
         })
         .await
     }
@@ -331,15 +357,19 @@ fn wait_begins(
         "DELETE FROM seen WHERE id = ?1",
         [format!("ended:{request}")],
     )?;
-    let announced = tx.execute(
-        "DELETE FROM waits WHERE thread_id = ?1 AND guessed = 1 AND since >= ?2",
-        params![thread.as_str(), occurred],
-    )?;
+    let announced: Option<i64> = tx
+        .query_row(
+            "DELETE FROM waits WHERE thread_id = ?1 AND guessed = 1 AND since >= ?2
+             RETURNING since",
+            params![thread.as_str(), occurred],
+            |row| row.get(0),
+        )
+        .optional()?;
     tx.execute(
         "INSERT OR IGNORE INTO waits (request, thread_id, guessed, since) VALUES (?1, ?2, 0, ?3)",
-        params![request, thread.as_str(), occurred],
+        params![request, thread.as_str(), announced.unwrap_or(occurred)],
     )?;
-    if announced > 0 {
+    if announced.is_some() {
         return Ok(());
     }
     enqueue(tx, thread, needs(kind), occurred, now, change)
@@ -358,6 +388,7 @@ fn wait_ends(
         "DELETE FROM waits WHERE request = ?1 AND guessed = 0",
         [request],
     )?;
+    withdraw(tx, thread)?;
     if waits(tx, thread)? > 0 {
         change.check = true;
         return Ok(());
@@ -367,6 +398,16 @@ fn wait_ends(
     }
     let kind = SignalKind::SIGNAL_KIND_RESOLVED;
     enqueue(tx, thread, kind, occurred, now, change)
+}
+
+fn withdraw(tx: &Transaction<'_>, thread: &ThreadId) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM queue WHERE kind IN (3, 4)
+         AND ref = (SELECT ref FROM threads WHERE thread_id = ?1)
+         AND occurred NOT IN (SELECT since FROM waits WHERE thread_id = ?1)",
+        [thread.as_str()],
+    )
+    .map(drop)
 }
 
 fn enqueue(

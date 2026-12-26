@@ -1045,13 +1045,34 @@ loopback connector and the screens.
 - **Service.** `NodeAccessService` runs only while access is open and carries
   the *Close access* action. Without an enrolled machine the feature makes no
   connection. Readings happen every 15 s only while a page is visible.
+- **Enrolment** runs in `EnrolmentRun`, outside the page, and `EnrolmentService` keeps
+  the process alive while the owner compares the code. Without it Android freezes
+  the app in the background and the connection dies. The type is `specialUse`:
+  `shortService` ends after 3 minutes, an invite lives 5, and `dataSync` is meant for
+  transfers. The service stops with the outcome, with *Cancel* or 5 minutes after
+  *Start*. Leaving the page does not cancel it. A connection lost after the code was
+  shown needs a new invite; one that fails earlier leaves the invite unused.
 - **Invites** come as an `agenthub1:` link from the system camera or as pasted
   text. The link is taken out of the intent at once and is never in saved state.
 - **Signals.** FCM data `type=agent_signal`, `v=1`, `kind` (`finished`, `failed`,
   `needs_approval`, `needs_answer`, `resolved`), `node_id`, `ref` and
   `occurred_at_unix_ms`, named as in the signal of `hub-relay`. The text is
   local, the name comes from the phone, a signal of an unknown machine is dropped
-  and `resolved` removes the notification with the same `ref`.
+  and `resolved` removes the notification with the same `ref`. Short turns and quick
+  answers are filtered on the node, see the
+  [adapter](../../../solutions/agent-hub/adapters/t3-adapter/README.md#signals).
+- **Taps** go through `NotificationTapActivity`, which decides at the moment of the
+  tap: the stock app if it is trusted, the VPN covers it and the access is open here,
+  otherwise the machine page. It is an activity because Android 12 forbids a service
+  or receiver to start one from a notification.
+- **Question about access.** A connection to the address of a machine without open
+  access is reset unread, and the app asks "Open access to <machine>?". This works
+  only while the process lives. Without the VPN nobody knows who connected, so the
+  text names no app, and any app on the phone can cause the question. Hence one
+  question per machine and none for 10 minutes after a dismissal or a tap. It goes
+  away when access opens. A tap opens the page and starts the fingerprint prompt for
+  the default duration; the request is valid for one minute and one use, and is
+  dropped if the machine is offline, locked or already open.
 - When the app side of a stream ends, the TLS socket is aborted without
   `close_notify`; the guard sees a reset, which is expected.
 

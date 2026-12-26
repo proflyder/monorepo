@@ -12,7 +12,7 @@ use std::future::Future;
 pub use client::{Credentials, T3Client};
 pub use model::{
     AccessToken, Activity, Answer, Detail, EventId, FeedItem, Launch, Milestone, Mode, ProjectId,
-    Prompt, RequestId, ThreadId, ThreadState, Topic, WaitKind,
+    Prompt, RequestId, RunId, ThreadId, ThreadState, Topic, WaitKind,
 };
 pub use origin::{Origin, OriginError};
 pub use sse::{SseError, SseParser};
@@ -51,6 +51,14 @@ pub trait ThreadReader: Send + Sync + 'static {
 
     fn state(&self, thread: &ThreadId)
     -> impl Future<Output = Result<ThreadState, T3Error>> + Send;
+}
+
+pub trait RunReader: Send + Sync + 'static {
+    fn started_at_ms(
+        &self,
+        thread: &ThreadId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<i64>, T3Error>> + Send;
 }
 
 pub trait ThreadRunner: ThreadReader {

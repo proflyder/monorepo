@@ -286,8 +286,6 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Relay isolation check.** Check from inside the relay pod that LAN hosts
       and other services are unreachable, and from outside the LAN that both
       ports are closed.
-- [ ] **VPN peers limited to the hub.** Decide on the proposal in the same
-      README; it changes the firewall of CT 102.
 - [ ] **Relay on a real network.** `hub-transport` and `hub-relay` are tested on
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
@@ -320,8 +318,9 @@ Each stage is its own PR with its own checks; software facts are in
       the TLS exporter and hybrid group of the system Conscrypt, the owner check
       at home under the own VPN, separate T3 Code sessions on `127.0.0.2` and
       `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
-      approval key by a new fingerprint. Request `ACCESS_LOCAL_NETWORK` before the
-      app targets API 37.
+      approval key by a new fingerprint, an enrolment that goes on for minutes with
+      the screen off, the tap on an agent notification and the access question.
+      Request `ACCESS_LOCAL_NETWORK` before the app targets API 37.
 - [ ] **Host rule in the connector.** Decide whether the connector accepts only its
       own address as `Host`. It needs HTTP parsing outside the app-neutral core.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of

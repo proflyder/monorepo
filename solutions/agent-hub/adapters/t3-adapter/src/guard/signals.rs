@@ -13,7 +13,7 @@ use super::{GuardSocket, Link, LinkError};
 use crate::clock::unix_ms;
 use crate::metrics::Metrics;
 use crate::retry::Retry;
-use crate::signals::{QueuedSignal, SignalStore};
+use crate::signals::{Next, QueuedSignal, Quiet, SignalStore};
 
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
 const FIRST_RETRY: Duration = Duration::from_millis(500);
@@ -33,6 +33,7 @@ pub struct SignalUplink<C> {
     pub store: Arc<SignalStore>,
     pub clock: Arc<C>,
     pub metrics: Metrics,
+    pub quiet: Quiet,
     pub check: Arc<Notify>,
     pub queued: Arc<Notify>,
 }
@@ -64,28 +65,42 @@ impl<C: Clock> SignalUplink<C> {
     {
         let mut request_id = 0;
         loop {
-            let change = self.store.trim(unix_ms(&*self.clock)).await?;
+            let now = unix_ms(&*self.clock);
+            let change = self.store.trim(now).await?;
             self.metrics.signals_dropped(change.dropped);
             if change.check {
                 self.check.notify_one();
             }
-            let Some(signal) = self.store.next().await? else {
-                tokio::select! {
-                    () = self.queued.notified() => continue,
-                    message = link.receive() => {
-                        message?;
-                        return Err(LinkError::OutOfPlace.into());
-                    }
+            let held = match self.store.next(now, self.quiet.answered_within).await? {
+                Next::Ready(signal) => {
+                    request_id += 1;
+                    let id = signal.id.clone();
+                    link.send(request_id, message(signal).into()).await?;
+                    acknowledged(&mut link, &id).await?;
+                    self.store.delivered(id).await?;
+                    self.metrics.signal_delivered();
+                    retry.reset();
+                    continue;
                 }
+                Next::Held(left) => Some(left),
+                Next::Empty => None,
             };
-            request_id += 1;
-            let id = signal.id.clone();
-            link.send(request_id, message(signal).into()).await?;
-            acknowledged(&mut link, &id).await?;
-            self.store.delivered(id).await?;
-            self.metrics.signal_delivered();
-            retry.reset();
+            tokio::select! {
+                () = self.queued.notified() => {}
+                () = after(held) => {}
+                message = link.receive() => {
+                    message?;
+                    return Err(LinkError::OutOfPlace.into());
+                }
+            }
         }
+    }
+}
+
+async fn after(held: Option<Duration>) {
+    match held {
+        Some(left) => tokio::time::sleep(left).await,
+        None => std::future::pending().await,
     }
 }
 

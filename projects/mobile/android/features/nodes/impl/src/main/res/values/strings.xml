@@ -150,4 +150,11 @@
     <string name="nodes_signal_failed">The agent stopped with an error</string>
     <string name="nodes_signal_needs_approval">The agent waits for your approval</string>
     <string name="nodes_signal_needs_answer">The agent waits for your answer</string>
+    <string name="nodes_enrol_lost">The connection to the machine was lost. Create a new invite on the computer.</string>
+    <string name="nodes_enrol_expired">The invite has expired. Create a new one on the computer.</string>
+    <string name="nodes_notification_code">Code %1$s</string>
+    <string name="nodes_channel_enrolment">Adding a machine</string>
+    <string name="nodes_channel_prompts">Requests for access</string>
+    <string name="nodes_prompt_access_title">Open access to %1$s?</string>
+    <string name="nodes_prompt_access_text">An app on this phone tried to connect. Access is closed.</string>
 </resources>

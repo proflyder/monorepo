@@ -139,6 +139,8 @@ internal object ScreenStates {
         "enrol-code" to filled.copy(isWorking = true, code = "55047026"),
         "enrol-replace-key" to filled.copy(isWorking = true, code = "55047026", knownName = "studio"),
         "enrol-refused" to filled.copy(error = EnrolError.Ended(refused)),
+        "enrol-lost" to EnrolUiState(error = EnrolError.Ended(EnrolOutcome.ConnectionLost)),
+        "enrol-expired" to EnrolUiState(error = EnrolError.Ended(EnrolOutcome.Expired)),
         "enrol-unsupported" to EnrolUiState(support = PhoneSupport.NO_BIOMETRIC),
     )
 

@@ -28,6 +28,8 @@ import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.problemOrNull
+import dev.proflyder.home.feature.nodes.tap.AccessRequest
+import dev.proflyder.home.feature.nodes.tap.AccessRequests
 import dev.proflyder.home.feature.vpn.VpnHold
 import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
@@ -38,7 +40,9 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 
 @Inject
 internal class NodeServices(
@@ -48,6 +52,7 @@ internal class NodeServices(
     val keys: NodeKeys,
     val hold: VpnHold,
     val clock: Clock,
+    val requests: AccessRequests,
 )
 
 internal class NodeViewModel(
@@ -60,6 +65,8 @@ internal class NodeViewModel(
 
     init {
         combine(board.nodes.filterNotNull(), services.sessions.state, services.hold.state, ::show).launchIn(viewModelScope)
+        combine(visibility.visible, services.requests.waiting, ::requestFor)
+            .filterNotNull().onEach(::openRequested).launchIn(viewModelScope)
         viewModelScope.whileVisible(visibility, READ_PERIOD) { board.refresh(nodeId) }
         viewModelScope.whileVisible(visibility, CLOCK_PERIOD) { tick() }
     }
@@ -187,11 +194,37 @@ internal class NodeViewModel(
     private fun toggleClient(clientId: String) =
         updateState { copy(openedClient = clientId.takeIf { it != openedClient }) }
 
+    private fun requestFor(isVisible: Boolean, request: AccessRequest?): AccessRequest? =
+        request?.takeIf { isVisible && it.key.nodeId == nodeId }
+
+    private fun openRequested(request: AccessRequest) {
+        val key = services.requests.take(request) ?: return
+        whileWorking(NodeWork.OPENING) {
+            freshNode()?.takeIf { it.canOpenAccess(key.appId, services.clock.elapsedNanos()) }
+                ?.let { openByDefault(it, key.appId) }
+        }
+    }
+
+    private suspend fun freshNode(): NodeSnapshot? {
+        board.nodes.filterNotNull().first()
+        board.refresh(nodeId)
+        return board.snapshot(nodeId)
+    }
+
+    private suspend fun openByDefault(node: NodeSnapshot, appId: String) {
+        updateState { copy(node = node, tab = NodeTab.ACCESS, chosenApp = appId, seconds = GrantTimes.DEFAULT) }
+        ownOrder(GrantAction.GRANT_ACTION_OPEN)?.let { approve(it) }
+    }
+
     private fun orderOwn(action: GrantAction) {
-        val app = currentState.app ?: return
-        val seconds = currentState.chosenTime ?: return
-        val record = currentState.node?.record ?: return
-        order(NodeWork.OPENING, GrantOrder(action, record.clientId, record.storedRole, app.id, seconds))
+        ownOrder(action)?.let { order(NodeWork.OPENING, it) }
+    }
+
+    private fun ownOrder(action: GrantAction): GrantOrder? {
+        val app = currentState.app ?: return null
+        val seconds = currentState.chosenTime ?: return null
+        val record = currentState.node?.record ?: return null
+        return GrantOrder(action, record.clientId, record.storedRole, app.id, seconds)
     }
 
     private fun openForClient(clientId: String) {
@@ -215,8 +248,10 @@ internal class NodeViewModel(
         return own ?: currentState.clients.items.firstOrNull { it.id == clientId }?.role
     }
 
-    private fun order(work: NodeWork, order: GrantOrder) = whileWorking(work) {
-        val result = board.approve(nodeId, order, signer) ?: return@whileWorking
+    private fun order(work: NodeWork, order: GrantOrder) = whileWorking(work) { approve(order) }
+
+    private suspend fun approve(order: GrantOrder) {
+        val result = board.approve(nodeId, order, signer) ?: return
         report(result)
         if (currentState.tab == NodeTab.CLIENTS) loadClients()
     }

@@ -16,6 +16,7 @@ import agenthub.protocol.KeyIds
 import com.google.protobuf.ByteString
 import dev.proflyder.home.core.hub.HubChannel
 import dev.proflyder.home.core.hub.HubConnections
+import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
 import dev.proflyder.home.core.hub.map
 import dev.proflyder.home.core.hub.then
@@ -37,7 +38,6 @@ import dev.proflyder.home.feature.nodes.model.problemOrNull
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -54,6 +54,12 @@ internal sealed interface EnrolOutcome {
     data object NotSaved : EnrolOutcome
 
     data object TooManyNodes : EnrolOutcome
+
+    data object ConnectionLost : EnrolOutcome
+
+    data object Expired : EnrolOutcome
+
+    val needsNewInvite: Boolean get() = this == ConnectionLost || this == Expired
 }
 
 @SingleIn(AppScope::class)
@@ -81,10 +87,19 @@ internal class Enroller(
         val stored = store.stored() ?: return EnrolOutcome.NotSaved
         sweep(stored)
         val existing = usable(stored, invite.node.id)
-        val outcome = existing?.let { replaceApprovalKey(invite, it, onCode) } ?: enrolNew(invite, stored, onCode)
+        var isCodeShown = false
+        val showCode = { code: String ->
+            isCodeShown = true
+            onCode(code)
+        }
+        val answer = existing?.let { replaceApprovalKey(invite, it, showCode) } ?: enrolNew(invite, stored, showCode)
+        val outcome = if (isCodeShown && answer.isLostConnection()) EnrolOutcome.ConnectionLost else answer
         logger.info(TAG, "Enrolment ended: ${outcome::class.simpleName}")
         return outcome
     }
+
+    private fun EnrolOutcome.isLostConnection(): Boolean =
+        ((this as? EnrolOutcome.Refused)?.problem as? NodeProblem.Broken)?.reason in LOST
 
     private fun usable(stored: StoredNodes, nodeId: String): NodeRecord? =
         stored.records.firstOrNull { it.id == nodeId && keys.channel(it.channelAlias) != null }
@@ -98,7 +113,7 @@ internal class Enroller(
         val identity = keys.channel(channelKey.alias) ?: return dropping(EnrolOutcome.NoKeys, channelKey, approvalKey)
         val answer = connections.useChannel(invite.node, identity) { channel ->
             agreeOnCode(channel, channelKey.publicKeySpki, approvalKey, onCode)
-                .then { channel.request(CONFIRMATION_TIME) { setEnrol(enrolMessage(invite, channelKey, approvalKey)) } }
+                .then { channel.request(INVITE_LIFETIME) { setEnrol(enrolMessage(invite, channelKey, approvalKey)) } }
                 .then { it.answer(GuardFrame.ResponseCase.ENROLLED, GuardFrame::getEnrolled) }
                 .then { checked(it, channelKey) }
         }
@@ -111,7 +126,7 @@ internal class Enroller(
         val approvalKey = keys.createApprovalKey(Enrolment.attestationChallenge(invite.secret)) ?: return EnrolOutcome.NoKeys
         val answer = connections.useChannel(invite.node, identity) { channel ->
             agreeOnCode(channel, identity.publicKeySpki, approvalKey, onCode)
-                .then { channel.request(CONFIRMATION_TIME) { setReplaceApprovalKey(replacement(invite, approvalKey)) } }
+                .then { channel.request(INVITE_LIFETIME) { setReplaceApprovalKey(replacement(invite, approvalKey)) } }
                 .then { it.answer(GuardFrame.ResponseCase.APPROVAL_KEY_REPLACED) { } }
         }
         if (answer !is HubResult.Success) return dropping(refused(answer), approvalKey)
@@ -181,7 +196,7 @@ internal class Enroller(
     private companion object {
         const val TAG = "Enroller"
         const val SHORT_ID = 8
-        val CONFIRMATION_TIME = 10.minutes
+        val LOST = setOf(HubFailure.UNREACHABLE, HubFailure.TIMED_OUT, HubFailure.CLOSED, HubFailure.HANDSHAKE)
     }
 }
 

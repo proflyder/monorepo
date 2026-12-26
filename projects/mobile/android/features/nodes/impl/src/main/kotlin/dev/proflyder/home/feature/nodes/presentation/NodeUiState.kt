@@ -6,7 +6,6 @@ import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.presentation.DeliveredWhenStarted
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.AccessSession
-import dev.proflyder.home.feature.nodes.connector.SessionLink
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.NodeApp
@@ -136,8 +135,5 @@ internal sealed interface NodeEvent {
     data object ConfirmForget : NodeEvent
     data class ConfirmRevoke(val client: NodeClient) : NodeEvent
 }
-
-private val AccessSession.isListening: Boolean
-    get() = link == SessionLink.LISTENING
 
 internal typealias Row = NodeRow<NodeIntent>

@@ -3,13 +3,9 @@ package dev.proflyder.home.feature.nodes.service
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import dev.proflyder.home.core.model.AppLogger
-import dev.proflyder.home.core.model.warn
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.core.runtime.appGraph
 import dev.proflyder.home.feature.nodes.access.NodeBoard
@@ -75,12 +71,7 @@ class NodeAccessService : Service() {
     }
 
     private fun promote(open: Map<SessionKey, AccessSession>) =
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notifications.access(open.values), foregroundType())
-
-    private fun foregroundType(): Int = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        else -> 0
-    }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notifications.access(open.values), specialUseType())
 
     companion object {
         internal const val ACTION_CLOSE = "dev.proflyder.home.nodes.CLOSE_ACCESS"
@@ -97,16 +88,8 @@ internal class NodeAccessServiceStarter(
 ) : AppStartable {
     override fun start() {
         scope.launch {
-            sessions.state.map { it.isNotEmpty() }.distinctUntilChanged().filter { it }.collect { startService() }
+            sessions.state.map { it.isNotEmpty() }.distinctUntilChanged().filter { it }
+                .collect { context.startInForeground(NodeAccessService::class.java, logger) }
         }
-    }
-
-    private fun startService() {
-        runCatching { ContextCompat.startForegroundService(context, Intent(context, NodeAccessService::class.java)) }
-            .onFailure { logger.warn(TAG, "The access service did not start", it) }
-    }
-
-    private companion object {
-        const val TAG = "NodeAccess"
     }
 }

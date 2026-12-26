@@ -25,5 +25,26 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="time_limited_access_to_own_computer" />
         </service>
+
+        <service
+            android:name=".service.EnrolmentService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="confirmation_of_this_phone_on_own_computer" />
+        </service>
+
+        <activity
+            android:name=".tap.NotificationTapActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <receiver
+            android:name=".tap.AccessPromptDismissal"
+            android:exported="false" />
     </application>
 </manifest>

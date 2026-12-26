@@ -4,7 +4,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{
-    Detail, EventId, FeedItem, Milestone, RequestId, SseParser, T3Error, ThreadId, Topic, WaitKind,
+    Detail, EventId, FeedItem, Milestone, RequestId, RunId, SseParser, T3Error, ThreadId, Topic,
+    WaitKind,
 };
 
 #[derive(Deserialize)]
@@ -73,6 +74,7 @@ struct EventData {
     thread_id: String,
     outcome: Option<String>,
     request_id: Option<String>,
+    run_id: Option<String>,
     kind: Option<String>,
 }
 
@@ -128,6 +130,7 @@ fn milestone(topic: Topic, params: Params) -> Option<Milestone> {
     Some(Milestone {
         id: EventId::parse(&params.event_id?)?,
         thread: ThreadId::parse(&data.thread_id)?,
+        run: data.run_id.as_deref().and_then(RunId::parse),
         occurred_at_ms: unix_ms(&params.timestamp?)?,
         detail,
     })
@@ -177,6 +180,7 @@ mod tests {
                 milestone: Milestone {
                     id: EventId::parse("evt_1").expect("event"),
                     thread: ThreadId::parse("t-1").expect("thread"),
+                    run: None,
                     occurred_at_ms: 1_767_225_600_500,
                     detail: Detail::Waits {
                         request: RequestId::parse("r-1").expect("request"),

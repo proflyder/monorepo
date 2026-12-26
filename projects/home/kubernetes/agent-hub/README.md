@@ -124,38 +124,6 @@ mise run kubectl -- -n agent-hub exec deploy/hub-relay -- /usr/local/bin/hub-rel
 Check the `refreshTime` of the ExternalSecret before the restart: the relay reads
 its files only at start.
 
-## Proposal: VPN peers that reach only the hub
-
-Not applied. Every WireGuard peer on CT 102 can now reach the whole LAN. A laptop
-or a remote node needs only the two hub ports. `vpn/hub-peers.sh` prints nftables
-rules for that:
-
-- Peers whose public key is in `/etc/wireguard/full-access.keys` keep the LAN. The
-  owner's phone needs this for the Home app.
-- Every other peer reaches the two ports on the K3s node and nothing else,
-  including DNS and CT 102 itself. A new device is therefore restricted until
-  someone adds its key.
-- Without the key file, or if no current peer matches it, the script changes
-  nothing.
-
-The rules are a separate table that only drops packets, so the main ruleset in
-`install-ocserv.sh` stays as it is. ocserv users are not affected.
-
-To try it, copy the script to CT 102 as `/usr/local/sbin/hub-peers`, write the key
-file and look at the output without `--apply`. To keep it, add a drop-in for
-`wg-peer-sync.service`, which runs every 30 seconds:
-
-```ini
-[Service]
-ExecStartPost=/usr/local/sbin/hub-peers --relay 192.0.2.27 --ports 30143,30144 --apply
-```
-
-Known gaps: after a restart of `nftables` the table is missing until the next run,
-at most about 30 seconds, and an address that moves from a full peer to a new one
-keeps full access for the moment between the peer update and this script. Restart
-units on CT 102 through `systemd-run`, as its README says. Remove: delete the
-drop-in and run `nft delete table inet vpn_hub`.
-
 ## Notes on the manifests
 
 - Behind the VPN all clients share the address of CT 102, so they also share the

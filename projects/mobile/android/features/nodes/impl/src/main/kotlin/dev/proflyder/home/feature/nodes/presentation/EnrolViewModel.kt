@@ -7,7 +7,9 @@ import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.nodes.NodesRoutes
 import dev.proflyder.home.feature.nodes.enrol.EnrolOutcome
+import dev.proflyder.home.feature.nodes.enrol.EnrolStage
 import dev.proflyder.home.feature.nodes.enrol.Enroller
+import dev.proflyder.home.feature.nodes.enrol.EnrolmentRun
 import dev.proflyder.home.feature.nodes.enrol.Invite
 import dev.proflyder.home.feature.nodes.enrol.InviteInbox
 import dev.proflyder.home.feature.nodes.identity.PhoneSupport
@@ -49,12 +51,13 @@ internal sealed interface EnrolEvent {
 
 @Inject
 internal class EnrolViewModel(
-    private val enroller: Enroller,
+    enroller: Enroller,
+    private val run: EnrolmentRun,
     inbox: InviteInbox,
 ) : StateViewModel<EnrolUiState, EnrolIntent, EnrolEvent>(EnrolUiState(support = enroller.support())) {
-    private val enrolment by latest()
-
     init {
+        dropOldSuccess()
+        run.stage.onEach(::show).launchIn(viewModelScope)
         inbox.invite.filterNotNull().onEach { fill(it, inbox) }.launchIn(viewModelScope)
     }
 
@@ -62,7 +65,7 @@ internal class EnrolViewModel(
         when (intent) {
             is EnrolIntent.Edit -> edit(intent.invite)
             EnrolIntent.Start -> start()
-            EnrolIntent.Cancel -> cancel()
+            EnrolIntent.Cancel -> run.cancel()
         }
     }
 
@@ -79,15 +82,23 @@ internal class EnrolViewModel(
     private fun start() {
         if (!currentState.canStart) return
         val invite = Invite.parse(currentState.invite) ?: return fail(EnrolError.InvalidInvite)
-        updateState { copy(isWorking = true, error = null, code = null) }
-        enrolment.launch {
-            val known = enroller.known(invite.node.id)
-            updateState { copy(knownName = known?.name) }
-            finish(enroller.enrol(invite) { code -> updateState { copy(code = code) } })
-        }
+        updateState { copy(error = null) }
+        run.start(invite)
+    }
+
+    private fun dropOldSuccess() {
+        val ended = run.stage.value as? EnrolStage.Ended ?: return
+        if (ended.outcome is EnrolOutcome.Done) run.take(ended)
+    }
+
+    private fun show(stage: EnrolStage) = when (stage) {
+        EnrolStage.Idle -> updateState { copy(isWorking = false, code = null) }
+        is EnrolStage.Running -> updateState { copy(isWorking = true, code = stage.code, knownName = stage.knownName) }
+        is EnrolStage.Ended -> if (run.take(stage)) finish(stage.outcome) else Unit
     }
 
     private fun finish(outcome: EnrolOutcome) {
+        if (outcome.needsNewInvite) updateState { copy(invite = "") }
         if (outcome !is EnrolOutcome.Done) return fail(EnrolError.Ended(outcome))
         updateState { EnrolUiState(support = support) }
         emit(EnrolEvent.OpenRoute(Route.Back))
@@ -95,11 +106,6 @@ internal class EnrolViewModel(
     }
 
     private fun fail(error: EnrolError) = updateState { copy(isWorking = false, code = null, error = error) }
-
-    private fun cancel() {
-        enrolment.cancel()
-        updateState { copy(isWorking = false, code = null) }
-    }
 }
 
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModelSource>())

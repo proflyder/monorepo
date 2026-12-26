@@ -17,6 +17,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
 import dev.proflyder.home.feature.nodes.hub.Approval
@@ -27,6 +28,7 @@ import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.HistorySlice
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
+import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.stopAndWait
 import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
@@ -88,6 +90,54 @@ class NodeViewModelTest {
         viewModel.dispatch(NodeIntent.RenewAccess)
         state { gateway.orders.size == 2 }
         assertEquals(GrantAction.GRANT_ACTION_RENEW, gateway.orders.last().action)
+    }
+
+    @Test
+    fun aTappedQuestionOrdersTheDefaultTimeOnceThePageIsVisible() = runBlocking {
+        viewModel.dispatch(NodeIntent.ChooseTime(4 * HOUR))
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        assertTrue(gateway.orders.isEmpty())
+
+        viewModel.visibility.started()
+
+        state { gateway.orders.isNotEmpty() && it.isFree }
+        assertEquals(GrantOrder(GrantAction.GRANT_ACTION_OPEN, record.clientId, Role.ROLE_OWNER, T3_APP_ID, HOUR), gateway.orders.single())
+        assertEquals(null, harness.requests.waiting.value)
+    }
+
+    @Test
+    fun aTappedQuestionOrdersNothingWhenAccessIsOpenLockedOrUnreachable() = runBlocking {
+        viewModel.visibility.started()
+        listOf(
+            HubResult.Success(NodeFixtures.reading(grants = listOf(NodeFixtures.grant()))),
+            HubResult.Success(NodeFixtures.reading(isLocked = true)),
+            HubResult.Failed(HubFailure.UNREACHABLE),
+        ).forEach { assertAsksNothing(it) }
+    }
+
+    private suspend fun assertAsksNothing(reading: HubResult<NodeReading>) {
+        state { it.isFree }
+        gateway.reading = reading
+        val before = gateway.calls.size
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        state { harness.requests.waiting.value == null && gateway.calls.size > before && it.isFree }
+        assertTrue(gateway.orders.isEmpty())
+    }
+
+    @Test
+    fun anOldRequestAndOneForAnotherMachineOrderNothing() = runBlocking {
+        read()
+        harness.requests.put(SessionKey(NodeFixtures.nodeId(2), T3_APP_ID))
+        viewModel.visibility.started()
+        assertEquals(NodeFixtures.nodeId(2), harness.requests.waiting.value?.key?.nodeId)
+        viewModel.visibility.stopped()
+        harness.requests.put(SessionKey(record.id, T3_APP_ID))
+        harness.clock.advanceMillis(1.minutes.inWholeMilliseconds)
+        viewModel.visibility.started()
+
+        assertEquals(null, harness.requests.waiting.value)
+        assertTrue(viewModel.state.value.isFree)
+        assertTrue(gateway.orders.isEmpty())
     }
 
     @Test

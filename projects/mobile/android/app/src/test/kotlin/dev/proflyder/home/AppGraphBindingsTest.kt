@@ -91,6 +91,8 @@ class AppGraphBindingsTest {
             "AppAccessSession",
             "NodeBoard",
             "NodeAccessServiceStarter",
+            "EnrolmentServiceStarter",
+            "AccessPrompts",
         )
 
         val VIEW_MODELS = listOf(

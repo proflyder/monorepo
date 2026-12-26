@@ -28,9 +28,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -53,7 +56,9 @@ internal data class AccessSession(
     val link: SessionLink = SessionLink.STARTING,
     val hasStranger: Boolean = false,
     val problem: NodeProblem? = null,
-)
+) {
+    val isListening: Boolean get() = link == SessionLink.LISTENING
+}
 
 @SingleIn(AppScope::class)
 @Inject
@@ -69,6 +74,7 @@ internal class AccessSessions(
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
     private val mutable = MutableStateFlow<Map<SessionKey, AccessSession>>(emptyMap())
+    private val knocked = MutableSharedFlow<SessionKey>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val refusedNodes = Channel<String>(Channel.CONFLATED)
     private val deadlines = mutableMapOf<SessionKey, Job>()
     private val held = mutableMapOf<SessionKey, HeldAddress>()
@@ -76,6 +82,8 @@ internal class AccessSessions(
     val state: StateFlow<Map<SessionKey, AccessSession>> = mutable.asStateFlow()
 
     val refusals: Flow<String> = refusedNodes.receiveAsFlow()
+
+    val knocks: Flow<SessionKey> = knocked.asSharedFlow()
 
     @Synchronized
     fun keepAddresses(records: List<NodeRecord>) {
@@ -212,6 +220,7 @@ internal class AccessSessions(
 
         override fun onRefused(reason: RefusedConnection) {
             logger.info(TAG, "A local connection was refused: $reason")
+            if (reason == RefusedConnection.NO_ACCESS) knocked.tryEmit(key)
             if (reason == RefusedConnection.NOT_THE_APP) change(key) { copy(hasStranger = true) }
         }
 

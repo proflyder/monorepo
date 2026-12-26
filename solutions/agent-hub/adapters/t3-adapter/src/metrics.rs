@@ -135,6 +135,10 @@ impl Metrics {
             .inc_by(count);
     }
 
+    pub fn short_turn(&self) {
+        self.signals.get_or_create(&[("fate", "short_turn")]).inc();
+    }
+
     pub fn signals_dropped(&self, count: u64) {
         self.signals
             .get_or_create(&[("fate", "dropped")])

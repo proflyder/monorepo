@@ -22,7 +22,6 @@ import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.guard
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.nodes.model.NodeRecord
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -36,6 +35,7 @@ class EnrollerTest {
     private val codes = mutableListOf<String>()
     private var enrolled: Enrolled.Builder.() -> Unit = {}
     private var denial: DenyCode? = null
+    private var failure: HubFailure? = null
     private var nonce = ByteArray(32) { 9 }
     private val hub = FakeHub(::answer)
 
@@ -63,7 +63,7 @@ class EnrollerTest {
         assertEquals(1, request.approvalAttestation.certificatesCount)
         val challenge = ContractFixtures.bytes(ContractFixtures.enrolment("attestation_challenge"))
         keys.challenges.forEach { assertArrayEquals(challenge, it) }
-        assertEquals(listOf(HubChannel.REPLY_TIMEOUT, 10.minutes), hub.timeouts)
+        assertEquals(listOf(HubChannel.REPLY_TIMEOUT, INVITE_LIFETIME), hub.timeouts)
     }
 
     @Test
@@ -86,6 +86,21 @@ class EnrollerTest {
         }
         assertTrue(codes.isEmpty())
         assertTrue(hub.requests.all { it.hasPrepareEnrolment() })
+    }
+
+    @Test
+    fun aConnectionLostAfterTheCodeNeedsANewInviteButOneBeforeItDoesNot() = runBlocking {
+        listOf(HubFailure.CLOSED, HubFailure.TIMED_OUT, HubFailure.UNREACHABLE, HubFailure.HANDSHAKE)
+            .forEach { assertLossAroundTheCode(it) }
+    }
+
+    private suspend fun assertLossAroundTheCode(reason: HubFailure) {
+        hub.failure = null
+        failure = reason
+        assertEquals(EnrolOutcome.ConnectionLost, enrol(FakeNodeStore()))
+        assertEquals(EnrolOutcome.ConnectionLost, enrol(FakeNodeStore(known())))
+        hub.failure = reason
+        assertEquals(EnrolOutcome.Refused(NodeProblem.Broken(reason)), enrol(FakeNodeStore()))
     }
 
     @Test
@@ -216,6 +231,7 @@ class EnrollerTest {
     private fun answer(frame: ClientFrame): HubResult<GuardFrame> {
         if (frame.hasPrepareEnrolment()) return guard { setEnrolmentPrepared(prepared()) }
         denial?.let { return HubResult.Denied(it, 0) }
+        failure?.let { return HubResult.Failed(it) }
         if (frame.hasReplaceApprovalKey()) return guard { setApprovalKeyReplaced(ApprovalKeyReplaced.getDefaultInstance()) }
         return guard { setEnrolled(enrolledAnswer()) }
     }

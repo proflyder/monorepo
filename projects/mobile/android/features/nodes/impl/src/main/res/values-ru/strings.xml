@@ -149,4 +149,11 @@
     <string name="nodes_signal_failed">Агент остановился с ошибкой</string>
     <string name="nodes_signal_needs_approval">Агент ждёт подтверждения</string>
     <string name="nodes_signal_needs_answer">Агент ждёт ответа</string>
+    <string name="nodes_enrol_lost">Соединение с машиной потеряно. Создайте новое приглашение на компьютере.</string>
+    <string name="nodes_enrol_expired">Приглашение истекло. Создайте новое на компьютере.</string>
+    <string name="nodes_notification_code">Код %1$s</string>
+    <string name="nodes_channel_enrolment">Добавление машины</string>
+    <string name="nodes_channel_prompts">Запросы доступа</string>
+    <string name="nodes_prompt_access_title">Открыть доступ к %1$s?</string>
+    <string name="nodes_prompt_access_text">Приложение на этом телефоне пыталось подключиться. Доступ закрыт.</string>
 </resources>

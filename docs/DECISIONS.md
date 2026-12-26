@@ -659,3 +659,6 @@ decision changes, update this file and `STATE.md`.
     `packages/rust/android-attestation`; each caller picks its own policy.
     Rejected: probing apps for their state (traffic without a grant) and a revoked
     key list from the network (the guard reaches only the relay).
+93. **Hub devices get the whole LAN (2026-12).** Every device of the agent hub has
+    the same VPN access as the owner's phone. Rejected: firewall rules on CT 102
+    that let a new peer reach only the two hub ports.

@@ -6,14 +6,18 @@ use hub_protocol::port::Clock;
 use tokio::sync::{Notify, watch};
 use tracing::{info, warn};
 
-use super::SignalStore;
-use crate::clock::unix_ms;
+use super::{Quiet, SignalStore};
+use crate::clock::{millis, unix_ms};
 use crate::metrics::{Metrics, Outcome};
 use crate::retry::Retry;
-use crate::t3::{AccessToken, EventFeed, FeedItem, Subscription as _, T3Error, Topic};
+use crate::t3::{
+    AccessToken, Detail, EventFeed, FeedItem, Milestone, RunReader, Subscription as _, T3Error,
+    Topic,
+};
 
 const FIRST_RETRY: Duration = Duration::from_millis(500);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
+const RUN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 enum FeedError {
@@ -31,11 +35,12 @@ pub struct Feed<F, C> {
     pub store: Arc<SignalStore>,
     pub clock: Arc<C>,
     pub metrics: Metrics,
+    pub quiet: Quiet,
     pub check: Arc<Notify>,
     pub queued: Arc<Notify>,
 }
 
-impl<F: EventFeed, C: Clock> Feed<F, C> {
+impl<F: EventFeed + RunReader, C: Clock> Feed<F, C> {
     pub async fn run(mut self) {
         let mut retry = Retry::new(FIRST_RETRY, LONGEST_RETRY);
         while self.sessions.wait_for(Option::is_some).await.is_ok() {
@@ -89,6 +94,7 @@ impl<F: EventFeed, C: Clock> Feed<F, C> {
                 self.check.notify_one();
             }
             FeedItem::Milestone { cursor, milestone } => {
+                let milestone = self.without_short_turn(milestone).await;
                 let now = unix_ms(&*self.clock);
                 let change = self.store.apply(self.topic, cursor, milestone, now).await?;
                 self.metrics.signals_dropped(change.dropped);
@@ -102,6 +108,39 @@ impl<F: EventFeed, C: Clock> Feed<F, C> {
             }
         }
         Ok(())
+    }
+
+    async fn without_short_turn(&self, milestone: Milestone) -> Milestone {
+        if milestone.detail != Detail::Completed || !self.was_short(&milestone).await {
+            return milestone;
+        }
+        self.metrics.short_turn();
+        Milestone {
+            detail: Detail::Ended,
+            ..milestone
+        }
+    }
+
+    async fn was_short(&self, milestone: &Milestone) -> bool {
+        let Some(run) = &milestone.run else {
+            return false;
+        };
+        let read = self.events.started_at_ms(&milestone.thread, run);
+        match tokio::time::timeout(RUN_READ_TIMEOUT, read).await {
+            Ok(Ok(Some(started))) => {
+                let lasted = milestone.occurred_at_ms.saturating_sub(started);
+                (0..millis(self.quiet.shortest_turn)).contains(&lasted)
+            }
+            Ok(Ok(None)) => false,
+            Ok(Err(error)) => {
+                warn!(%error, "the length of a turn is unknown");
+                false
+            }
+            Err(_) => {
+                warn!("the length of a turn was not read in time");
+                false
+            }
+        }
     }
 
     async fn keep(&self, cursor: Option<String>) -> Result<(), SqliteError> {
