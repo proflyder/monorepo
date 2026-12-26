@@ -364,6 +364,7 @@ jobs:
       build: ${{ matrix.build }}
       test: ${{ matrix.test }}
       macos_test: ${{ matrix.macos_test }}
+      windows_test: ${{ matrix.windows_test }}
       artifacts: ${{ matrix.artifacts }}
       checksums: ${{ matrix.checksums }}
       save_cache: ${{ inputs.mode != 'pull_request' }}

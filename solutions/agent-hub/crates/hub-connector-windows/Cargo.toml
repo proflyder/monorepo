@@ -35,17 +35,15 @@ home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_Networking_WinSock",
     "Win32_Networking_WindowsWebServices",
     "Win32_Security",
-    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-owner = { path = "../../../../packages/rust/windows-owner" }
 
 [dev-dependencies]
 hub-testing = { path = "../hub-testing" }

@@ -1,7 +1,5 @@
 use std::net::{SocketAddr, SocketAddrV4};
 
-use hub_connector::LoopbackPeer;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TcpRow {
     pub local: SocketAddrV4,
@@ -11,8 +9,8 @@ pub struct TcpRow {
 }
 
 #[must_use]
-pub fn client_process(rows: &[TcpRow], peer: LoopbackPeer) -> Option<u32> {
-    let (SocketAddr::V4(client), SocketAddr::V4(listener)) = (peer.client, peer.listener) else {
+pub fn client_process(rows: &[TcpRow], client: SocketAddr, listener: SocketAddr) -> Option<u32> {
+    let (SocketAddr::V4(client), SocketAddr::V4(listener)) = (client, listener) else {
         return None;
     };
     let mut matching = rows
@@ -41,11 +39,7 @@ mod tests {
     }
 
     fn found(rows: &[TcpRow]) -> Option<u32> {
-        let peer = LoopbackPeer {
-            client: CLIENT.into(),
-            listener: LISTENER.into(),
-        };
-        client_process(rows, peer)
+        client_process(rows, CLIENT.into(), LISTENER.into())
     }
 
     #[test]

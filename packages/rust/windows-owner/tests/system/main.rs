@@ -1,0 +1,10 @@
+#![cfg(windows)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+mod console;
+mod job;
+mod launch;
+mod loopback;
+mod other_user;
+mod pipe;
+mod support;

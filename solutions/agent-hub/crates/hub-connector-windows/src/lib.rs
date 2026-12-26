@@ -8,4 +8,3 @@ pub mod owner;
 pub mod programs;
 #[cfg(windows)]
 pub mod system;
-pub mod tcp;

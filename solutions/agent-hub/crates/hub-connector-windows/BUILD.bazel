@@ -22,6 +22,7 @@ DEPS = [
 ] + select({
     "@platforms//os:windows": [
         "//packages/rust/home-telemetry:home_telemetry",
+        "//packages/rust/windows-owner:windows_owner",
         "@crates//:clap",
         "@crates//:windows",
     ],
