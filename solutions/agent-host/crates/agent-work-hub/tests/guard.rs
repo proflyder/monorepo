@@ -135,7 +135,7 @@ apps:
     max_duration_s: {{owner: 3600, viewer: 3600}}
   tasks:
     adapter: {{uid: {uid}, gid: {gid}, modes: [tasks]}}
-    max_duration_s: {{assistant: 3600}}
+    assistant: until_revoked
 "
         );
         let clock = Arc::new(SystemClock);
@@ -234,7 +234,7 @@ apps:
             action: GrantAction::GRANT_ACTION_OPEN.into(),
             target_client_id: target.to_string(),
             app_id: APP.to_owned(),
-            duration_s: 600,
+            until_revoked: true,
             ..ChallengeRequest::default()
         };
         let Response::Challenge(challenge) = owner.call(wish).await.expect("challenge") else {
