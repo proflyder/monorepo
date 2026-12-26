@@ -1,5 +1,3 @@
-use windows::core::PWSTR;
-
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
@@ -16,8 +14,4 @@ pub fn fill(target: &mut [u16], text: &str) {
         used = end;
     }
     target[used..].fill(0);
-}
-
-pub fn pointer(text: &mut [u16]) -> PWSTR {
-    PWSTR(text.as_mut_ptr())
 }
