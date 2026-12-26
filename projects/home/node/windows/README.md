@@ -11,7 +11,8 @@ and no install command yet. Example of the settings: [windows-node.example.json]
 - `current` is a text file with the version, because an ordinary user cannot create a
   symbolic link. `hub.cmd` reads it and starts `owner-node.exe` of that version.
 - A running program cannot delete itself. `remove` deletes everything except its own
-  version, `current` and `hub.cmd` and ends with code 77. `hub.cmd` deletes the rest. Its
+  version, `current` and `hub.cmd` and ends with code 77. `hub.cmd` deletes the rest,
+  but only when `node.json` and `state` are gone too. Its
   last step is one line, because `cmd` reads a script line by line and the file is gone by then.
 - The supervisor puts itself into a job that ends with it, and each part into a nested
   job. So no `watch` process is needed. `state/processes.json` only serves to count agents

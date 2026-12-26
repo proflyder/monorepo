@@ -3,7 +3,7 @@
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use owner_node::layout::{LOGS, T3_DATA, T3_WORKTREES};
+use owner_node::layout::{CONFIG, LOGS, T3_DATA, T3_WORKTREES, VERSIONS};
 use owner_node::record::Record;
 use owner_node_e2e::{Lab, contained, end, eventually, processes};
 use windows_owner::job::{Breakaway, Job};
@@ -182,6 +182,52 @@ fn a_terminal_that_keeps_its_programs_is_refused() {
         let terminal = Job::ending_with_its_handle(Breakaway::Refused).expect("terminal");
         assert_refused(lab, &start_from(&terminal, &mut hub_start(lab)));
         lab.hub(&["remove"]).expect("removed");
+    });
+}
+
+fn whole(lab: &Lab) -> bool {
+    ["/current", "/hub.cmd", "/versions/0.1.0/bin/owner-node.exe"]
+        .iter()
+        .all(|path| lab.root.path(path).is_file())
+}
+
+#[test]
+fn a_refused_supervisor_leaves_the_installation_whole() {
+    contained(
+        "a_refused_supervisor_leaves_the_installation_whole",
+        |lab| {
+            installed(lab);
+            let terminal = Job::ending_with_its_handle(Breakaway::Refused).expect("terminal");
+            let output = start_from(&terminal, Command::new(lab.command()).arg("supervise"));
+            assert!(!output.status.success(), "{output:?}");
+            assert_refused(lab, &output);
+            assert!(whole(lab) && lab.root.path(CONFIG).is_file());
+            lab.hub(&["remove"]).expect("removed");
+        },
+    );
+}
+
+#[test]
+fn only_a_finished_removal_lets_the_command_delete_the_folder() {
+    let test = "only_a_finished_removal_lets_the_command_delete_the_folder";
+    contained(test, |lab| {
+        installed(lab);
+        let program = lab.root.path("/versions/0.1.0/bin/owner-node.exe");
+        let fake = std::env::var_os("FAKE_T3_BIN").expect("fake");
+        std::fs::copy(fake, program).expect("copy");
+        assert!(!lab.hub(&["status"]).succeeded);
+        assert!(whole(lab), "deleted beside node.json");
+        std::fs::remove_file(lab.root.path(CONFIG)).expect("remove");
+        assert!(!lab.hub(&["status"]).succeeded);
+        assert!(whole(lab), "deleted beside the state");
+        for entry in std::fs::read_dir(lab.root.base()).expect("list") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() && path != lab.root.path(VERSIONS) {
+                std::fs::remove_dir_all(path).expect("remove");
+            }
+        }
+        assert!(lab.hub(&["status"]).succeeded);
+        assert!(!lab.root.base().exists());
     });
 }
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 const ANSWER: &str =
     "HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-type: application/json\r\n\r\n{}";
+const CODE_OF_A_REMOVAL: u8 = 77;
 const MISSING: &str = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
 
 fn agent() -> ! {
@@ -82,6 +83,12 @@ fn main() -> ExitCode {
         .is_some_and(|name| name == "claude")
     {
         agent();
+    }
+    if Path::new(&arguments[0])
+        .file_stem()
+        .is_some_and(|name| name == "owner-node")
+    {
+        return ExitCode::from(CODE_OF_A_REMOVAL);
     }
     let program = std::env::current_exe()
         .and_then(std::fs::canonicalize)

@@ -9,7 +9,7 @@ use windows_owner::console::let_children_be_interrupted;
 use windows_owner::job::{Breakaway, Job, this_process_ends_with_its_job};
 
 use super::channel::Listener;
-use super::layout::SUPERVISOR_CHANNEL;
+use super::layout::{EXIT_KEPT_BY_TERMINAL, SUPERVISOR_CHANNEL};
 use super::process::find;
 use crate::launch::{Part, own_program};
 use crate::process::Process;
@@ -17,7 +17,6 @@ use crate::process::Process;
 const POLITE: Duration = Duration::from_secs(10);
 const FORCED: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
-const REFUSED: i32 = 77;
 
 pub const KEPT_BY_TERMINAL: &str =
     "this terminal does not let a program outlive it: open an ordinary PowerShell window";
@@ -119,14 +118,14 @@ pub fn explain(status: ExitStatus) -> String {
 pub fn leave_the_terminal() -> anyhow::Result<()> {
     if this_process_ends_with_its_job()? {
         println!("{KEPT_BY_TERMINAL}");
-        std::process::exit(REFUSED);
+        std::process::exit(EXIT_KEPT_BY_TERMINAL.into());
     }
     Ok(())
 }
 
 #[must_use]
 pub fn was_refused(status: ExitStatus) -> bool {
-    status.code() == Some(REFUSED)
+    status.code() == Some(EXIT_KEPT_BY_TERMINAL.into())
 }
 
 pub struct Host {

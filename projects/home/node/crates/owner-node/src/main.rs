@@ -38,8 +38,6 @@ use owner_node::{pairing, revocation};
 use owner_node::{process::Process, system::supervision::watch_over};
 
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
-#[cfg(windows)]
-const FOLDER_IS_LEFT: u8 = 77;
 
 #[derive(Parser)]
 #[command(name = NAME, about = format!("Run this {MACHINE} as a node of the agent hub"), version)]
@@ -476,7 +474,7 @@ fn main() -> ExitCode {
     let removes = matches!(arguments.command, Command::Remove { .. });
     match start(arguments) {
         #[cfg(windows)]
-        Ok(true) if removes => ExitCode::from(FOLDER_IS_LEFT),
+        Ok(true) if removes => ExitCode::from(owner_node::system::layout::EXIT_REMOVED),
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {

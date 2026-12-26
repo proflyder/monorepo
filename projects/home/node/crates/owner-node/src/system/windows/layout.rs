@@ -19,6 +19,9 @@ pub const SUPERVISOR_PROCESS: &str = "/state/supervisor.pid";
 pub const SUPERVISOR_CHANNEL: &str = "/run/supervisor.sock";
 pub const T3_POLICY: &str = r"C:\Program Files\T3Code\policy.json";
 
+pub const EXIT_KEPT_BY_TERMINAL: u8 = 76;
+pub const EXIT_REMOVED: u8 = 77;
+
 pub const PRODUCT: Product = product::WINDOWS;
 
 pub fn installed(root: &Root, program: &str) -> anyhow::Result<PathBuf> {
