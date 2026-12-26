@@ -16,7 +16,6 @@ import dev.proflyder.home.feature.nodes.identity.NodeKeys
 import dev.proflyder.home.feature.nodes.model.NodeGrant
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.nodes.model.NodeRecord
-import dev.proflyder.home.feature.vpn.VpnHold
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
@@ -58,6 +57,9 @@ internal data class AccessSession(
     val problem: NodeProblem? = null,
 ) {
     val isListening: Boolean get() = link == SessionLink.LISTENING
+
+    fun reachedAgain(deadlineNanos: Long): AccessSession =
+        copy(deadlineNanos = deadlineNanos, problem = problem.takeUnless { it is NodeProblem.Broken })
 }
 
 @SingleIn(AppScope::class)
@@ -67,7 +69,7 @@ internal class AccessSessions(
     private val keys: NodeKeys,
     private val owners: ConnectionOwners,
     private val apps: StockApps,
-    private val hold: VpnHold,
+    private val routes: RelayRoutes,
     private val clock: Clock,
     private val logger: AppLogger,
     private val scope: CoroutineScope,
@@ -105,7 +107,6 @@ internal class AccessSessions(
     fun restart(record: NodeRecord, appId: String) {
         val key = SessionKey(record.id, appId)
         if (key !in mutable.value) return
-        hold.acquire()
         held[key]?.connector?.endConnections()
         change(key) { copy(hasStranger = false, problem = null) }
         holdAddress(record, appId)
@@ -119,7 +120,6 @@ internal class AccessSessions(
         deadlines.remove(key)?.cancel()
         held[key]?.connector?.endConnections()
         logger.info(TAG, "The access closed")
-        if (mutable.value.isEmpty()) hold.release()
     }
 
     fun endNode(nodeId: String) = keysOf(nodeId).forEach(::end)
@@ -128,9 +128,8 @@ internal class AccessSessions(
 
     private fun openOrExtend(record: NodeRecord, grant: NodeGrant) {
         val key = SessionKey(record.id, grant.appId)
-        if (key in mutable.value) return change(key) { copy(deadlineNanos = grant.deadlineNanos) }
+        if (key in mutable.value) return change(key) { reachedAgain(grant.deadlineNanos) }
         val address = record.loopback(grant.appId) ?: return
-        if (mutable.value.isEmpty()) hold.acquire()
         holdAddress(record, grant.appId)
         val url = "http://${record.loopbackHost}:${address.port}"
         mutable.update { it + (key to AccessSession(key, record.name, url, grant.deadlineNanos)) }
@@ -158,6 +157,7 @@ internal class AccessSessions(
             ownerCheck = StockAppOwnerCheck(key.appId, owners, apps),
             events = SessionEvents(key, current),
             dispatcher = io,
+            paths = routes.paths,
             hasAccess = { key in mutable.value },
             openApp = { openApp(current.record, key.appId) },
         )

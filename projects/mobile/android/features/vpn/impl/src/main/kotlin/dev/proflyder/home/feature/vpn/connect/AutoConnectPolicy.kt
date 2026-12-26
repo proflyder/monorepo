@@ -21,7 +21,6 @@ internal enum class AutoConnectReason {
     AWAY_REQUESTED,
     PERMISSION_ASK,
     PERMISSION_MISSING,
-    HELD,
 }
 
 internal data class AutoConnectDecision(val action: AutoConnectAction, val reason: AutoConnectReason)
@@ -36,12 +35,10 @@ internal data class AutoConnectInput(
     val permissionGranted: Boolean,
     val permissionAsked: Boolean,
     val userWish: TunnelWish? = null,
-    val held: Boolean = false,
 )
 
 internal object AutoConnectPolicy {
     fun decide(input: AutoConnectInput): AutoConnectDecision {
-        if (input.held && input.userWish != TunnelWish.DOWN) return whileHeld(input)
         if (input.userWish != null) return idle(AutoConnectReason.USER_CHOICE)
         return when (input.environment) {
             HomeNetworkState.Unknown -> idle(AutoConnectReason.ENVIRONMENT_UNKNOWN)
@@ -51,12 +48,6 @@ internal object AutoConnectPolicy {
         }
     }
 
-    private fun whileHeld(input: AutoConnectInput): AutoConnectDecision = when {
-        input.active -> idle(AutoConnectReason.HELD)
-        input.environment == HomeNetworkState.Offline -> idle(AutoConnectReason.OFFLINE)
-        else -> connectIfPossible(input, AutoConnectReason.HELD)
-    }
-
     private fun atHome(input: AutoConnectInput): AutoConnectDecision = when {
         input.autoConnect && input.active -> AutoConnectDecision(AutoConnectAction.DISCONNECT, AutoConnectReason.AT_HOME_AUTO_OFF)
         else -> idle(AutoConnectReason.AT_HOME)
@@ -64,13 +55,9 @@ internal object AutoConnectPolicy {
 
     private fun away(input: AutoConnectInput): AutoConnectDecision = when {
         input.active -> idle(AutoConnectReason.TUNNEL_ACTIVE)
-        input.hasProfile && !requested(input) -> idle(AutoConnectReason.NOT_REQUESTED)
-        else -> connectIfPossible(input, AutoConnectReason.AWAY_REQUESTED)
-    }
-
-    private fun connectIfPossible(input: AutoConnectInput, reason: AutoConnectReason): AutoConnectDecision = when {
         !input.hasProfile -> idle(AutoConnectReason.NO_PROFILE)
-        input.permissionGranted -> AutoConnectDecision(AutoConnectAction.CONNECT, reason)
+        !requested(input) -> idle(AutoConnectReason.NOT_REQUESTED)
+        input.permissionGranted -> AutoConnectDecision(AutoConnectAction.CONNECT, AutoConnectReason.AWAY_REQUESTED)
         input.foreground && !input.permissionAsked -> AutoConnectDecision(AutoConnectAction.ASK_PERMISSION, AutoConnectReason.PERMISSION_ASK)
         else -> idle(AutoConnectReason.PERMISSION_MISSING)
     }

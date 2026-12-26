@@ -18,6 +18,7 @@ import dev.proflyder.home.feature.nodes.NodeFixtures.ASSISTANT_APP_ID
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.NodesRoutes
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.SessionKey
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.connector.T3_APP_ID
@@ -31,7 +32,6 @@ import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.nodes.model.NodeReading
 import dev.proflyder.home.feature.nodes.stopAndWait
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import dev.proflyder.home.feature.vpn.VpnRoutes
 import java.security.Signature
 import kotlin.time.Duration.Companion.minutes
@@ -112,28 +112,28 @@ class NodeViewModelTest {
     }
 
     @Test
-    fun aTappedQuestionBringsTheOwnerBackOnceTheVpnCovers() = runBlocking {
-        harness.hold.acquired = VpnHoldState.STARTING
+    fun aTappedQuestionBringsTheOwnerBackOnceTheVpnIsUp() = runBlocking {
+        harness.routes.changes.value = RelayRoute.VPN_STARTING
         openFromTheQuestion()
         assertNoEvent()
 
-        harness.hold.state.value = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.OPEN
         val launch = event() as NodeEvent.Launch
         assertEquals("launch.$T3_APP_ID", launch.intent.action)
         assertEquals(Lifecycle.State.STARTED, launch.minState)
 
-        harness.hold.state.value = VpnHoldState.STARTING
-        harness.hold.state.value = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.VPN_STARTING
+        harness.routes.changes.value = RelayRoute.OPEN
         assertNoEvent()
     }
 
     @Test
     fun aPageLeftInBetweenStartsNothing() = runBlocking {
-        harness.hold.acquired = VpnHoldState.STARTING
+        harness.routes.changes.value = RelayRoute.VPN_STARTING
         openFromTheQuestion()
         viewModel.visibility.stopped()
         viewModel.visibility.started()
-        harness.hold.state.value = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.OPEN
 
         assertNoEvent()
     }
@@ -142,11 +142,11 @@ class NodeViewModelTest {
     fun theOwnerIsBroughtBackForTenSecondsAtMost() = runBlocking {
         val main = UnconfinedTestDispatcher()
         Dispatchers.setMain(main)
-        harness.hold.acquired = VpnHoldState.STARTING
+        harness.routes.changes.value = RelayRoute.VPN_STARTING
         openFromTheQuestion()
         main.scheduler.advanceTimeBy(10.seconds)
         main.scheduler.runCurrent()
-        harness.hold.state.value = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.OPEN
 
         assertNoEvent()
     }
@@ -171,7 +171,7 @@ class NodeViewModelTest {
         state { it.canOpenApp && it.isFree }
         assertNoEvent()
 
-        harness.hold.acquired = VpnHoldState.STARTING
+        harness.routes.changes.value = RelayRoute.VPN_STARTING
         gateway.reading = HubResult.Success(NodeFixtures.reading())
         viewModel.dispatch(NodeIntent.CloseAccess)
         state { it.session == null && it.isFree }
@@ -179,7 +179,7 @@ class NodeViewModelTest {
         gateway.reading = HubResult.Success(NodeFixtures.reading())
         viewModel.dispatch(NodeIntent.CloseAccess)
         state { it.session == null && it.isFree }
-        harness.hold.acquired = VpnHoldState.COVERED
+        harness.routes.changes.value = RelayRoute.OPEN
         viewModel.dispatch(NodeIntent.OpenAccess)
         state { it.canOpenApp && it.isFree }
         assertNoEvent()
@@ -234,12 +234,12 @@ class NodeViewModelTest {
     }
 
     @Test
-    fun theAppIsNotLaunchedWithoutTheVpnOrTheTrustedApp() = runBlocking {
+    fun theAppIsNotLaunchedAwayFromHomeWithoutTheVpn() = runBlocking {
         grantOpens()
         read()
         state { it.canOpenApp }
-        harness.hold.state.value = VpnHoldState.OTHER_VPN
-        assertFalse(state { it.hold == VpnHoldState.OTHER_VPN }.canOpenApp)
+        harness.routes.changes.value = RelayRoute.VPN_OFF
+        assertFalse(state { it.route == RelayRoute.VPN_OFF }.canOpenApp)
         viewModel.dispatch(NodeIntent.LaunchApp)
         viewModel.dispatch(NodeIntent.OpenVpn)
 

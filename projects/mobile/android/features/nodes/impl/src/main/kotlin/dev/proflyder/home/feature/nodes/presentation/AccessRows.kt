@@ -4,6 +4,7 @@ import agenthub.proto.channel.v1.Role
 import dev.proflyder.home.core.designsystem.Tone
 import dev.proflyder.home.core.designsystem.joinMeta
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
+import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.StockAppState
 import dev.proflyder.home.feature.nodes.identity.ApprovalKeyState
 import dev.proflyder.home.feature.nodes.impl.R
@@ -19,7 +20,7 @@ internal class AccessRows(private val texts: NodeTexts) {
     fun of(state: NodeUiState): List<Row> {
         val node = state.node ?: return emptyList()
         if (node.isRemoved) return listOf(status(node, state), forget())
-        return listOf(status(node, state)) + clockRows(node) + keyRows(node) + appRows(state) + footer(node, state)
+        return listOf(status(node, state)) + connection.routeRows(state.route) + clockRows(node) + keyRows(node) + appRows(state) + footer(node, state)
     }
 
     private fun status(node: NodeSnapshot, state: NodeUiState): Row {
@@ -68,7 +69,12 @@ internal class AccessRows(private val texts: NodeTexts) {
         val isLocked = state.node?.live?.reading?.isLocked == true
         if (isLocked) return listOf(NodeRow.Note("locked", texts.text(R.string.nodes_refused_locked), Tone.WARNING))
         if (state.times.isEmpty()) return listOf(NodeRow.Note("no-time", texts.text(R.string.nodes_refused_role)))
-        return listOf(timeSection(), times(state), openButton(state))
+        return closedNote(state) + listOf(timeSection(), times(state), openButton(state))
+    }
+
+    private fun closedNote(state: NodeUiState): List<Row> {
+        val app = state.app?.takeIf { state.route == RelayRoute.OPEN && state.node?.live?.problem == null } ?: return emptyList()
+        return listOf(NodeRow.Note("closed", texts.text(R.string.nodes_closed, texts.app(app.id))))
     }
 
     private fun openRows(state: NodeUiState, app: NodeApp, grant: NodeGrant): List<Row> =

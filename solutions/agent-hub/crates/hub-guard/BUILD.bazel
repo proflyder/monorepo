@@ -79,6 +79,16 @@ rust_binary(
     ],
 )
 
+rust_test(
+    name = "cli_tests",
+    size = "small",
+    crate = ":hub-guard",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    rustc_flags = WINDOWS_STRIP,
+    version = PACKAGE_VERSION,
+)
+
 musl_binary(
     name = "hub-guard-linux-x86_64",
     binary = ":hub-guard",
@@ -296,6 +306,7 @@ rustfmt_test(
         ":unit_tests",
         ":adapter_tests",
         ":chain_tests",
+        ":cli_tests",
         ":control_tests",
         ":enrolment_tests",
         ":grants_tests",
@@ -314,6 +325,7 @@ rust_clippy_test(
         ":unit_tests",
         ":adapter_tests",
         ":chain_tests",
+        ":cli_tests",
         ":control_tests",
         ":enrolment_tests",
         ":grants_tests",
@@ -326,6 +338,7 @@ rust_clippy_test(
 WINDOWS_TARGETS = [
     ":adapter_tests",
     ":chain_tests",
+    ":cli_tests",
     ":control_tests",
     ":enrolment_tests",
     ":grants_tests",

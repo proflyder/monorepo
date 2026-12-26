@@ -28,7 +28,8 @@
     <string name="nodes_stage_locked">Доступ остановлен</string>
     <string name="nodes_stage_open">Открыт, осталось %1$s</string>
     <string name="nodes_stage_closed">На связи, закрыт</string>
-    <string name="nodes_stage_offline">Нет связи, последний ответ %1$s</string>
+    <string name="nodes_stage_offline">Машина не в сети, последний ответ %1$s</string>
+    <string name="nodes_stage_unreachable">Нет связи, последний ответ %1$s</string>
     <string name="nodes_stop_all">Остановить весь доступ</string>
     <string name="nodes_stop_all_question">Закрыть доступ всем клиентам на всех машинах? Он останется выключенным, пока вы не снимете блокировку на каждой машине.</string>
     <string name="nodes_stop_node">Остановить доступ здесь</string>
@@ -58,11 +59,10 @@
     <string name="nodes_phone_app_untrusted">У установленного %1$s неизвестная подпись. Соединение ему не даётся.</string>
     <string name="nodes_connecting">Готовим соединение…</string>
     <string name="nodes_connect_again">Подключить снова</string>
-    <string name="nodes_vpn_starting">Включаем домашний VPN…</string>
-    <string name="nodes_vpn_off">Домашний VPN выключен. Без него телефон не может узнать, какое приложение подключается.</string>
-    <string name="nodes_vpn_unavailable">Домашний VPN не запустился</string>
-    <string name="nodes_vpn_permission">Домашнему VPN нужно разрешение</string>
-    <string name="nodes_vpn_other">Работает другой VPN. Переключитесь на встроенный.</string>
+    <string name="nodes_route_vpn_off">Вы не дома, а домашний VPN выключен, поэтому телефон не видит машину.</string>
+    <string name="nodes_route_vpn_starting">Вы не дома. Включаем домашний VPN…</string>
+    <string name="nodes_route_no_network">На телефоне нет сети</string>
+    <string name="nodes_closed">Доступ закрыт, поэтому %1$s не может подключиться.</string>
     <string name="nodes_open_vpn">Открыть VPN</string>
     <string name="nodes_stranger">Соединение от неопознанного приложения отклонено</string>
     <string name="nodes_address_taken">Адрес %1$s занят другим приложением на телефоне</string>
@@ -106,6 +106,7 @@
     <string name="nodes_prompt_role">Разрешает: %1$s</string>
     <string name="nodes_prompt_duration">Срок: %1$s</string>
     <string name="nodes_problem_offline">Машина недоступна</string>
+    <string name="nodes_problem_node_offline">Машина не в сети</string>
     <string name="nodes_problem_other_key">Машина ответила другим ключом. Соединение закрыто.</string>
     <string name="nodes_problem_handshake">Защищённое соединение не установлено</string>
     <string name="nodes_problem_protocol">Машина прислала ответ, который приложение не принимает</string>

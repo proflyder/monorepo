@@ -3,13 +3,13 @@ package dev.proflyder.home.feature.nodes.connector
 import agenthub.proto.channel.v1.DenyCode
 import dev.proflyder.home.core.hub.HubFailure
 import dev.proflyder.home.core.hub.HubResult
+import dev.proflyder.home.core.hub.connector.RelayPath
 import dev.proflyder.home.feature.nodes.FakeStockApps
 import dev.proflyder.home.feature.nodes.NodeFixtures
 import dev.proflyder.home.feature.nodes.NodeFixtures.HOUR
 import dev.proflyder.home.feature.nodes.NodeFixtures.SECOND_NANOS
 import dev.proflyder.home.feature.nodes.NodesHarness
 import dev.proflyder.home.feature.nodes.model.NodeProblem
-import dev.proflyder.home.feature.vpn.VpnHoldState
 import java.net.ConnectException
 import java.net.ServerSocket
 import java.net.Socket
@@ -40,14 +40,11 @@ class AccessSessionsTest {
     fun tearDown() = harness.close()
 
     @Test
-    fun aGrantOpensTheAddressAndHoldsTheVpnUntilItEnds() = runBlocking {
+    fun aGrantOpensTheAddressUntilItEnds() = runBlocking {
         listening()
-        assertEquals(listOf("acquire"), harness.hold.calls)
-
         sessions.end(key)
 
         assertHeldWithoutAccess()
-        assertEquals(listOf("acquire", "release"), harness.hold.calls)
     }
 
     @Test
@@ -63,7 +60,6 @@ class AccessSessionsTest {
         repeat(3) { connect() }
 
         assertTrue(sessions.state.value.isEmpty())
-        assertTrue(harness.hold.calls.isEmpty())
         assertEquals(0, dials.get())
     }
 
@@ -100,7 +96,6 @@ class AccessSessionsTest {
         }
 
         assertTrue(sessions.state.value.isEmpty())
-        assertTrue(harness.hold.calls.isEmpty())
     }
 
     @Test
@@ -120,17 +115,53 @@ class AccessSessionsTest {
         harness.clock.elapsedNanos = 2 * SECOND_NANOS
 
         assertNull(harness.session(key) { it == null })
-        withTimeout(NodesHarness.LIMIT) { harness.hold.state.first { it == VpnHoldState.RELEASED } }
-        assertEquals(listOf("acquire", "release"), harness.hold.calls)
     }
 
     @Test
     fun aStrangerIsRefusedAndNoted() = runBlocking {
-        harness.owner = null
+        harness.owner = FakeStockApps.APP_UID + 1
         listening()
         connect()
 
         assertNotNull(harness.session(key) { it?.hasStranger == true })
+    }
+
+    @Test
+    fun aConnectionWithoutAKnownOwnerIsServedWhileAccessIsOpen() = runBlocking {
+        harness.owner = UNKNOWN_UID
+        harness.hub.app = { HubResult.Denied(DenyCode.DENY_CODE_APP_UNAVAILABLE, 0) }
+        listening()
+        connect()
+
+        assertEquals(false, harness.session(key) { it?.problem != null }?.hasStranger)
+    }
+
+    @Test
+    fun aChangeOfTheVpnKeepsTheGrantAndTheListener() = runBlocking<Unit> {
+        harness.hub.app = { awaitCancellation() }
+        listening()
+        val address = sessions.state.value.getValue(key).address
+        listOf(RelayPath.TUNNEL, RelayPath.DIRECT).forEach { harness.routes.paths.value = it }
+
+        val held = async { connect() }
+        delay(100)
+        assertTrue(held.isActive)
+        assertEquals(address, sessions.state.value.getValue(key).address)
+        assertTrue(sessions.state.value.getValue(key).isListening)
+        sessions.end(key)
+        withTimeout(NodesHarness.LIMIT) { held.await() }
+    }
+
+    @Test
+    fun aReadingAfterAnOutageClearsItsMessage() = runBlocking {
+        harness.hub.app = { HubResult.Failed(HubFailure.HANDSHAKE) }
+        listening()
+        connect()
+        harness.session(key) { it?.problem != null }
+
+        sessions.follow(record, listOf(NodeFixtures.grant()))
+
+        assertNull(sessions.state.value.getValue(key).problem)
     }
 
     @Test
@@ -178,7 +209,6 @@ class AccessSessionsTest {
 
         val restarted = harness.session(key) { it?.link == SessionLink.LISTENING }
         assertEquals(taken?.address, restarted?.address)
-        assertEquals(listOf("acquire", "acquire"), harness.hold.calls)
     }
 
     @Test

@@ -736,11 +736,6 @@ badges are selectors in `render`.
   fallback and its notification; an `AUTO_POLICY` failure is logged and ends
   as `Disconnected`, a failure once the network turns out to be home is
   `NotNeededAtHome`, a failed restart quietly ends as `Disconnected`.
-- Another feature can keep the built-in VPN up through `VpnHold`, also at home.
-  A hold wins over the automatic policy and never over the user: after a manual
-  off its state is `SWITCHED_OFF` until the feature calls `acquire()` again,
-  which is the user's retry. `COVERED` means that traffic of this app and of
-  other apps goes through the own tunnel.
 - Android restarts the WireGuard `VpnService` with an empty intent after the
   process is killed (sticky service) and for always-on VPN; both arrive as
   `SystemVpnStarts`. They never connect directly: `AutoConnectCoordinator`
@@ -1028,11 +1023,32 @@ loopback connector and the screens.
   only grows, and after `127.0.0.254` no new machine can be added. A new enrolment
   of a saved machine keeps its host. A corrupt settings file loses the counter
   together with the machines; clear the data of the stock app after that.
-- **Owner check.** Right after accept, `getConnectionOwnerUid` must name a UID
-  with exactly one package, the known one, signed by the pinned certificate.
-  Android answers only for connections inside the own VPN, so the connector holds
-  `VpnHold` for the whole grant, at home too. No answer is a refusal, and the
-  socket is reset before a byte is read.
+- **Access never starts the VPN.** Auto-connect alone decides: up away from home, down
+  at home, where the relay is reachable on Wi-Fi.
+- **Owner check.** Right after accept the connector asks `getConnectionOwnerUid`.
+  `EXPECTED_APP` is a UID with exactly one package, the known one, signed by the
+  pinned certificate. `OTHER_APP` is reset before a byte is read and shown on the page.
+  Android answers only for connections inside the own VPN; without an answer the owner is
+  `UNKNOWN` and the connection is served.
+- **At home any app on the phone can reach the T3 port while access is open.** The
+  owner check has no answer there, so the sign-in of T3 itself is what stops such an
+  app. Without an open grant every connection is reset, whoever made it.
+- **Hold.** While access is open, a connection waits up to 8 s for a way to the machine
+  instead of being reset. T3 Code doubles its pause after every failed attempt (1 to 2 s
+  at first, 5 minutes at most; `retryDelayMs` in its `connection/supervisor.ts`), so fast
+  refusals make the wait after an outage long. The hold is shorter than the 10 s limit
+  of its HTTP requests. A pause that T3 has already begun cannot be cut from here: it ends
+  early only when T3 comes to the foreground or the phone goes from offline to online.
+- **Change of the path.** When the built-in VPN goes up or down, the grant and the
+  listener stay, a waiting connection dials again, and a live stream is cut, because its
+  addresses belong to the old path. T3 retries a lost session after about 0.25 s.
+- **Dead sockets.** `AndroidSocketLiveness` ends a connection to the relay after 30 s
+  without an answer. Keepalive alone is not enough: Linux sends no probes while sent data is
+  unacknowledged and then retries for about 15 minutes.
+- **Reason on the page.** The page names one of: no way to the relay (away with the VPN
+  off, or no network), the machine is offline, access is closed. The relay answers for an
+  offline machine with the TLS alert `unrecognized_name`, which becomes `NODE_OFFLINE`.
+  The VPN is mentioned only in an environment classified `Away`.
 - **App ids** follow the guard configuration of a node: `t3-owner` is the
   instance the stock app opens, `t3-assistant` takes only assistant grants. The
   owner's `NodeStatus` does not list the assistant app, so its id is fixed in
@@ -1062,12 +1078,12 @@ loopback connector and the screens.
   answers are filtered on the node, see the
   [adapter](../../../solutions/agent-hub/adapters/t3-adapter/README.md#signals).
 - **Taps** go through `NotificationTapActivity`, which decides at the moment of the
-  tap: the stock app if it is trusted, the VPN covers it and the access is open here,
+  tap: the stock app if it is trusted, the relay is in reach and the access is open here,
   otherwise the machine page. It is an activity because Android 12 forbids a service
   or receiver to start one from a notification.
 - **Question about access.** A connection to the address of a machine without open
   access is reset unread, and the app asks "Open access to <machine>?". This works
-  only while the process lives. Without the VPN nobody knows who connected, so the
+  only while the process lives. The reset comes before the owner check, so the
   text names no app, and any app on the phone can cause the question. Hence one
   question per machine and none for 10 minutes after a dismissal or a tap. It goes
   away when access opens. A tap opens the page and starts the fingerprint prompt for
@@ -1076,7 +1092,7 @@ loopback connector and the screens.
 - Closing by the owner (*Close access*, *Stop all*) counts as a dismissal, otherwise the
   stock app reconnects and the question appears at once. An end by deadline does not.
 - After access opened from the question, the stock app starts once, if the machine page
-  stays visible and the address and the VPN are ready within 10 seconds.
+  stays visible and the address and the way to the relay are ready within 10 seconds.
 - When the app side of a stream ends, the TLS socket is aborted without
   `close_notify`; the guard sees a reset, which is expected.
 

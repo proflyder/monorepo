@@ -15,6 +15,7 @@ enum class HubFailure {
     TIMED_OUT,
     NODE_KEY_MISMATCH,
     HANDSHAKE,
+    NODE_OFFLINE,
     CLOSED,
     PROTOCOL,
     INTERNAL,
@@ -41,9 +42,13 @@ internal fun failureOf(error: Throwable): HubFailure {
     return when {
         chain.any { it is NodeKeyMismatchException } -> HubFailure.NODE_KEY_MISMATCH
         chain.any { it is ContractViolation } -> HubFailure.PROTOCOL
+        chain.any(::isUnknownName) -> HubFailure.NODE_OFFLINE
         else -> connectionFailure(error)
     }
 }
+
+private fun isUnknownName(error: Throwable): Boolean =
+    error is SSLException && UNKNOWN_NAME.containsMatchIn(error.message.orEmpty())
 
 private fun connectionFailure(error: Throwable): HubFailure = when (error) {
     is SocketTimeoutException -> HubFailure.TIMED_OUT
@@ -54,3 +59,5 @@ private fun connectionFailure(error: Throwable): HubFailure = when (error) {
 }
 
 private const val MAX_CAUSES = 8
+
+private val UNKNOWN_NAME = Regex("unrecognized[ _]name", RegexOption.IGNORE_CASE)
