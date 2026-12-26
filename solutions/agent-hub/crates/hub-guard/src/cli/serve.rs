@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use clap::Args;
+use home_runtime::shutdown_signal;
 use home_telemetry::TelemetryBuilder;
 use hub_guard::config::ConfigFile;
-use hub_guard::platform::{Administrator, SystemClock, notify_ready, shutdown_signal};
+use hub_guard::platform::{Administrator, SystemClock, notify_ready};
 use hub_guard::service::{Guard, Settings, System};
 use hub_identity::attestation::{HardwareAttestation, RevocationFile};
 use hub_identity::entropy::SystemEntropy;
@@ -58,7 +59,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             state: options.state.state_dir,
             control_socket: options.control.control_socket,
             adapters: options.adapters_dir,
-            administrator: options.administrator.user(),
+            administrator: options.administrator.user()?,
             metrics_listen: options.metrics_listen,
         },
         System {
@@ -66,11 +67,11 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             entropy: Arc::new(SystemEntropy),
             attestation: Arc::new(HardwareAttestation::pinned(Arc::new(RevocationFile {
                 path: options.revocations,
-                owner: options.administrator.trusted(),
+                owner: options.administrator.trusted()?,
             }))),
             config: Arc::new(ConfigFile {
                 path: options.config,
-                owner: options.administrator.trusted(),
+                owner: options.administrator.trusted()?,
             }),
         },
     )?;

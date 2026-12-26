@@ -4,6 +4,7 @@ use std::path::Path;
 use hub_protocol::contract::MAX_LIST_ENTRIES;
 use serde::Deserialize;
 
+use crate::account::Account;
 use crate::private_file::read_owned_by;
 use crate::t3::{Mode, ProjectId};
 
@@ -61,7 +62,7 @@ pub struct AllowList {
 }
 
 impl AllowList {
-    pub fn read(path: &Path, owner: u32) -> Result<Self, AllowListError> {
+    pub fn read(path: &Path, owner: Account) -> Result<Self, AllowListError> {
         Self::parse(&read_owned_by(path, owner, MAX_FILE_BYTES)?)
     }
 
@@ -127,12 +128,12 @@ fn valid_alias(alias: String) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt as _;
-
+    use hub_testing::PrivateDirectory;
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::account::{ADMINISTRATOR, own_account};
+    use crate::private_file::replace_private;
 
     fn entry() -> Value {
         json!({
@@ -176,14 +177,20 @@ mod tests {
 
     #[test]
     fn a_list_others_can_change_is_refused() {
-        let folder = tempfile::tempdir().expect("folder");
+        let folder = PrivateDirectory::new();
         let path = folder.path().join("targets.json");
         let content = json!({ "targets": { "home": entry() } }).to_string();
-        fs::write(&path, content).expect("write");
-        let user = rustix::process::geteuid().as_raw();
+        replace_private(&path, content.as_bytes()).expect("write");
+        let user = own_account().expect("account");
         assert!(AllowList::read(&path, user).is_ok());
-        assert!(AllowList::read(&path, user + 1).is_err());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).expect("mode");
-        assert!(AllowList::read(&path, user).is_err());
+        assert!(AllowList::read(&path, ADMINISTRATOR).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let open = std::fs::Permissions::from_mode(0o666);
+            std::fs::set_permissions(&path, open).expect("mode");
+            assert!(AllowList::read(&path, user).is_err());
+        }
     }
 }

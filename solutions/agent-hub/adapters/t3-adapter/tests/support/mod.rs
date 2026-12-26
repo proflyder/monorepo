@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use home_runtime::Supervisor;
 use home_telemetry::TelemetryBuilder;
+use hub_testing::{LocalListener, LocalStream, PrivateDirectory};
+use t3_adapter::account::own_account;
 use t3_adapter::auth::PairingSocket;
 use t3_adapter::config::Common;
-use tempfile::TempDir;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::UnixListener;
+#[cfg(unix)]
+use tokio::io::AsyncReadExt as _;
+use tokio::io::AsyncWriteExt as _;
 use tracing::level_filters::LevelFilter;
 use tracing::subscriber::DefaultGuard;
 
@@ -21,7 +23,7 @@ pub const CANARY: &str = "canary-7f3a";
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
 pub struct Bench {
-    pub folder: TempDir,
+    pub folder: PrivateDirectory,
     pub t3: t3::FakeT3,
     pub guard: guard::FakeGuard,
     pub supervisor: Supervisor,
@@ -30,7 +32,7 @@ pub struct Bench {
 
 impl Bench {
     pub async fn new() -> Self {
-        let folder = tempfile::tempdir().expect("folder");
+        let folder = PrivateDirectory::new();
         let logs = TelemetryBuilder::new()
             .with_max_level(LevelFilter::TRACE)
             .with_json()
@@ -52,7 +54,7 @@ impl Bench {
             t3_origin: self.t3.origin.parse().expect("origin"),
             pairing_socket: self.folder.path().join("pairing.sock"),
             guard_socket: self.folder.path().join("guard.sock"),
-            guard_uid: rustix::process::geteuid().as_raw(),
+            guard_uid: own_account().expect("account"),
             state_dir: self.state_dir(),
             metrics_addr: None,
         }
@@ -60,17 +62,21 @@ impl Bench {
 
     pub fn pairing(&self) -> PairingSocket {
         let path = self.folder.path().join("pairing.sock");
-        let listener = UnixListener::bind(&path).expect("pairing socket");
+        let listener = LocalListener::private(&path).expect("pairing socket");
         tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
+            while let Ok(LocalStream { mut stream, .. }) = listener.accept().await {
                 let answer = b"{\"credential\":\"PAIRING\"}\n";
                 stream.write_all(answer).await.expect("answer");
                 stream.shutdown().await.expect("end");
-                let end = stream.read(&mut [0; 1]).await.expect("close");
-                assert_eq!(end, 0, "the adapter sends nothing");
+                #[cfg(unix)]
+                assert_eq!(
+                    stream.read(&mut [0; 1]).await.expect("close"),
+                    0,
+                    "the adapter sends nothing"
+                );
             }
         });
-        PairingSocket::new(path, rustix::process::geteuid().as_raw())
+        PairingSocket::new(path, own_account().expect("account"))
     }
 
     pub fn state_dir(&self) -> PathBuf {

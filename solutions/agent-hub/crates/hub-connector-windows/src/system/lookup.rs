@@ -13,7 +13,7 @@ pub struct SystemProcesses;
 impl ProcessLookup for SystemProcesses {
     fn process(&self, peer: LoopbackPeer) -> Option<Process> {
         process::at_the_other_end(peer.client, peer.listener).map(|found| Process {
-            user_sid: found.user_sid,
+            user_sid: found.user_sid.to_string(),
             image_path: found.image_path,
         })
     }

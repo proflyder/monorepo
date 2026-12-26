@@ -1,11 +1,11 @@
+use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::account::{ADMINISTRATOR, Account, own_account};
 use crate::t3::Origin;
-
-pub const ROOT: u32 = 0;
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Connects the hub guard with T3 Code")]
@@ -34,7 +34,7 @@ pub enum RunMode {
 
 #[derive(Clone, Copy, Debug, Args)]
 pub struct Issuer {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[arg(
         long,
         help = "Take pairing codes from the user of this process, not from root"
@@ -43,13 +43,12 @@ pub struct Issuer {
 }
 
 impl Issuer {
-    #[must_use]
-    pub fn user(self) -> u32 {
-        #[cfg(target_os = "macos")]
+    pub fn user(self) -> io::Result<Account> {
+        #[cfg(any(target_os = "macos", windows))]
         if self.as_owner {
-            return rustix::process::geteuid().as_raw();
+            return own_account();
         }
-        ROOT
+        Ok(ADMINISTRATOR)
     }
 }
 
@@ -60,13 +59,13 @@ pub struct Common {
     #[arg(
         long,
         env = "PAIRING_SOCKET",
-        help = "Unix socket that gives pairing codes"
+        help = "Local socket that gives pairing codes"
     )]
     pub pairing_socket: PathBuf,
-    #[arg(long, env = "GUARD_SOCKET", help = "Unix socket of the guard")]
+    #[arg(long, env = "GUARD_SOCKET", help = "Local socket of the guard")]
     pub guard_socket: PathBuf,
     #[arg(long, env = "GUARD_UID", help = "User the guard runs as")]
-    pub guard_uid: u32,
+    pub guard_uid: Account,
     #[arg(long, env = "STATE_DIR", help = "Private folder of this mode")]
     pub state_dir: PathBuf,
     #[arg(long, env = "METRICS_ADDR", help = "Loopback address for metrics")]
@@ -84,28 +83,29 @@ mod tests {
         Config::command().debug_assert();
     }
 
-    fn issuer(mode: &str, extra: &[&str]) -> Option<u32> {
+    fn issuer(mode: &str, extra: &[&str]) -> Option<Account> {
         let line = [
             "t3-adapter",
             mode,
             "--t3-origin=http://127.0.0.1:3773",
             "--pairing-socket=/p",
             "--guard-socket=/g",
-            "--guard-uid=7",
+            &format!("--guard-uid={ADMINISTRATOR}"),
             "--state-dir=/s",
         ];
         match Config::try_parse_from(line.iter().chain(extra)).ok()?.mode {
-            RunMode::Signals { issuer, .. } => Some(issuer.user()),
-            RunMode::Tasks { .. } => Some(ROOT),
+            RunMode::Signals { issuer, .. } => issuer.user().ok(),
+            RunMode::Tasks { .. } => Some(ADMINISTRATOR),
         }
     }
 
     #[test]
-    fn codes_come_from_root_unless_a_mac_owner_says_otherwise() {
-        assert_eq!(issuer("signals", &[]), Some(ROOT));
-        assert_eq!(issuer("tasks", &["--targets=/t"]), Some(ROOT));
+    fn codes_come_from_root_unless_the_owner_says_otherwise() {
+        assert_eq!(issuer("signals", &[]), Some(ADMINISTRATOR));
+        assert_eq!(issuer("tasks", &["--targets=/t"]), Some(ADMINISTRATOR));
         assert_eq!(issuer("tasks", &["--targets=/t", "--as-owner"]), None);
-        let owner = cfg!(target_os = "macos").then(|| rustix::process::geteuid().as_raw());
+        let owner =
+            cfg!(any(target_os = "macos", windows)).then(|| own_account().expect("account"));
         assert_eq!(issuer("signals", &["--as-owner"]), owner);
     }
 }

@@ -2708,7 +2708,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "windows-link 0.2.1",
+ "windows-owner",
  "zeroize",
 ]
 
@@ -2728,6 +2728,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
+ "windows-owner",
  "x509-parser",
  "zeroize",
 ]
@@ -2806,6 +2807,7 @@ dependencies = [
  "p256",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
 ]
 
@@ -6856,6 +6858,7 @@ dependencies = [
  "home-tls",
  "hub-protocol",
  "hub-testing",
+ "hub-transport",
  "jiff 0.2.41",
  "prometheus-client",
  "rand 0.10.3",
@@ -6870,6 +6873,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "windows-owner",
 ]
 
 [[package]]
@@ -8180,6 +8184,7 @@ dependencies = [
 name = "windows-owner"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

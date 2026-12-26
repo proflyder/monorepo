@@ -1,8 +1,5 @@
-#![cfg(unix)]
-
 mod support;
 
-use std::os::unix::fs::MetadataExt as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -10,6 +7,7 @@ use hub_guard::control::{Command, ControlClient, EnrolmentStep, Reply};
 use hub_guard::platform::SystemClock;
 use hub_guard::relay::store_join_token;
 use hub_guard::service::{Guard, Settings, System, initialise};
+use hub_identity::account::own_account;
 use hub_identity::entropy::SystemEntropy;
 use hub_identity::signer::Signer as _;
 use hub_protocol::channel::guard_frame::Response;
@@ -17,7 +15,7 @@ use hub_protocol::enrolment::Invite;
 use hub_relay::metrics::Metrics;
 use hub_relay::relay::{Relay, RelayLimits};
 use hub_relay::store::Store;
-use hub_testing::{MemorySignals, signer};
+use hub_testing::{MemorySignals, PrivateDirectory, signer};
 use hub_transport::channel::ChannelConnector;
 use hub_transport::dialer::TcpRelayDialer;
 use hub_transport::join_token::JoinToken;
@@ -85,16 +83,12 @@ async fn the_whole_chain_opens_and_closes_an_app() {
     let (clients, client_address) = listener().await;
     relay.start(nodes, clients);
 
-    let directory = tempfile::Builder::new()
-        .prefix("hub")
-        .tempdir_in("/tmp")
-        .expect("directory");
+    let directory = PrivateDirectory::new();
     let state = directory.path().to_owned();
-    let owner = std::fs::metadata(&state).expect("metadata");
     initialise(&state, &SystemEntropy).expect("initialised");
     store_join_token(&state, &token.to_text()).expect("stored");
     let relay_key = signer(RELAY_SEED).public_key().digest();
-    let config = default_config(owner.uid(), owner.gid())
+    let config = default_config(&state)
         .replace("192.0.2.10:7443", &node_address)
         .replace(&"ab".repeat(32), &hex::encode(relay_key.as_bytes()))
         .replace("relay.example.com:7444", &client_address)
@@ -105,7 +99,7 @@ async fn the_whole_chain_opens_and_closes_an_app() {
             state: state.clone(),
             control_socket: control_socket(&state),
             adapters: state.clone(),
-            administrator: owner.uid(),
+            administrator: own_account().expect("account"),
             metrics_listen: None,
         },
         System {

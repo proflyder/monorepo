@@ -1,17 +1,14 @@
-#![cfg(unix)]
-
 mod support;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hub_guard::config::{ConfigSource as _, LiveConfig};
 use hub_guard::control::{Command, ControlClient, ControlServer, Reply};
+use hub_guard::platform::connect;
 use hub_guard::service::StartError;
 use hub_protocol::channel::{DenyCode, Lock};
-use tokio::io::AsyncWriteExt as _;
-use tokio::net::UnixStream;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use support::*;
 
@@ -112,19 +109,17 @@ async fn the_administrator_sees_and_ends_access() {
 async fn a_foreign_account_or_a_broken_line_gets_no_answer() {
     let node = TestNode::start().await;
     let socket = control_socket(node.directory.path());
-    let mode = std::fs::metadata(&socket)
-        .expect("socket")
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    assert_eq!(mode_of(&socket), 0o600);
     for line in ["", "x\n", "{\"status\":1}\n", "\"unlock\" \"unlock\"\n"] {
-        let mut stream = UnixStream::connect(&socket).await.expect("connected");
+        let mut stream = connect(&socket).await.expect("connected");
         stream.write_all(line.as_bytes()).await.expect("write");
+        if line.is_empty() && cfg!(windows) {
+            continue;
+        }
         stream.shutdown().await.expect("shutdown");
         let mut answer = String::new();
-        tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut answer)
-            .await
-            .expect("read");
+        stream.read_to_string(&mut answer).await.expect("read");
         assert_eq!(answer, "", "{line}");
     }
 
@@ -132,7 +127,7 @@ async fn a_foreign_account_or_a_broken_line_gets_no_answer() {
     let server = ControlServer {
         access: node.access.clone(),
         config: Arc::new(LiveConfig::new(node.config.read().expect("configuration"))),
-        administrator: node.uid + 1,
+        administrator: another_account(node.account),
     };
     let running = tokio::spawn(server.run(ControlServer::bind(&other).expect("socket")));
     let mut client = ControlClient::connect(&other).await.expect("connected");
@@ -158,7 +153,7 @@ async fn one_state_directory_serves_one_guard() {
         state: node.directory.path().to_owned(),
         control_socket: control_socket(node.directory.path()),
         adapters: node.directory.path().to_owned(),
-        administrator: node.uid,
+        administrator: node.account,
         metrics_listen: None,
     };
     let system = hub_guard::service::System {

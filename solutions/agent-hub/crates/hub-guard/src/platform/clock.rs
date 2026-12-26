@@ -46,10 +46,8 @@ mod system {
 mod system {
     use std::time::Duration;
 
-    windows_link::link!("kernel32.dll" "system" fn GetTickCount64() -> u64);
-
     pub fn since_boot_with_suspend() -> Option<Duration> {
-        Some(Duration::from_millis(unsafe { GetTickCount64() }))
+        Some(windows_owner::clock::since_boot_with_suspend())
     }
 }
 

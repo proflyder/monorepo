@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +46,9 @@ impl LogFile for File {
     }
 
     fn cut(&self, length: u64) -> io::Result<()> {
-        self.set_len(length)
+        self.set_len(length)?;
+        let mut file = self;
+        file.seek(SeekFrom::End(0)).map(|_| ())
     }
 
     fn sync(&self) -> io::Result<()> {
@@ -303,5 +305,5 @@ fn list_segments(directory: &Path) -> Result<Vec<u64>, LogError> {
     Ok(segments)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

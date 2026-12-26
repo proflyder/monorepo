@@ -1,11 +1,13 @@
-use clap::Args;
-use hub_identity::file::Trusted;
+use std::io;
 
-const ROOT: u32 = 0;
+use clap::Args;
+
+use hub_identity::account::{ADMINISTRATOR, Account, own_account};
+use hub_identity::file::Trusted;
 
 #[derive(Clone, Copy, Debug, Args)]
 pub struct Administrator {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[arg(
         long,
         help = "The user of this process administers the guard, not root"
@@ -14,21 +16,19 @@ pub struct Administrator {
 }
 
 impl Administrator {
-    #[must_use]
-    pub fn user(self) -> u32 {
-        #[cfg(target_os = "macos")]
+    pub fn user(self) -> io::Result<Account> {
+        #[cfg(any(target_os = "macos", windows))]
         if self.as_owner {
-            return rustix::process::geteuid().as_raw();
+            return own_account();
         }
-        ROOT
+        Ok(ADMINISTRATOR)
     }
 
-    #[must_use]
-    pub fn trusted(self) -> Trusted {
-        match self.user() {
-            ROOT => Trusted::Administrator,
+    pub fn trusted(self) -> io::Result<Trusted> {
+        Ok(match self.user()? {
+            ADMINISTRATOR => Trusted::Administrator,
             user => Trusted::User(user),
-        }
+        })
     }
 }
 
@@ -47,18 +47,19 @@ mod tests {
     #[test]
     fn root_is_the_administrator_by_default() {
         let line = Line::try_parse_from(["guard"]).expect("arguments");
-        assert_eq!(line.administrator.user(), ROOT);
-        assert_eq!(line.administrator.trusted(), Trusted::Administrator);
+        assert_eq!(line.administrator.user().expect("user"), ADMINISTRATOR);
+        let trusted = line.administrator.trusted().expect("trusted");
+        assert_eq!(trusted, Trusted::Administrator);
     }
 
     #[test]
-    fn only_a_mac_knows_the_owner_as_administrator() {
+    fn only_a_personal_computer_knows_the_owner_as_administrator() {
         let line = Line::try_parse_from(["guard", "--as-owner"]);
-        assert_eq!(line.is_ok(), cfg!(target_os = "macos"));
-        #[cfg(target_os = "macos")]
+        assert_eq!(line.is_ok(), cfg!(any(target_os = "macos", windows)));
+        #[cfg(any(target_os = "macos", windows))]
         assert_eq!(
-            line.map(|line| line.administrator.user()).ok(),
-            Some(rustix::process::geteuid().as_raw())
+            line.map(|line| line.administrator.user().ok()).ok(),
+            Some(own_account().ok())
         );
     }
 }

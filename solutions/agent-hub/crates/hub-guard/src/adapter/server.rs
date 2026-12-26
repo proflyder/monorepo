@@ -17,20 +17,14 @@ use super::tasks;
 use crate::access::TaskGrants;
 use crate::config::{AdapterMode, NodeConfig};
 use crate::metrics::Metrics;
-use crate::platform::{self, LocalListener};
+use crate::platform::{self, Caller, LocalListener};
 
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 type Socket = (AppId, AdapterMode);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Account {
-    uid: u32,
-    gid: u32,
-}
-
 struct Running {
-    account: Account,
+    caller: Caller,
     _stop: DropGuard,
 }
 
@@ -69,20 +63,20 @@ impl<K: SignalSink> AdapterServers<K> {
         let ended: Vec<Socket> = self
             .running
             .iter()
-            .filter(|(socket, running)| wanted.get(*socket) != Some(&running.account))
+            .filter(|(socket, running)| wanted.get(*socket) != Some(&running.caller))
             .map(|(socket, _)| socket.clone())
             .collect();
         for socket in ended {
             self.stop(&socket);
         }
-        let missing: Vec<(Socket, Account)> = wanted
+        let missing: Vec<(Socket, Caller)> = wanted
             .into_iter()
             .filter(|(socket, _)| !self.running.contains_key(socket))
             .collect();
         missing
             .into_iter()
-            .fold(true, |complete, (socket, account)| {
-                self.start(socket, account) && complete
+            .fold(true, |complete, (socket, caller)| {
+                self.start(socket, caller) && complete
             })
     }
 
@@ -100,8 +94,8 @@ impl<K: SignalSink> AdapterServers<K> {
         }
     }
 
-    fn start(&mut self, socket: Socket, account: Account) -> bool {
-        let listener = match LocalListener::for_group(&self.path(&socket), account.gid) {
+    fn start(&mut self, socket: Socket, caller: Caller) -> bool {
+        let listener = match LocalListener::for_caller(&self.path(&socket), caller) {
             Ok(listener) => listener,
             Err(error) => {
                 tracing::error!(app = %socket.0, mode = ?socket.1, %error, "cannot open an adapter socket");
@@ -116,7 +110,7 @@ impl<K: SignalSink> AdapterServers<K> {
                 let signals = self.signals.clone();
                 let served = app.clone();
                 let serve = move |stream| signals::serve(signals.clone(), served.clone(), stream);
-                let listen = listen(listener, app, account.uid, serve);
+                let listen = listen(listener, app, caller, serve);
                 tokio::spawn(stopping.run_until_cancelled_owned(listen));
             }
             AdapterMode::Tasks => {
@@ -125,14 +119,14 @@ impl<K: SignalSink> AdapterServers<K> {
                 let serve = move |stream| {
                     tasks::serve(link.clone(), served.clone(), grants.clone(), stream)
                 };
-                let listen = listen(listener, app, account.uid, serve);
+                let listen = listen(listener, app, caller, serve);
                 tokio::spawn(stopping.run_until_cancelled_owned(listen));
             }
         }
         self.running.insert(
             socket,
             Running {
-                account,
+                caller,
                 _stop: stop.drop_guard(),
             },
         );
@@ -140,17 +134,14 @@ impl<K: SignalSink> AdapterServers<K> {
     }
 }
 
-fn wanted_sockets(config: &NodeConfig) -> BTreeMap<Socket, Account> {
+fn wanted_sockets(config: &NodeConfig) -> BTreeMap<Socket, Caller> {
     let sockets = config.apps.iter().flat_map(|(id, app)| {
         app.adapter.iter().flat_map(move |adapter| {
-            let account = Account {
-                uid: adapter.uid,
-                gid: adapter.gid,
-            };
+            let caller = adapter.caller();
             adapter
                 .modes
                 .iter()
-                .map(move |mode| ((id.clone(), *mode), account))
+                .map(move |mode| ((id.clone(), *mode), caller))
         })
     });
     sockets.collect()
@@ -159,7 +150,7 @@ fn wanted_sockets(config: &NodeConfig) -> BTreeMap<Socket, Account> {
 async fn listen<F>(
     listener: LocalListener,
     app: AppId,
-    uid: u32,
+    caller: Caller,
     serve: impl Fn(Box<dyn ByteStream>) -> F,
 ) where
     F: Future<Output = ()> + Send + 'static,
@@ -167,8 +158,8 @@ async fn listen<F>(
     let mut connection = JoinSet::new();
     loop {
         match listener.accept().await {
-            Ok(local) if local.user != uid => {
-                tracing::warn!(%app, user = local.user, "a foreign account called an adapter socket");
+            Ok(local) if !caller.is(local.user) => {
+                tracing::warn!(%app, user = %local.user, "a foreign account called an adapter socket");
             }
             Ok(local) => {
                 while connection.try_join_next().is_some() {}

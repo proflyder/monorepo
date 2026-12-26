@@ -1,3 +1,4 @@
+pub mod account;
 pub mod approval;
 pub mod attestation;
 pub mod entropy;
