@@ -4,10 +4,10 @@ use std::net::{SocketAddr, SocketAddrV4};
 use std::process::Command;
 
 use agent_hub_e2e::relay::{RelayProcess, relay_key};
-use mac_node::layout::{T3_DATA, T3_WORKTREES};
-use mac_node::process::signal;
-use mac_node::record::Record;
-use mac_node_e2e::{Lab, contained, eventually, processes};
+use owner_node::layout::{T3_DATA, T3_WORKTREES};
+use owner_node::process::signal;
+use owner_node::record::Record;
+use owner_node_e2e::{Lab, contained, eventually, processes};
 use rustix::process::Signal;
 
 fn numbers(record: &Record) -> Vec<Option<u32>> {

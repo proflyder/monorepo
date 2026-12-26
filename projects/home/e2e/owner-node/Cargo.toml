@@ -1,5 +1,5 @@
 [package]
-name = "mac-node-e2e"
+name = "owner-node-e2e"
 description = "End-to-end test of a Mac node in a temporary folder"
 version = "0.1.0"
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "mac_node_e2e"
+name = "owner_node_e2e"
 path = "src/lib.rs"
 
 [[bin]]
@@ -19,7 +19,7 @@ agent-hub-e2e = { path = "../agent-hub" }
 android-attestation = { path = "../../../../packages/rust/android-attestation" }
 anyhow = { workspace = true }
 hex = { workspace = true }
-mac-node = { path = "../../node/crates/mac-node" }
+owner-node = { path = "../../node/crates/owner-node" }
 node-release = { path = "../../node/crates/node-release" }
 node-testing = { path = "../../node/crates/node-testing" }
 rustix = { workspace = true, features = ["process"] }

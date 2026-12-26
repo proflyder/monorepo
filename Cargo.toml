@@ -4,7 +4,7 @@ members = [
     "platform/deploy-rs",
     "projects/home-assistant/deploy/health-exporter/crates/*",
     "projects/home/e2e/agent-hub",
-    "projects/home/e2e/mac-node",
+    "projects/home/e2e/owner-node",
     "projects/home/node/crates/*",
     "projects/station/ble-gateway/crates/*",
     "projects/station/pulsar/installer",

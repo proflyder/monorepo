@@ -2,11 +2,11 @@ use anyhow::{Context, ensure};
 use node_release::agent::Agent;
 use serde_json::{Map, Value, json};
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 
 const INSTANCES: &str = "providerInstances";
 
-pub fn merged(existing: Option<&[u8]>, config: &MacConfig) -> anyhow::Result<String> {
+pub fn merged(existing: Option<&[u8]>, config: &NodeConfig) -> anyhow::Result<String> {
     let mut settings: Map<String, Value> = match existing {
         Some(text) => serde_json::from_slice(text).context("the T3 settings are damaged")?,
         None => Map::new(),
@@ -54,7 +54,7 @@ mod tests {
     use super::*;
     use crate::config::tests::example;
 
-    fn read(existing: Option<&Value>, config: &MacConfig) -> Value {
+    fn read(existing: Option<&Value>, config: &NodeConfig) -> Value {
         let existing = existing.map(ToString::to_string);
         let text = merged(existing.as_deref().map(str::as_bytes), config).expect("settings");
         serde_json::from_str(&text).expect("json")

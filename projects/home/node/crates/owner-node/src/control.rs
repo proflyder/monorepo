@@ -8,11 +8,11 @@ use node_release::root::Root;
 use node_release::system::{System as _, complete};
 use rustix::process::Signal;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::environment::marker;
 use crate::launch::{Part, open_log, own_program, text};
 use crate::layout::{CONTROL_SOCKET, GUARD_PROGRAM, GUARD_STATE};
-use crate::process::{Family, Mac, agents_below, clean, heirs, signal, table, wait};
+use crate::process::{Family, Local, agents_below, clean, heirs, signal, table, wait};
 use crate::record::{Record, supervisor};
 
 const HEALTHY_WITHIN: Duration = Duration::from_secs(60);
@@ -26,7 +26,7 @@ const REQUEST: &[u8] =
 
 pub trait Control {
     fn is_running(&self) -> anyhow::Result<bool>;
-    fn start(&self, config: &MacConfig) -> anyhow::Result<()>;
+    fn start(&self, config: &NodeConfig) -> anyhow::Result<()>;
     fn stop(&self) -> anyhow::Result<()>;
     fn agents(&self) -> anyhow::Result<usize>;
     fn take_token(&self) -> anyhow::Result<()>;
@@ -39,7 +39,7 @@ impl Control for Background<'_> {
         Ok(supervisor(self.0)?.is_some())
     }
 
-    fn start(&self, config: &MacConfig) -> anyhow::Result<()> {
+    fn start(&self, config: &NodeConfig) -> anyhow::Result<()> {
         self.end_leftovers()?;
         let log = open_log(self.0, "supervisor")?;
         own_program(self.0, "supervise")
@@ -120,7 +120,7 @@ impl Background<'_> {
         Ok(true)
     }
 
-    fn healthy(&self, config: &MacConfig) -> anyhow::Result<()> {
+    fn healthy(&self, config: &NodeConfig) -> anyhow::Result<()> {
         let started = Instant::now();
         while let Err(error) = self.once(config) {
             if started.elapsed() > HEALTHY_WITHIN || self.gives_up()? {
@@ -145,7 +145,7 @@ impl Background<'_> {
             .any(|part| part.process.is_none() && part.starts >= STARTS_BEFORE_GIVING_UP))
     }
 
-    fn once(&self, config: &MacConfig) -> anyhow::Result<Record> {
+    fn once(&self, config: &NodeConfig) -> anyhow::Result<Record> {
         let record = Record::load(self.0)?;
         ensure!(
             self.is_running()? && !record.parts.is_empty(),
@@ -170,11 +170,12 @@ impl Background<'_> {
 }
 
 pub fn guard_answers(root: &Root) -> anyhow::Result<String> {
-    Mac.run(
-        &text(root, GUARD_PROGRAM),
-        &["status", "--control-socket", &text(root, CONTROL_SOCKET)],
-    )
-    .context("the guard does not answer")
+    Local
+        .run(
+            &text(root, GUARD_PROGRAM),
+            &["status", "--control-socket", &text(root, CONTROL_SOCKET)],
+        )
+        .context("the guard does not answer")
 }
 
 pub fn answers(port: u16) -> anyhow::Result<()> {

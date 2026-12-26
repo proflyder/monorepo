@@ -5,6 +5,7 @@ pub const FOLDER: &str = "AgentHub";
 pub const COMMAND: &str = "/hub";
 pub const VERSIONS: &str = "/versions";
 pub const CURRENT: &str = "/current";
+pub const NAME: &str = "mac-node";
 pub const PROGRAM: &str = "/current/bin/mac-node";
 pub const GUARD_PROGRAM: &str = "/current/bin/hub-guard";
 pub const ADAPTER_PROGRAM: &str = "/current/bin/t3-adapter";
@@ -43,7 +44,7 @@ pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 pub const PRODUCT: Product = Product {
     name: "mac-node-bundle",
-    programs: &["mac-node", "hub-guard", "t3-adapter"],
+    programs: &[NAME, "hub-guard", "t3-adapter"],
     versions: VERSIONS,
     incoming: "/state/incoming",
 };

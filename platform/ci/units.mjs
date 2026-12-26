@@ -1562,16 +1562,16 @@ export const config = {
       title: "projects/home/node (agent nodes: Linux and Mac installers, egress proxy, Git tokens)",
       paths: [
         "projects/home/node/**",
-        "projects/home/e2e/mac-node/**",
+        "projects/home/e2e/owner-node/**",
         "packages/rust/android-attestation/**",
         "packages/rust/release-provenance/**",
       ],
       bazel: {
-        roots: ["//projects/home/node", "//projects/home/e2e/mac-node", "//packages/rust/release-provenance"],
+        roots: ["//projects/home/node", "//projects/home/e2e/owner-node", "//packages/rust/release-provenance"],
         test_targets: [
-          "//projects/home/node/crates/mac-node:unit_tests",
-          "//projects/home/node/crates/mac-node:clippy",
-          "//projects/home/node/crates/mac-node:rustfmt",
+          "//projects/home/node/crates/owner-node:unit_tests",
+          "//projects/home/node/crates/owner-node:clippy",
+          "//projects/home/node/crates/owner-node:rustfmt",
           "//projects/home/node/crates/node-admin:unit_tests",
           "//projects/home/node/crates/node-admin:clippy",
           "//projects/home/node/crates/node-admin:rustfmt",
@@ -1590,11 +1590,11 @@ export const config = {
           "//projects/home/node/crates/node-release:rustfmt",
           "//projects/home/node/crates/node-testing:clippy",
           "//projects/home/node/crates/node-testing:rustfmt",
-          "//projects/home/e2e/mac-node:mac_node_tests",
-          "//projects/home/e2e/mac-node:clippy",
-          "//projects/home/e2e/mac-node:rustfmt",
+          "//projects/home/e2e/owner-node:owner_node_tests",
+          "//projects/home/e2e/owner-node:clippy",
+          "//projects/home/e2e/owner-node:rustfmt",
         ],
-        build_targets: ["//projects/home/node/...", "//projects/home/e2e/mac-node/..."],
+        build_targets: ["//projects/home/node/...", "//projects/home/e2e/owner-node/..."],
       },
     },
     {
@@ -1640,7 +1640,7 @@ export const config = {
       title: "projects/home/node (bundle of a Mac node, macOS arm64 programs)",
       paths: [
         "projects/home/node/**",
-        "projects/home/e2e/mac-node/**",
+        "projects/home/e2e/owner-node/**",
         "projects/home/e2e/agent-hub/src/**",
         "packages/proto/hub/**",
         "packages/rust/android-attestation/**",
@@ -1657,7 +1657,7 @@ export const config = {
       bazel: {
         roots: [
           "//projects/home/node",
-          "//projects/home/e2e/mac-node",
+          "//projects/home/e2e/owner-node",
           "//solutions/agent-hub/adapters/t3-adapter",
           "//solutions/agent-hub/crates/hub-guard",
         ],

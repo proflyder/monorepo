@@ -8,7 +8,7 @@ use node_release::root::Root;
 use node_release::system::replace_file;
 use serde::{Deserialize, Serialize};
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::environment::{self, Variables};
 use crate::layout::{
     ADAPTER_PROGRAM, ADAPTER_STATE, ADAPTERS, CONTROL_SOCKET, GUARD_CONFIG, GUARD_PROGRAM,
@@ -93,7 +93,7 @@ pub fn own_program(root: &Root, action: &str) -> Launch {
 }
 
 #[must_use]
-pub fn launch(part: Part, root: &Root, config: &MacConfig) -> Launch {
+pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> Launch {
     let path = |path: &str| text(root, path);
     match part {
         Part::Guard => Launch {
@@ -144,7 +144,7 @@ pub fn launch(part: Part, root: &Root, config: &MacConfig) -> Launch {
 }
 
 #[must_use]
-pub fn pairing_code(root: &Root, config: &MacConfig, arguments: &[&str]) -> Launch {
+pub fn pairing_code(root: &Root, config: &NodeConfig, arguments: &[&str]) -> Launch {
     Launch {
         program: root.path(T3_PROGRAM),
         arguments: ["auth", "pairing", "create"]
@@ -157,7 +157,7 @@ pub fn pairing_code(root: &Root, config: &MacConfig, arguments: &[&str]) -> Laun
     }
 }
 
-pub fn prepare(part: Part, root: &Root, config: &MacConfig) -> anyhow::Result<()> {
+pub fn prepare(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<()> {
     match part {
         Part::T3 => {
             private_directory(&root.path(T3_DATA))?;
@@ -168,7 +168,7 @@ pub fn prepare(part: Part, root: &Root, config: &MacConfig) -> anyhow::Result<()
     }
 }
 
-fn write_settings(path: &Path, config: &MacConfig) -> anyhow::Result<()> {
+fn write_settings(path: &Path, config: &NodeConfig) -> anyhow::Result<()> {
     let existing = match std::fs::read(path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,

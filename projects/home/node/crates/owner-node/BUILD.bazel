@@ -15,13 +15,13 @@ DEPS = [
 ]
 
 rust_library(
-    name = "mac_node_lib",
+    name = "owner_node_lib",
     srcs = glob(
         ["src/**/*.rs"],
         exclude = ["src/main.rs"],
     ),
     compile_data = glob(["templates/*"]),
-    crate_name = "mac_node",
+    crate_name = "owner_node",
     edition = "2024",
     lint_config = ":workspace_lints",
     version = "0.1.0",
@@ -29,19 +29,19 @@ rust_library(
 )
 
 rust_binary(
-    name = "mac-node",
+    name = "owner-node",
     srcs = ["src/main.rs"],
     edition = "2024",
     lint_config = ":workspace_lints",
     version = "0.1.0",
-    deps = DEPS + [":mac_node_lib"],
+    deps = DEPS + [":owner_node_lib"],
 )
 
 rust_test(
     name = "unit_tests",
     size = "small",
     compile_data = glob(["templates/*"]) + ["//projects/home/node:mac-node.example.json"],
-    crate = ":mac_node_lib",
+    crate = ":owner_node_lib",
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS + [
@@ -60,8 +60,8 @@ rustfmt_test(
     name = "rustfmt",
     size = "small",
     targets = [
-        ":mac-node",
-        ":mac_node_lib",
+        ":owner-node",
+        ":owner_node_lib",
         ":unit_tests",
     ],
 )
@@ -70,8 +70,8 @@ rust_clippy_test(
     name = "clippy",
     size = "small",
     targets = [
-        ":mac-node",
-        ":mac_node_lib",
+        ":owner-node",
+        ":owner_node_lib",
         ":unit_tests",
     ],
 )

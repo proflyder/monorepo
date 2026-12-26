@@ -8,22 +8,22 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_hub_e2e::free_port;
 use android_attestation::RevocationList;
-use mac_node::config::{MacConfig, Owner};
-use mac_node::control::Background;
-use mac_node::layout::{COMMAND, CURRENT, PRODUCT, REVOCATIONS};
-use mac_node::lifecycle::{Lifecycle, UpdateOptions};
-use mac_node::process::{Mac, signal};
-use mac_node::record::Record;
 use node_release::agent::Agent;
 use node_release::bundle::stage::Source;
 use node_release::root::Root;
 use node_release::version::{Version, linked};
 use node_testing::archive::archive;
 use node_testing::workshop::{FakeProvenance, Workshop, signed};
+use owner_node::config::{NodeConfig, Owner};
+use owner_node::control::Background;
+use owner_node::layout::{COMMAND, CURRENT, PRODUCT, REVOCATIONS};
+use owner_node::lifecycle::{Lifecycle, UpdateOptions};
+use owner_node::process::{Local, signal};
+use owner_node::record::Record;
 use rustix::process::Signal;
 use tar::EntryType;
 
-const LAB: &str = "MAC_NODE_E2E_LAB";
+const LAB: &str = "OWNER_NODE_E2E_LAB";
 const PATIENCE: Duration = Duration::from_secs(40);
 const POLL: Duration = Duration::from_millis(100);
 const JOIN_PAUSE: Duration = Duration::from_millis(200);
@@ -176,9 +176,9 @@ impl Lab {
     }
 
     #[must_use]
-    pub fn config(&self, relay_address: SocketAddrV4, relay_key: String) -> MacConfig {
+    pub fn config(&self, relay_address: SocketAddrV4, relay_key: String) -> NodeConfig {
         let agents = self.folder.join("agents");
-        MacConfig {
+        NodeConfig {
             node: "mac-a".to_owned(),
             owner: Owner {
                 name: "owner".to_owned(),
@@ -202,7 +202,7 @@ impl Lab {
     fn node<T>(&self, action: impl FnOnce(&Lifecycle<'_>) -> T) -> T {
         action(&Lifecycle {
             root: &self.root,
-            system: &Mac,
+            system: &Local,
             control: &Background(&self.root),
             join_pause: JOIN_PAUSE,
         })
@@ -232,7 +232,7 @@ impl Lab {
         }
         workshop.replace(0, &archive(&files));
         for (name, variable) in [
-            ("mac-node", "MAC_NODE_BIN"),
+            ("mac-node", "OWNER_NODE_BIN"),
             ("hub-guard", "HUB_GUARD_BIN"),
             ("t3-adapter", "T3_ADAPTER_BIN"),
         ] {
@@ -249,7 +249,7 @@ impl Lab {
         action(&source, &workshop.downloads())
     }
 
-    pub fn install(&self, version: &str, config: &MacConfig) {
+    pub fn install(&self, version: &str, config: &NodeConfig) {
         self.with_release(version, false, |source, downloads| {
             self.node(|node| {
                 let trust = FakeProvenance { accepts: true };

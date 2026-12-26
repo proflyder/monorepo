@@ -20,7 +20,7 @@ pub struct Owner {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct MacConfig {
+pub struct NodeConfig {
     pub node: String,
     pub owner: Owner,
     pub agents: BTreeMap<Agent, PathBuf>,
@@ -33,7 +33,7 @@ pub struct MacConfig {
     pub android_app: Option<AndroidApp>,
 }
 
-impl MacConfig {
+impl NodeConfig {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text =
             std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -114,21 +114,21 @@ pub(crate) mod tests {
 
     pub const EXAMPLE: &[u8] = include_bytes!("../../../mac-node.example.json");
 
-    pub fn example() -> MacConfig {
-        MacConfig::parse(EXAMPLE).expect("example")
+    pub fn example() -> NodeConfig {
+        NodeConfig::parse(EXAMPLE).expect("example")
     }
 
-    fn edited(edit: impl FnOnce(&mut Value)) -> anyhow::Result<MacConfig> {
+    fn edited(edit: impl FnOnce(&mut Value)) -> anyhow::Result<NodeConfig> {
         let mut value: Value = serde_json::from_slice(EXAMPLE)?;
         edit(&mut value);
-        MacConfig::parse(value.to_string().as_bytes())
+        NodeConfig::parse(value.to_string().as_bytes())
     }
 
     #[test]
     fn the_example_is_valid_and_survives_writing() {
         let text = example().text().expect("text");
         assert_eq!(
-            MacConfig::parse(text.as_bytes()).expect("again").owner,
+            NodeConfig::parse(text.as_bytes()).expect("again").owner,
             example().owner
         );
     }

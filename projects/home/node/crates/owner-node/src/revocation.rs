@@ -6,7 +6,7 @@ use node_release::revocations;
 use node_release::root::Root;
 
 use crate::layout::{REVOCATION_PLACES, REVOCATIONS, REVOCATIONS_LOCK};
-use crate::process::Mac;
+use crate::process::Local;
 use crate::record::open_lock;
 
 const REFRESH: Duration = Duration::from_secs(12 * 60 * 60);
@@ -16,7 +16,7 @@ const LOOK: Duration = Duration::from_secs(60);
 pub fn fetch(root: &Root) -> anyhow::Result<usize> {
     let lock = open_lock(root, REVOCATIONS_LOCK)?;
     lock.lock()?;
-    revocations::fetch(root, REVOCATION_PLACES, &Mac, SystemTime::now())
+    revocations::fetch(root, REVOCATION_PLACES, &Local, SystemTime::now())
 }
 
 pub async fn keep(root: &Root) -> anyhow::Result<()> {

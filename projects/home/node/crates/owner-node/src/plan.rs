@@ -2,12 +2,12 @@ use std::path::Path;
 
 use node_release::root::Root;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::files::{FOLDERS, files};
 use crate::launch::text;
 use crate::layout::{COMMAND, T3_POLICY};
 
-pub fn describe(root: &Root, config: &MacConfig, t3_policy: bool) -> anyhow::Result<String> {
+pub fn describe(root: &Root, config: &NodeConfig, t3_policy: bool) -> anyhow::Result<String> {
     let mut lines = vec![
         format!("Node      {}", config.node),
         format!(

@@ -8,7 +8,7 @@ use node_release::system::remove_if_present;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::environment::marker;
 use crate::launch::{Part, launch, open_log, own_program, prepare, private_directory};
 use crate::layout::{CONFIG, SUPERVISOR_LOCK, TEMPORARY};
@@ -61,7 +61,7 @@ impl Kept {
         }
     }
 
-    fn start(&mut self, root: &Root, config: &MacConfig) -> anyhow::Result<()> {
+    fn start(&mut self, root: &Root, config: &NodeConfig) -> anyhow::Result<()> {
         prepare(self.part, root, config)?;
         let log = open_log(root, self.part.name())?;
         let child = launch(self.part, root, config)
@@ -91,7 +91,7 @@ impl Kept {
         self.child = None;
     }
 
-    async fn tend(&mut self, root: &Root, config: &MacConfig) -> anyhow::Result<bool> {
+    async fn tend(&mut self, root: &Root, config: &NodeConfig) -> anyhow::Result<bool> {
         if let Some(child) = &mut self.child {
             let Some(status) = child.try_wait()? else {
                 return Ok(false);
@@ -116,7 +116,7 @@ impl Kept {
 
 struct Supervisor<'a> {
     root: &'a Root,
-    config: MacConfig,
+    config: NodeConfig,
     own: Option<Process>,
     parts: Vec<Kept>,
     saved: Record,
@@ -216,7 +216,7 @@ pub async fn supervise(root: &Root) -> anyhow::Result<()> {
         println!("another supervisor runs");
         return Ok(());
     };
-    let config = MacConfig::load(&root.path(CONFIG))?;
+    let config = NodeConfig::load(&root.path(CONFIG))?;
     remove_if_present(&root.path(TEMPORARY))?;
     private_directory(&root.path(TEMPORARY))?;
     let own = find(std::process::id())?;

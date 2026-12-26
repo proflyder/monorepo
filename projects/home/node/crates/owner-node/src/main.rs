@@ -8,23 +8,6 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, ensure};
 use clap::{Args, Parser, Subcommand};
-use mac_node::check::Check;
-use mac_node::config::{MacConfig, Owner, T3_PORT};
-use mac_node::control::Background;
-use mac_node::discovery::{find, folders, version};
-use mac_node::files::claim;
-use mac_node::launch::text;
-use mac_node::layout::{
-    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, LOCK, PRODUCT,
-};
-use mac_node::lifecycle::{Lifecycle, UpdateOptions};
-use mac_node::plan::{describe, has_t3_policy};
-use mac_node::process::{Mac, Process, clean, wait};
-use mac_node::record::{Record, open_lock, supervisor};
-use mac_node::removal::{RemovalOptions, remove};
-use mac_node::state::State;
-use mac_node::supervisor::{supervise, watch_over};
-use mac_node::{pairing, revocation};
 use node_release::agent::Agent;
 use node_release::bundle::pack::Order;
 use node_release::bundle::stage::{Source, listed, verify};
@@ -34,13 +17,30 @@ use node_release::provenance::{RELEASE, SignedRelease};
 use node_release::root::Root;
 use node_release::system::System as _;
 use node_release::version::linked;
+use owner_node::check::Check;
+use owner_node::config::{NodeConfig, Owner, T3_PORT};
+use owner_node::control::Background;
+use owner_node::discovery::{find, folders, version};
+use owner_node::files::claim;
+use owner_node::launch::text;
+use owner_node::layout::{
+    APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, LOCK, NAME, PRODUCT,
+};
+use owner_node::lifecycle::{Lifecycle, UpdateOptions};
+use owner_node::plan::{describe, has_t3_policy};
+use owner_node::process::{Local, Process, clean, wait};
+use owner_node::record::{Record, open_lock, supervisor};
+use owner_node::removal::{RemovalOptions, remove};
+use owner_node::state::State;
+use owner_node::supervisor::{supervise, watch_over};
+use owner_node::{pairing, revocation};
 use rustix::fs::Mode;
 
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
 const NEW_FILES_WITHOUT: Mode = Mode::RWXG.union(Mode::RWXO);
 
 #[derive(Parser)]
-#[command(about = "Run this Mac as a node of the agent hub", version)]
+#[command(name = NAME, about = "Run this Mac as a node of the agent hub", version)]
 struct Arguments {
     #[arg(long, help = "Folder of the node; ~/AgentHub when not given")]
     folder: Option<PathBuf>,
@@ -219,7 +219,7 @@ fn change_locked(
 ) -> anyhow::Result<bool> {
     let message = action(&Lifecycle {
         root,
-        system: &Mac,
+        system: &Local,
         control: &Background(root),
         join_pause: JOIN_PAUSE,
     })?;
@@ -229,7 +229,7 @@ fn change_locked(
 
 fn draft(options: Draft) -> anyhow::Result<bool> {
     let home = home()?;
-    let name = Mac.run("/usr/bin/id", &["-un"])?.trim().to_owned();
+    let name = Local.run("/usr/bin/id", &["-un"])?.trim().to_owned();
     let given: BTreeMap<Agent, PathBuf> = [
         (Agent::Claude, options.claude),
         (Agent::Codex, options.codex),
@@ -249,7 +249,7 @@ fn draft(options: Draft) -> anyhow::Result<bool> {
             eprintln!("{agent}: not found, T3 will not offer it");
         }
     }
-    let config = MacConfig {
+    let config = NodeConfig {
         node: options.node,
         owner: Owner { name, home },
         agents: found.agents,
@@ -276,7 +276,7 @@ fn home() -> anyhow::Result<PathBuf> {
 }
 
 fn plan(root: &Root, path: &Path) -> anyhow::Result<bool> {
-    let config = MacConfig::load(path)?;
+    let config = NodeConfig::load(path)?;
     print!("{}", describe(root, &config, has_t3_policy())?);
     Ok(true)
 }
@@ -295,7 +295,7 @@ fn guard(root: &Root, arguments: &[&str]) -> anyhow::Result<bool> {
 
 fn enrol(root: &Root, name: &str) -> anyhow::Result<bool> {
     if let Err(error) = revocation::fetch(root) {
-        eprintln!("mac-node: {error:#}");
+        eprintln!("{NAME}: {error:#}");
     }
     guard(
         root,
@@ -305,7 +305,7 @@ fn enrol(root: &Root, name: &str) -> anyhow::Result<bool> {
 
 fn status(root: &Root) -> anyhow::Result<bool> {
     let current = linked(&root.path(CURRENT))?.context("nothing is installed")?;
-    let config = MacConfig::load(&root.path(CONFIG))?;
+    let config = NodeConfig::load(&root.path(CONFIG))?;
     let state = State::load(root)?;
     println!("version   {current}");
     if let Some(previous) = state.previous {
@@ -339,8 +339,8 @@ fn self_check(root: &Root) -> anyhow::Result<bool> {
     let _lock = lock(root)?;
     let findings = Check {
         root,
-        system: &Mac,
-        config: &MacConfig::load(&root.path(CONFIG))?,
+        system: &Local,
+        config: &NodeConfig::load(&root.path(CONFIG))?,
         now: SystemTime::now(),
     }
     .run();
@@ -351,7 +351,7 @@ fn self_check(root: &Root) -> anyhow::Result<bool> {
 }
 
 fn install(root: &Root, config: &Path, installation: &Installation) -> anyhow::Result<bool> {
-    let config = MacConfig::load(config)?;
+    let config = NodeConfig::load(config)?;
     let provenance = SignedRelease::new(&RELEASE)?;
     let source = installation.release.source();
     verify(&source, &provenance)?;
@@ -466,7 +466,7 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
-            eprintln!("mac-node: {error:#}");
+            eprintln!("{NAME}: {error:#}");
             ExitCode::FAILURE
         }
     }

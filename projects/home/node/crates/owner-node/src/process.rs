@@ -19,7 +19,7 @@ const FORCED: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mac;
+pub struct Local;
 
 #[must_use]
 pub fn clean(program: impl AsRef<Path>, arguments: &[&str]) -> Command {
@@ -32,7 +32,7 @@ pub fn clean(program: impl AsRef<Path>, arguments: &[&str]) -> Command {
     command
 }
 
-impl System for Mac {
+impl System for Local {
     fn run(&self, program: &str, arguments: &[&str]) -> Result<String, CommandError> {
         complete(clean(program, arguments).stdin(Stdio::null()))
     }
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_command_gets_no_variable_of_the_caller() {
-        let text = Mac.run("/usr/bin/env", &[]).expect("env");
+        let text = Local.run("/usr/bin/env", &[]).expect("env");
         assert_eq!(text, format!("PATH={SYSTEM_PATH}\n"));
     }
 }

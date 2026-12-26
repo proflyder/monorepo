@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use node_release::root::Root;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::launch::text;
 use crate::layout::{
     ADAPTER_STATE, PAIRING_SOCKET, SHELL, SIGNALS_SOCKET, SYSTEM_PATH, T3_HOME, TEMPORARY,
@@ -10,7 +10,7 @@ use crate::layout::{
 
 pub type Variables = Vec<(&'static str, String)>;
 
-fn personal(root: &Root, config: &MacConfig) -> Variables {
+fn personal(root: &Root, config: &NodeConfig) -> Variables {
     vec![
         ("HOME", config.owner.home.display().to_string()),
         ("USER", config.owner.name.clone()),
@@ -36,7 +36,7 @@ pub fn marker(root: &Root) -> String {
 }
 
 #[must_use]
-pub fn t3(root: &Root, config: &MacConfig) -> Variables {
+pub fn t3(root: &Root, config: &NodeConfig) -> Variables {
     let mut variables = personal(root, config);
     variables.extend([
         ("PATH", search_path(&config.path)),
@@ -51,7 +51,7 @@ pub fn t3(root: &Root, config: &MacConfig) -> Variables {
 }
 
 #[must_use]
-pub fn pairing(root: &Root, config: &MacConfig) -> Variables {
+pub fn pairing(root: &Root, config: &NodeConfig) -> Variables {
     let mut variables = personal(root, config);
     variables.extend([
         ("PATH", SYSTEM_PATH.to_owned()),
@@ -62,7 +62,7 @@ pub fn pairing(root: &Root, config: &MacConfig) -> Variables {
 }
 
 #[must_use]
-pub fn adapter(root: &Root, config: &MacConfig) -> Variables {
+pub fn adapter(root: &Root, config: &NodeConfig) -> Variables {
     vec![
         ("PATH", SYSTEM_PATH.to_owned()),
         ("T3_ORIGIN", format!("http://{}", config.origin())),

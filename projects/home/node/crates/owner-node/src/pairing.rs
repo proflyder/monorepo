@@ -12,7 +12,7 @@ use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::launch::pairing_code;
 use crate::layout::{CONFIG, PAIRING_SOCKET};
 
@@ -31,7 +31,7 @@ const ANSWER: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: u64 = 64 * 1024;
 
 pub async fn serve(root: &Root) -> anyhow::Result<()> {
-    let config = MacConfig::load(&root.path(CONFIG))?;
+    let config = NodeConfig::load(&root.path(CONFIG))?;
     let path = root.path(PAIRING_SOCKET);
     remove_if_present(&path)?;
     let listener = UnixListener::bind(&path).context("cannot open the pairing socket")?;
@@ -47,7 +47,7 @@ pub async fn serve(root: &Root) -> anyhow::Result<()> {
     }
 }
 
-async fn issue(root: &Root, config: &MacConfig) -> anyhow::Result<Vec<u8>> {
+async fn issue(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<u8>> {
     let launch = pairing_code(root, config, FOR_THE_ADAPTER);
     let mut command = Command::from(launch.command());
     let output = timeout(ISSUE, command.kill_on_drop(true).output())
@@ -64,7 +64,7 @@ async fn issue(root: &Root, config: &MacConfig) -> anyhow::Result<Vec<u8>> {
 }
 
 pub fn show(root: &Root) -> anyhow::Result<bool> {
-    let config = MacConfig::load(&root.path(CONFIG))?;
+    let config = NodeConfig::load(&root.path(CONFIG))?;
     let status = pairing_code(root, &config, FOR_THE_PHONE)
         .command()
         .status()

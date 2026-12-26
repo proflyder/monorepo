@@ -10,7 +10,7 @@ use node_release::root::Root;
 use node_release::system::{System, remove_if_present, replace_link};
 use node_release::version::{Version, keep_only, linked};
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::control::Control;
 use crate::files::{claim, write};
 use crate::layout::{BACKUPS, CONFIG, CURRENT, JOIN_TOKEN, T3_DATA, VERSIONS};
@@ -35,7 +35,7 @@ pub struct Lifecycle<'a> {
 impl Lifecycle<'_> {
     pub fn install(
         &self,
-        config: &MacConfig,
+        config: &NodeConfig,
         source: &Source<'_>,
         downloads: &Path,
         provenance: &dyn Provenance,
@@ -156,8 +156,8 @@ impl Lifecycle<'_> {
         changed
     }
 
-    fn config(&self) -> anyhow::Result<MacConfig> {
-        MacConfig::load(&self.root.path(CONFIG))
+    fn config(&self) -> anyhow::Result<NodeConfig> {
+        NodeConfig::load(&self.root.path(CONFIG))
     }
 
     fn start_with_current_files(&self) -> anyhow::Result<()> {
@@ -271,7 +271,7 @@ pub(crate) mod tests {
             Ok(self.running.get())
         }
 
-        fn start(&self, _: &MacConfig) -> anyhow::Result<()> {
+        fn start(&self, _: &NodeConfig) -> anyhow::Result<()> {
             self.calls.borrow_mut().push("start");
             if let Some(left) = self.failures.get().checked_sub(1) {
                 self.failures.set(left);

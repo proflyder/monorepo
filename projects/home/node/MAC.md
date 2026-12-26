@@ -115,7 +115,7 @@ gets a permission error.
   accepted the node.
 - The Mac bundle is a package of its own, so a node downloads only programs for its
   platform. `components.json` has one list per platform.
-- `projects/home/e2e/mac-node` runs the whole life of a node under `sandbox-exec`, which
+- `projects/home/e2e/owner-node` runs the whole life of a node under `sandbox-exec`, which
   refuses every write outside of the node folder and the temporary folder and every
   connection beyond loopback. CI runs it on macOS with the programs of the bundle
   (`checks.tar.gz` of the build; it is not published).

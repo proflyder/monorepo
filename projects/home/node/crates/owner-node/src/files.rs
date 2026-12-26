@@ -7,12 +7,12 @@ use node_release::root::Root;
 use node_release::system::{System, replace_file, replace_link};
 use serde_json::json;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::launch::{private_directory, text};
 use crate::layout::{
     ADAPTER_STATE, ADAPTERS, APP, BACKUPS, COMMAND, CONFIG, GUARD_CONFIG, GUARD_DIRECTORY,
-    GUARD_KEY, GUARD_PROGRAM, GUARD_STATE, LOGS, SHELL, SHELL_DIRECTORY, SIGNALS_SOCKET, SOCKETS,
-    STATE_DIRECTORY, T3_HOME, TEMPORARY, VERSIONS,
+    GUARD_KEY, GUARD_PROGRAM, GUARD_STATE, LOGS, NAME, SHELL, SHELL_DIRECTORY, SIGNALS_SOCKET,
+    SOCKETS, STATE_DIRECTORY, T3_HOME, TEMPORARY, VERSIONS,
 };
 
 const OWNER_GRANT_SECONDS: u32 = 8 * 60 * 60;
@@ -41,7 +41,7 @@ pub struct Entry {
     pub text: String,
 }
 
-pub fn files(config: &MacConfig) -> anyhow::Result<Vec<Entry>> {
+pub fn files(config: &NodeConfig) -> anyhow::Result<Vec<Entry>> {
     Ok(vec![
         Entry {
             path: CONFIG,
@@ -61,7 +61,7 @@ pub fn files(config: &MacConfig) -> anyhow::Result<Vec<Entry>> {
     ])
 }
 
-fn guard_config(config: &MacConfig) -> anyhow::Result<String> {
+fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
     let mut value = json!({
         "node_name": config.node,
         "relay_address": config.relay_address,
@@ -114,7 +114,7 @@ fn is_empty(folder: &Path) -> std::io::Result<bool> {
     Ok(std::fs::read_dir(folder)?.next().is_none())
 }
 
-pub fn write(root: &Root, system: &dyn System, config: &MacConfig) -> anyhow::Result<()> {
+pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::Result<()> {
     for (path, _) in FOLDERS {
         private_directory(&root.path(path))?;
     }
@@ -135,7 +135,7 @@ pub fn write(root: &Root, system: &dyn System, config: &MacConfig) -> anyhow::Re
         )
         .with_context(|| format!("cannot write {}", root.path(entry.path).display()))?;
     }
-    replace_link(&root.path(COMMAND), "current/bin/mac-node")?;
+    replace_link(&root.path(COMMAND), &format!("current/bin/{NAME}"))?;
     if root.path(GUARD_KEY).symlink_metadata().is_err() {
         system
             .run(&guard, &["init", "--state-dir", &text(root, GUARD_STATE)])
@@ -144,7 +144,7 @@ pub fn write(root: &Root, system: &dyn System, config: &MacConfig) -> anyhow::Re
     Ok(())
 }
 
-pub fn altered(root: &Root, config: &MacConfig) -> anyhow::Result<Vec<String>> {
+pub fn altered(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<String>> {
     let mut altered = Vec::new();
     let closed = |path: &Path| {
         path.symlink_metadata()

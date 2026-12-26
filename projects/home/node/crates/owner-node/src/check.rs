@@ -5,7 +5,7 @@ use node_release::finding::Finding;
 use node_release::root::Root;
 use node_release::system::System;
 
-use crate::config::MacConfig;
+use crate::config::NodeConfig;
 use crate::control::{answers, guard_answers};
 use crate::discovery::is_program;
 use crate::files::altered;
@@ -22,7 +22,7 @@ const LSOF: &str = "/usr/sbin/lsof";
 pub struct Check<'a> {
     pub root: &'a Root,
     pub system: &'a dyn System,
-    pub config: &'a MacConfig,
+    pub config: &'a NodeConfig,
     pub now: SystemTime,
 }
 
