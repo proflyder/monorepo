@@ -22,6 +22,7 @@ class HubDialer(
     platform: TlsPlatform,
     private val dispatcher: CoroutineDispatcher,
     private val timeout: Duration = 6.seconds,
+    private val liveness: SocketLiveness = SocketLiveness { it.keepAlive = true },
     private val newSocket: () -> Socket = ::Socket,
 ) : HubConnections {
     private val handshake = ChannelHandshake(platform)
@@ -50,7 +51,7 @@ class HubDialer(
 
     private fun connect(raw: Socket, node: HubNode, identity: ChannelIdentity): SecureStream {
         raw.tcpNoDelay = true
-        raw.keepAlive = true
+        liveness.watch(raw)
         raw.connect(node.relay.resolve(), timeout.inWholeMilliseconds.toInt())
         return handshake.over(raw, node, identity)
     }

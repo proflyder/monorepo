@@ -111,7 +111,8 @@ hub-guard verify-log
 
 `enrol` prints an invite as a QR code and as text. It is valid for 5 minutes and
 one device. A wrong secret is refused and leaves the invite open. Compare the 8
-digits with the device before typing `yes`; both sides show them only after the
+digits with the device, then type the word `yes` or `y`. `no` or an empty answer refuses,
+anything else asks again. Both sides show the digits only after the
 device has committed to its keys. Without `--allow-unattested` the device must prove that its keys are
 in Android key hardware and that the approval key asks for a biometric check on
 each use, that they belong to `android_app`, and that no certificate of the chain is

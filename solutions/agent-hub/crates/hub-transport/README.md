@@ -51,5 +51,9 @@ same TLS and link code from the other end. Protocol rules are in the
   `reqwest` still installs one.
 - `rcgen` writes the certificate, because the key may live in hardware and only
   offers `sign_der`.
+- `socket::prepare` sets `TCP_USER_TIMEOUT` on Linux besides keepalive. The kernel sends
+  no probes while sent data is unacknowledged, so a stream to a phone that lost its VPN
+  stayed open for minutes. The limit also ends a connection whose reader has taken nothing
+  for 30 seconds.
 - The tunnel sends no server name. The channel sends the node's, which the relay
   needs for routing.

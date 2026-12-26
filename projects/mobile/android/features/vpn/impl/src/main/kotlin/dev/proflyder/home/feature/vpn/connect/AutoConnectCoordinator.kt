@@ -50,7 +50,6 @@ internal class AutoConnectCoordinator(
     private val environment: NetworkEnvironment,
     private val foreground: AppForeground,
     private val userIntent: UserVpnIntent,
-    private val hold: TunnelHold,
     private val systemStarts: SystemVpnStarts,
     private val journal: AutoConnectJournal,
     private val activation: AppActivation,
@@ -70,7 +69,6 @@ internal class AutoConnectCoordinator(
             triggers().collectLatest(::decide)
         }
         scope.launch { systemStarts.starts.collect { onSystemStart() } }
-        scope.launch { hold.released.collect(::onReleased) }
     }
 
     fun connectNow() {
@@ -89,7 +87,6 @@ internal class AutoConnectCoordinator(
         foreground.state.map { it.foreground }.distinctUntilChanged(),
         settings.settings.filterNotNull().map { it.autoConnect }.distinctUntilChanged(),
         controller.connection.map { it.isActive }.distinctUntilChanged(),
-        hold.held.map { it?.attempt ?: 0 }.distinctUntilChanged(),
         ::Watch,
     )
         .flatMapLatest(::withEnvironment)
@@ -105,7 +102,7 @@ internal class AutoConnectCoordinator(
         val decision = AutoConnectPolicy.decide(input)
         journal.decided(trigger.source, decision, input)
         when (decision.action) {
-            AutoConnectAction.CONNECT -> connectAndWait(originOf(input))
+            AutoConnectAction.CONNECT -> connectAndWait(ConnectOrigin.AUTO_POLICY)
             AutoConnectAction.ASK_PERMISSION -> askPermission()
             AutoConnectAction.DISCONNECT -> disconnect()
             AutoConnectAction.NONE -> mutableRoute.value = idleRoute(trigger)
@@ -117,19 +114,6 @@ internal class AutoConnectCoordinator(
         val decision = AutoConnectPolicy.decide(input)
         journal.decided(DecisionSource.SYSTEM_START, decision, input)
         if (decision.action == AutoConnectAction.CONNECT) launcher.launch(ConnectOrigin.AUTO_POLICY)
-    }
-
-    private fun onReleased(held: HeldTunnel) {
-        if (!held.startedByHold || hold.held.value != null) return
-        val input = input(foreground.state.value.foreground, environment.state.value).copy(active = false)
-        val decision = AutoConnectPolicy.decide(input)
-        journal.decided(DecisionSource.HOLD_RELEASED, decision, input)
-        if (input.userWish != TunnelWish.UP && decision.action != AutoConnectAction.CONNECT) disconnect()
-    }
-
-    private fun originOf(input: AutoConnectInput): ConnectOrigin = when (input.held) {
-        true -> ConnectOrigin.HOLD
-        false -> ConnectOrigin.AUTO_POLICY
     }
 
     private fun idleRoute(trigger: AutoConnectTrigger): HomeRoute = when {
@@ -165,20 +149,14 @@ internal class AutoConnectCoordinator(
             permissionGranted = permission.granted(),
             permissionAsked = current.permissionAsked,
             userWish = userIntent.wishOn(environment),
-            held = hold.held.value != null,
         )
     }
 
-    private data class Watch(
-        val foreground: Boolean,
-        val autoConnect: Boolean,
-        val active: Boolean,
-        val holdAttempt: Int,
-    ) {
-        val needsEnvironment: Boolean get() = foreground || autoConnect || active || holdAttempt > 0
+    private data class Watch(val foreground: Boolean, val autoConnect: Boolean, val active: Boolean) {
+        val needsEnvironment: Boolean get() = foreground || autoConnect || active
 
         fun trigger(reading: EnvironmentReading) =
-            AutoConnectTrigger(foreground, autoConnect, reading.state, reading.undetermined, holdAttempt)
+            AutoConnectTrigger(foreground, autoConnect, reading.state, reading.undetermined)
     }
 
     private companion object {
@@ -192,7 +170,6 @@ internal data class AutoConnectTrigger(
     val autoConnect: Boolean,
     val environment: HomeNetworkState,
     val undetermined: Boolean = false,
-    val holdAttempt: Int = 0,
 ) {
     val source: DecisionSource
         get() = when (undetermined) {

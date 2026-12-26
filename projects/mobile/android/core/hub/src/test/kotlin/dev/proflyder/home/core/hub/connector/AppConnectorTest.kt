@@ -15,11 +15,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -69,7 +72,8 @@ class AppConnectorTest {
     private val dials = AtomicInteger()
     private val hasAccess = AtomicBoolean(true)
     private val dialling = Any()
-    private val policy = ConnectorPolicy(maxConnections = 2, redialDelays = listOf(10.milliseconds, 20.milliseconds))
+    private val paths = MutableStateFlow(RelayPath.DIRECT)
+    private val policy = ConnectorPolicy(maxConnections = 2, redialPause = 20.milliseconds, holdLimit = 400.milliseconds)
     private val address = InetSocketAddress(loopback, ServerSocket(0, 1, loopback).use { it.localPort })
     private val echo = ServerSocket(0, 8, loopback)
 
@@ -82,7 +86,7 @@ class AppConnectorTest {
     }
 
     @Test
-    fun aConnectionOfAnotherAppIsResetBeforeAnythingIsReadOrDialled() = connected(owner = { _, _ -> false }) { client ->
+    fun aConnectionOfAnotherAppIsResetBeforeAnythingIsReadOrDialled() = connected(owner = { _, _ -> ConnectionOwner.OTHER_APP }) { client ->
         assertEnded(client)
         assertEquals(listOf("NOT_THE_APP"), events.log)
         assertEquals(0, dials.get())
@@ -103,7 +107,7 @@ class AppConnectorTest {
 
     @Test
     fun theEndOfAccessEndsLiveConnectionsAndANewAccessServesAgain() = runBlocking {
-        val connector = connector({ _, _ -> true }, ::opened)
+        val connector = connector({ _, _ -> ConnectionOwner.EXPECTED_APP }, ::opened)
         launch(Dispatchers.IO) { runCatching { while (true) echoTo(echo.accept()) } }
         val running = launch(Dispatchers.IO) { connector.run() }
         withTimeout(10.seconds) { events.listening.await() }
@@ -131,7 +135,7 @@ class AppConnectorTest {
     @Test
     fun theOwnerCheckGetsTheClientAndTheListenerAddress() {
         val seen = CopyOnWriteArrayList<InetSocketAddress>()
-        val owner = OwnerCheck { client, listener -> seen.addAll(listOf(client, listener)) }
+        val owner = OwnerCheck { client, listener -> seen.addAll(listOf(client, listener)).let { ConnectionOwner.EXPECTED_APP } }
         connected(owner) { client ->
             client.getOutputStream().write(1)
             client.getInputStream().read()
@@ -142,17 +146,75 @@ class AppConnectorTest {
 
     @Test
     fun aShortOutageIsHiddenFromTheApp() = connected(open = { failTwiceThenOpen() }) { client ->
-        client.getOutputStream().write("ping".toByteArray())
-
-        assertEquals("ping", String(client.getInputStream().readNBytes(4)))
+        ping(client)
         assertEquals(3, dials.get())
     }
 
     @Test
-    fun aLongOutageEndsAfterTheLastRedial() = connected(open = { failed(HubFailure.UNREACHABLE) }) { client ->
-        assertEnded(client)
-        assertEquals(3, dials.get())
+    fun aLongOutageEndsAtTheHoldLimit() = connected(open = { failed(HubFailure.UNREACHABLE) }) { client ->
+        assertHeldBeforeTheEnd(client)
+        assertTrue(dials.get() > 3)
         assertEquals(listOf("UNREACHABLE"), events.log)
+    }
+
+    private fun assertHeldBeforeTheEnd(client: Socket) {
+        val held = measureTime { assertEnded(client) }
+        assertTrue(held.toString(), held > 200.milliseconds)
+    }
+
+    @Test
+    fun aHeldConnectionIsServedAsSoonAsThePathIsBack() {
+        val isBack = AtomicBoolean(false)
+        connected(open = { if (isBack.get()) opened() else failed(HubFailure.UNREACHABLE) }) { client ->
+            assertServedAfter(client, heldDials = 3) { isBack.set(true) }
+            assertEquals(listOf("opened 60"), events.log)
+        }
+    }
+
+    private suspend fun assertServedAfter(client: Socket, heldDials: Int, change: () -> Unit) {
+        client.getOutputStream().write(7)
+        eventually { dials.get() >= heldDials }
+        change()
+        assertEquals(7, client.getInputStream().read())
+    }
+
+    @Test
+    fun aDialThatHangsIsReplacedWhenThePathChanges() =
+        connected(open = { if (paths.value == RelayPath.TUNNEL) opened() else awaitCancellation() }) { client ->
+            assertServedAfter(client, heldDials = 1) { paths.value = RelayPath.TUNNEL }
+            assertEquals(2, dials.get())
+        }
+
+    @Test
+    fun aChangedPathEndsLiveStreamsAndTheListenerServesTheNextTry() = connected { first ->
+        assertEndsWithThePath(first)
+        dialled().use(::ping)
+        assertEquals(listOf("opened 60", "opened 60"), events.log)
+    }
+
+    private fun assertEndsWithThePath(client: Socket) {
+        ping(client)
+        paths.value = RelayPath.TUNNEL
+        assertEnded(client)
+    }
+
+    @Test
+    fun aConnectionWithoutAKnownOwnerIsServed() = connected(owner = { _, _ -> ConnectionOwner.UNKNOWN }) { client ->
+        ping(client)
+        assertEquals(listOf("opened 60"), events.log)
+    }
+
+    @Test
+    fun withoutAccessAConnectionIsResetBeforeTheOwnerIsAsked() {
+        hasAccess.set(false)
+        val asked = AtomicInteger()
+        connected(owner = { _, _ -> ConnectionOwner.EXPECTED_APP.also { asked.incrementAndGet() } }) { client ->
+            assertEnded(client)
+            assertEquals(listOf("NO_ACCESS"), events.log)
+        }
+
+        assertEquals(0, asked.get())
+        assertEquals(0, dials.get())
     }
 
     @Test
@@ -184,7 +246,7 @@ class AppConnectorTest {
 
     @Test
     fun stoppingTheConnectorClosesLiveConnectionsAndThePort() = runBlocking {
-        val running = launch(Dispatchers.IO) { connector({ _, _ -> true }, ::opened).run() }
+        val running = launch(Dispatchers.IO) { connector({ _, _ -> ConnectionOwner.EXPECTED_APP }, ::opened).run() }
         withTimeout(10.seconds) { events.listening.await() }
         val live = dialled()
         eventually { events.log.isNotEmpty() }
@@ -199,7 +261,7 @@ class AppConnectorTest {
         ServerSocket().use { rogue ->
             rogue.bind(address)
 
-            assertEquals(ConnectorEnd.ADDRESS_TAKEN, connector({ _, _ -> true }, ::opened).run())
+            assertEquals(ConnectorEnd.ADDRESS_TAKEN, connector({ _, _ -> ConnectionOwner.EXPECTED_APP }, ::opened).run())
         }
         assertTrue(!events.listening.isCompleted)
     }
@@ -207,12 +269,12 @@ class AppConnectorTest {
     @Test
     fun onlyLoopbackIsAccepted() {
         assertThrows(IllegalArgumentException::class.java) {
-            AppConnector(InetSocketAddress("192.0.2.1", 1), { _, _ -> true }, events, Dispatchers.IO) { denied() }
+            AppConnector(InetSocketAddress("192.0.2.1", 1), { _, _ -> ConnectionOwner.EXPECTED_APP }, events, Dispatchers.IO) { denied() }
         }
     }
 
     private fun connected(
-        owner: OwnerCheck = OwnerCheck { _, _ -> true },
+        owner: OwnerCheck = OwnerCheck { _, _ -> ConnectionOwner.EXPECTED_APP },
         open: suspend () -> HubResult<AppStream> = ::opened,
         check: suspend CoroutineScope.(Socket) -> Unit,
     ) = runBlocking {
@@ -228,7 +290,7 @@ class AppConnectorTest {
     }
 
     private fun connector(owner: OwnerCheck, open: suspend () -> HubResult<AppStream>) =
-        AppConnector(address, owner, events, Dispatchers.IO, policy, ::hasAccessAfterDialling) {
+        AppConnector(address, owner, events, Dispatchers.IO, policy, paths, ::hasAccessAfterDialling) {
             dials.incrementAndGet()
             open()
         }

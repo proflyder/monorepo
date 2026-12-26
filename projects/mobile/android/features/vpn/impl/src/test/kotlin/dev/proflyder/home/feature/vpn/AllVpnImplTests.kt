@@ -2,7 +2,6 @@ package dev.proflyder.home.feature.vpn
 
 import dev.proflyder.home.feature.vpn.connect.AutoConnectCoordinatorTest
 import dev.proflyder.home.feature.vpn.connect.AutoConnectPolicyTest
-import dev.proflyder.home.feature.vpn.connect.TunnelHoldTest
 import dev.proflyder.home.feature.vpn.connect.VpnRouteConditionTest
 import dev.proflyder.home.feature.vpn.data.RemoteVpnProfilesTest
 import dev.proflyder.home.feature.vpn.data.StoredVpnProfileTest
@@ -46,7 +45,6 @@ import org.junit.runners.Suite
     HomeTunnelTest::class,
     AndroidNetworkEnvironmentTest::class,
     VpnProfileActionsTest::class,
-    TunnelHoldTest::class,
     VpnCertificateStoreTest::class,
     VpnStatusServiceTest::class,
 )

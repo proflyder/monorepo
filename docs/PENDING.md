@@ -290,14 +290,15 @@ Each stage is its own PR with its own checks; software facts are in
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
-- [ ] **Mac node.** Tested with a fake T3 and a local relay
-      (`projects/home/node/MAC.md`). Next: the owner installs it and checks the real T3
-      with the keychain logins of the agents, a phone, a forced failed update, a grant
-      across sleep and `remove`.
-- [ ] **Windows node.** CI runs its whole life with the real T3, fake agents and a local
-      relay (`projects/home/node/WINDOWS.md`). Next: the owner installs it and checks Defender,
-      Windows Terminal, the logins of the agents, a phone through the relay, a grant
-      across sleep and `remove`.
+- [ ] **Mac node.** The owner installed 0.1.64 on 2026-12-27; an agent created files
+      (`projects/home/node/MAC.md`). Not checked: Codex there, sleep of the
+      computer with an open grant, the notification at the end of a turn, access away
+      from home, a forced failed update and `remove`.
+- [ ] **Windows node.** The owner installed 0.1.66 on 2026-12-27; Codex and a second agent
+      created files, and an approval from the phone works
+      (`projects/home/node/WINDOWS.md`). Not checked: sleep of the computer with an open
+      grant, the notification at the end of a turn, access away from home, a forced
+      failed update and `remove`.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node
@@ -323,12 +324,18 @@ Each stage is its own PR with its own checks; software facts are in
       files away from other programs of the user; decide whether that is worth
       the installation work.
 - [ ] **Android client on a real phone.** Not proven without a device and a guard:
-      the TLS exporter and hybrid group of the system Conscrypt, the owner check
-      at home under the own VPN, separate T3 Code sessions on `127.0.0.2` and
+      the TLS exporter and hybrid group of the system Conscrypt, access at home with the
+      VPN down, the owner check under the own VPN, the time T3 Code needs after the VPN
+      or network returns, the end of a dead stream within 30 s, separate T3 Code sessions on `127.0.0.2` and
       `127.0.0.3`, an `agenthub1:` QR code in vendor cameras, invalidation of the
       approval key by a new fingerprint, an enrolment that goes on for minutes with
       the screen off, the tap on an agent notification and the access question.
       Request `ACCESS_LOCAL_NETWORK` before the app targets API 37.
+- [ ] **T3 Code after a long outage.** T3 waits up to 5 minutes between attempts and a
+      returning VPN does not wake it, only its own return to the foreground or a change
+      from offline to online does. The hold in the connector shortens this wait but cannot
+      end one already begun. Next: ask T3 upstream to reset the pause on a network change,
+      or decide whether Home should notify that the machine is in reach again.
 - [ ] **Host rule in the connector.** Decide whether the connector accepts only its
       own address as `Host`. It needs HTTP parsing outside the app-neutral core.
 - [ ] **Audit anchors outside the node.** A node administrator can cut the end of

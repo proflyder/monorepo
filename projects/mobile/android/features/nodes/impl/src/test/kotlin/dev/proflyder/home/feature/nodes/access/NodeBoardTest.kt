@@ -208,7 +208,6 @@ class NodeBoardTest {
 
         assertTrue(empty.gateway.calls.isEmpty())
         assertTrue(empty.hub.nodes.isEmpty())
-        assertTrue(empty.hold.calls.isEmpty())
         empty.close()
     }
 

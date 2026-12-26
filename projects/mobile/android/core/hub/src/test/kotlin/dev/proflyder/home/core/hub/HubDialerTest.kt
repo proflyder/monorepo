@@ -7,6 +7,8 @@ import agenthub.proto.channel.v1.NodeStatus
 import agenthub.proto.channel.v1.Opened
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -106,6 +108,31 @@ class HubDialerTest {
             val result = hasty.useChannel(nodeAt(silent.localPort), identity, ::nodeName)
             assertEquals(HubResult.Failed(HubFailure.TIMED_OUT), result)
         }
+    }
+
+    @Test
+    fun theAlertOfTheRelayForAnUnknownNameMeansTheNodeIsOffline() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
+            launch(Dispatchers.IO) { relay.accept().use(::refuseTheName) }
+
+            assertEquals(HubResult.Failed(HubFailure.NODE_OFFLINE), dialer.useChannel(nodeAt(relay.localPort), identity, ::nodeName))
+        }
+    }
+
+    private fun refuseTheName(client: Socket) {
+        client.getInputStream().read(ByteArray(64 * 1024))
+        client.getOutputStream().write(byteArrayOf(21, 3, 3, 0, 2, 2, 112))
+        client.shutdownOutput()
+        client.getInputStream().readAllBytes()
+    }
+
+    @Test
+    fun everySocketIsWatchedBeforeItConnects() = runBlocking {
+        val connected = CopyOnWriteArrayList<Boolean>()
+        val watching = HubDialer(ConscryptPlatform(), Dispatchers.IO, liveness = { connected += it.isConnected })
+        TestPeer(serve = status).use { watching.useChannel(it.node(), identity, ::nodeName) }
+
+        assertEquals(listOf(false), connected)
     }
 
     @Test
