@@ -15,6 +15,9 @@ For the owner of a PC: [WINDOWS.md](../WINDOWS.md). This is about the code.
 - The supervisor puts itself into a job that ends with it, and each part into a nested
   job. So no `watch` process is needed. `state/processes.json` only serves to count agents
   and to show the parts.
+- The supervisor renews that list once a second, so a new agent is missing from it for a
+  moment. `update`, `rollback`, `join` and `remove` therefore look for 2 seconds before they
+  believe that no agent runs. `LISTED` must stay longer than `LOOK` plus `TICK`.
 - A part that ended takes its job along: agents of a crashed T3 end before T3 starts again.
 - Before all that the supervisor checks its own job. Some terminals end their programs when
   they close; then nothing is started and `start` asks for an ordinary PowerShell window.

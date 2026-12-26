@@ -204,7 +204,8 @@ impl Family {
     }
 }
 
-pub fn agents(record: &Record) -> anyhow::Result<usize> {
+pub fn agents(root: &Root) -> anyhow::Result<usize> {
+    let record = Record::load(root)?;
     let t3 = record
         .parts
         .get(&Part::T3)

@@ -73,7 +73,7 @@ impl Control for Background<'_> {
         if !self.is_running()? {
             return Ok(0);
         }
-        agents(&Record::load(self.0)?)
+        agents(self.0)
     }
 
     fn take_token(&self, token: &str) -> anyhow::Result<()> {

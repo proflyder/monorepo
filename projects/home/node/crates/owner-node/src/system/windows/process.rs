@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, ensure};
 use node_release::root::Root;
@@ -14,6 +15,9 @@ use super::layout::SUPERVISOR_CHANNEL;
 use super::supervision::KEPT_BY_TERMINAL;
 use crate::process::{Process, is_agent, wait};
 use crate::record::Record;
+
+const LISTED: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Local;
@@ -50,7 +54,18 @@ pub fn find(id: u32) -> anyhow::Result<Option<Process>> {
     }))
 }
 
-pub fn agents(record: &Record) -> anyhow::Result<usize> {
+pub fn agents(root: &Root) -> anyhow::Result<usize> {
+    let asked = Instant::now();
+    loop {
+        let agents = listed_agents(&Record::load(root)?)?;
+        if agents > 0 || asked.elapsed() > LISTED {
+            return Ok(agents);
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+fn listed_agents(record: &Record) -> anyhow::Result<usize> {
     let mut agents = 0;
     for process in &record.family {
         let found = running(process.id)?;

@@ -107,11 +107,10 @@ fn a_node_updates_returns_and_goes() {
         installed(lab);
         lab.hub(&["start"]).expect("started");
         lab.start_agent();
-        let known = eventually(|| {
-            let refused = lab.update("0.2.0", false, false);
-            refused.is_err_and(|error| error.to_string().contains("1 agents"))
-        });
-        assert!(known, "a running agent is not seen");
+        let refused = lab
+            .update("0.2.0", false, false)
+            .expect_err("an agent runs");
+        assert!(refused.to_string().contains("1 agents"), "{refused:#}");
         lab.update("0.2.0", false, true).expect("update");
         assert_eq!(lab.agents(), 0);
         let failed = lab.update("0.3.0", true, false).expect_err("broken");
