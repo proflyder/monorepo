@@ -139,6 +139,8 @@ The guard listens on `<adapters-dir>/<app>.<mode>.sock`, where the mode is
 - A socket has mode 0660 and the group from `gid`, so the guard account must be a
   member of that group. The guard also checks the UID of the peer.
 - One connection per socket. A second one is closed while the first lives.
+  An adapter sees its connection close slightly before the guard has let go of it, so the
+  guard waits 250 ms for the first to end before it refuses the second.
 - The first frame must carry `versions`. A task answer on a signals socket or a
   signal on a tasks socket ends the connection.
 - A signal is acknowledged after the relay has delivered it. Without an

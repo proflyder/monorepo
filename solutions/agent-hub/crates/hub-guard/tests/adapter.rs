@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use support::*;
 
 const NODES_AT_ONCE: u8 = 40;
+const RETURNS: u8 = 200;
 
 struct TestAdapter(Box<dyn ByteStream>);
 
@@ -437,6 +438,17 @@ async fn the_adapter_learns_every_end_of_access() {
     }
     while let Some(ended) = endings.join_next().await {
         ended.expect("ended");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_adapter_that_returns_at_once_is_not_a_second_one() {
+    let node = TestNode::start().await;
+    for _ in 0..RETURNS {
+        let mut adapter = TestAdapter::connect(&node, "tasks.tasks.sock").await;
+        adapter.access().await;
+        adapter.signal(signal(1)).await;
+        adapter.expect_refusal().await;
     }
 }
 

@@ -8,7 +8,7 @@ use hub_protocol::port::SignalSink;
 use hub_transport::ByteStream;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::link::AdapterLinks;
@@ -20,6 +20,7 @@ use crate::metrics::Metrics;
 use crate::platform::{self, Caller, LocalListener};
 
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+const RETURN: Duration = Duration::from_millis(250);
 const FAREWELL: Duration = Duration::from_secs(5);
 
 type Socket = (AppId, AdapterMode);
@@ -179,8 +180,8 @@ async fn listen<F>(
                 tracing::warn!(%app, user = %local.user, "a foreign account called an adapter socket");
             }
             Ok(local) => {
-                while connection.try_join_next().is_some() {}
-                if connection.is_empty() {
+                let earlier = timeout(RETURN, connection.join_next()).await;
+                if earlier.is_ok() {
                     connection.spawn(serve(local.stream));
                 } else {
                     tracing::warn!(%app, "a second adapter connection is refused");
