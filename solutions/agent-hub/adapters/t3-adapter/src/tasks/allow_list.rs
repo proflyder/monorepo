@@ -425,7 +425,6 @@ mod tests {
         let user = own_account().expect("account");
         let file = RulesFile::new(path.clone(), user);
         assert_eq!(file.read().expect("list"), list);
-        assert!(RulesFile::new(path.clone(), ADMINISTRATOR).read().is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -433,6 +432,10 @@ mod tests {
             let open = std::fs::Permissions::from_mode(0o644);
             std::fs::set_permissions(&path, open).expect("mode");
             assert!(file.read().is_err());
+            let closed = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(&path, closed).expect("mode");
+            assert!(file.read().is_ok());
         }
+        assert!(RulesFile::new(path, ADMINISTRATOR).read().is_err());
     }
 }
