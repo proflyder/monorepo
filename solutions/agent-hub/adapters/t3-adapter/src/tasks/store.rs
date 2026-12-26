@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension as _, Row, Transaction, params};
 use crate::clock::millis;
 use crate::t3::{Activity, ThreadId, ThreadState, WaitKind};
 
+const FILE: &str = "tasks.db";
 const DAY: Duration = Duration::from_hours(24);
 const KEPT: Duration = Duration::from_hours(30 * 24);
 pub const UNCERTAIN: Duration = Duration::from_mins(2);
@@ -157,6 +158,10 @@ impl std::fmt::Debug for TaskStore {
 }
 
 impl TaskStore {
+    pub fn in_folder(folder: &Path) -> Result<Self, SqliteError> {
+        Self::open(&folder.join(FILE))
+    }
+
     pub fn open(path: &Path) -> Result<Self, SqliteError> {
         Db::open(path, MIGRATIONS).map(Self)
     }

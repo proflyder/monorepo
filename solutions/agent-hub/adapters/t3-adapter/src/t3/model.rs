@@ -130,7 +130,7 @@ pub struct Scope {
     pub mode: Option<Mode>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     pub id: ProjectId,
     pub title: String,

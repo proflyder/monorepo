@@ -229,7 +229,7 @@ async fn a_new_list_counts_without_a_restart() {
 #[tokio::test]
 async fn projects_are_listed_with_a_token_that_only_reads_and_is_returned() {
     let bench = Bench::new().await;
-    let projects = app::list_projects(&bench.server(), bench.pairing())
+    let projects = app::list_projects(&bench.common().t3_origin, bench.pairing())
         .await
         .expect("projects");
     let folders: Vec<_> = projects

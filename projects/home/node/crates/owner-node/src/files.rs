@@ -5,12 +5,13 @@ use node_release::root::Root;
 use node_release::system::{System, replace_file};
 use serde_json::json;
 
+use crate::assistant::switch::Switch;
 use crate::config::NodeConfig;
 use crate::launch::{private_directory, text};
 use crate::layout::{
-    ADAPTER_STATE, ADAPTERS, APP, BACKUPS, CONFIG, GUARD_CONFIG, GUARD_DIRECTORY, GUARD_KEY,
-    GUARD_PROGRAM, GUARD_STATE, LOGS, SOCKETS, STATE_DIRECTORY, T3_HOME, TEMPORARY, VERSIONS,
-    installed,
+    ADAPTER_STATE, ADAPTERS, APP, ASSISTANT_APP, ASSISTANT_DIRECTORY, BACKUPS, CONFIG,
+    GUARD_CONFIG, GUARD_DIRECTORY, GUARD_KEY, GUARD_PROGRAM, GUARD_STATE, LOGS, SOCKETS,
+    STATE_DIRECTORY, T3_HOME, TARGETS, TASKS_STATE, TEMPORARY, VERSIONS, installed,
 };
 use crate::system::files::{adapter_account, check_place, is_closed, own_entries, own_folder};
 
@@ -31,6 +32,8 @@ pub const FOLDERS: &[(&str, &str)] = &[
     ),
     (T3_HOME, "conversations and settings of T3"),
     (ADAPTER_STATE, "state of the adapter"),
+    (ASSISTANT_DIRECTORY, "switch and targets of the assistants"),
+    (TASKS_STATE, "state of the adapter for assistants"),
     (BACKUPS, "copy of the T3 databases before an update"),
     (LOGS, "one log per part"),
     (TEMPORARY, "temporary files, emptied at each start"),
@@ -42,7 +45,7 @@ pub struct Entry {
     pub text: String,
 }
 
-pub fn files(config: &NodeConfig) -> anyhow::Result<Vec<Entry>> {
+pub fn files(config: &NodeConfig, assistant: Switch) -> anyhow::Result<Vec<Entry>> {
     let mut files = vec![
         Entry {
             path: CONFIG,
@@ -52,16 +55,19 @@ pub fn files(config: &NodeConfig) -> anyhow::Result<Vec<Entry>> {
         Entry {
             path: GUARD_CONFIG,
             mode: 0o600,
-            text: guard_config(config)?,
+            text: guard_config(config, assistant)?,
         },
     ];
     files.extend(own_entries());
     Ok(files)
 }
 
-fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
-    let mut adapter = adapter_account();
-    adapter["modes"] = json!(["signals"]);
+fn guard_config(config: &NodeConfig, assistant: Switch) -> anyhow::Result<String> {
+    let adapter = |mode: &str| {
+        let mut adapter = adapter_account();
+        adapter["modes"] = json!([mode]);
+        adapter
+    };
     let mut value = json!({
         "node_name": config.node,
         "relay_address": config.relay_address,
@@ -69,13 +75,19 @@ fn guard_config(config: &NodeConfig) -> anyhow::Result<String> {
         "client_relay_address": config.client_relay_address,
         "apps": {APP: {
             "connect": format!("tcp:{}", config.origin()),
-            "adapter": adapter,
+            "adapter": adapter("signals"),
             "max_duration_s": {
                 "owner": OWNER_GRANT_SECONDS,
                 "viewer": VIEWER_GRANT_SECONDS,
             },
         }},
     });
+    if assistant == Switch::On {
+        value["apps"][ASSISTANT_APP] = json!({
+            "adapter": adapter("tasks"),
+            "assistant": "until_revoked",
+        });
+    }
     if let Some(app) = &config.android_app {
         value["android_app"] = json!(app);
     }
@@ -110,7 +122,7 @@ pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::R
         private_directory(&root.path(path))?;
     }
     let guard = installed(root, GUARD_PROGRAM)?.display().to_string();
-    for entry in files(config)? {
+    for entry in files(config, Switch::read(root)?)? {
         let check = |staged: &Path| match (entry.path, staged.to_str()) {
             (GUARD_CONFIG, Some(staged)) => system
                 .run(&guard, &["check-config", "--as-owner", staged])
@@ -142,10 +154,11 @@ pub fn altered(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<String>> 
     altered.extend(
         folders
             .chain([root.base().to_owned(), root.path(GUARD_KEY)])
+            .chain(Some(root.path(TARGETS)).filter(|path| path.exists()))
             .filter(|path| !is_closed(path))
             .map(|path| path.display().to_string()),
     );
-    for entry in files(config)? {
+    for entry in files(config, Switch::read(root)?)? {
         let same = std::fs::read(root.path(entry.path))
             .is_ok_and(|content| content == entry.text.as_bytes());
         if !same || !is_closed(&root.path(entry.path)) {
@@ -221,11 +234,22 @@ pub(crate) mod tests {
 
     #[test]
     fn the_guard_offers_one_app_on_loopback() {
-        let text = guard_config(&example()).expect("config");
+        let text = guard_config(&example(), Switch::Off).expect("config");
         let value: serde_json::Value = serde_json::from_str(&text).expect("json");
         let apps = value["apps"].as_object().expect("apps");
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[APP]["connect"], "tcp:127.0.0.1:3783");
         assert_eq!(apps[APP]["adapter"]["modes"], json!(["signals"]));
+        assert!(guard_config(&example(), Switch::Ending).expect("config") == text);
+    }
+
+    #[test]
+    fn an_assistant_gets_an_app_without_a_connection_to_t3() {
+        let text = guard_config(&example(), Switch::On).expect("config");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+        let app = &value["apps"][ASSISTANT_APP];
+        assert_eq!(app["adapter"]["modes"], json!(["tasks"]));
+        assert_eq!(app["assistant"], "until_revoked");
+        assert!(app.get("connect").is_none() && app.get("max_duration_s").is_none());
     }
 }

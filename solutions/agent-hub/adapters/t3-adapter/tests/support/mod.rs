@@ -12,7 +12,7 @@ use home_telemetry::TelemetryBuilder;
 use hub_testing::{LocalListener, LocalStream, PrivateDirectory};
 use t3_adapter::account::own_account;
 use t3_adapter::auth::PairingSocket;
-use t3_adapter::config::{Common, Server};
+use t3_adapter::config::Common;
 #[cfg(unix)]
 use tokio::io::AsyncReadExt as _;
 use tokio::io::AsyncWriteExt as _;
@@ -49,16 +49,10 @@ impl Bench {
         }
     }
 
-    pub fn server(&self) -> Server {
-        Server {
-            t3_origin: self.t3.origin.parse().expect("origin"),
-            pairing_socket: self.folder.path().join("pairing.sock"),
-        }
-    }
-
     pub fn common(&self) -> Common {
         Common {
-            server: self.server(),
+            t3_origin: self.t3.origin.parse().expect("origin"),
+            pairing_socket: self.folder.path().join("pairing.sock"),
             guard_socket: self.folder.path().join("guard.sock"),
             guard_uid: own_account().expect("account"),
             state_dir: self.state_dir(),

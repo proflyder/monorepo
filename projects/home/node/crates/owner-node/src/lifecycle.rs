@@ -353,7 +353,7 @@ pub(crate) mod tests {
             self.install_signed(version, true)
         }
 
-        fn update(&self, version: &str) -> anyhow::Result<Version> {
+        pub fn update(&self, version: &str) -> anyhow::Result<Version> {
             self.with_bundle(version, |source, downloads| {
                 self.run(|node| {
                     node.update(

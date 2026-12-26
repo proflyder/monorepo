@@ -18,20 +18,17 @@ use crate::auth::{
     TokenKeeper,
 };
 use crate::clock::SystemClock;
-use crate::config::{Common, Config, RunMode, Server};
+use crate::config::{Common, Config, RunMode};
 use crate::guard::{GuardSocket, SignalUplink, TaskLink};
 use crate::metrics::Metrics;
 use crate::private_file::private_folder;
 use crate::signals::{Feed, Quiet, SignalStore, ThreadCheck};
-use crate::t3::{AccessToken, Credentials, Mode, Project, T3Client, Topic};
+use crate::t3::{AccessToken, Credentials, Mode, Origin, Project, T3Client, Topic};
 use crate::tasks::{Rules, RulesFile, TaskStore, Tasks};
 
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
-    if let RunMode::Projects { server, issuer } = &config.mode {
-        return projects(server, pairing(server, issuer.user()?)).await;
-    }
     home_telemetry::TelemetryBuilder::new()
         .with_json()
         .init()
@@ -39,7 +36,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let supervisor = Supervisor::new();
     match config.mode {
         RunMode::Signals { common, issuer } => {
-            let pairing = pairing(&common.server, issuer.user()?);
+            let pairing = pairing(&common, issuer.user()?);
             signals(&supervisor, &common, pairing, Quiet::default()).await?;
         }
         RunMode::Tasks {
@@ -48,7 +45,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             targets,
         } => {
             let owner = issuer.user()?;
-            let pairing = pairing(&common.server, owner);
+            let pairing = pairing(&common, owner);
             tasks(
                 &supervisor,
                 &common,
@@ -57,7 +54,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             )
             .await?;
         }
-        RunMode::Projects { .. } => {}
     }
     let token = supervisor.token();
     let failed = tokio::select! {
@@ -72,8 +68,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn pairing(server: &Server, issuer: Account) -> PairingSocket {
-    PairingSocket::new(server.pairing_socket.clone(), issuer)
+fn pairing(common: &Common, issuer: Account) -> PairingSocket {
+    PairingSocket::new(common.pairing_socket.clone(), issuer)
 }
 
 pub async fn signals(
@@ -136,7 +132,7 @@ pub async fn tasks(
     let metrics = Metrics::new();
     let access = Access::UpTo(Mode::Auto);
     let (t3, _) = base(supervisor, common, pairing, access, &metrics).await?;
-    let store = TaskStore::open(&common.state_dir.join("tasks.db"))?;
+    let store = TaskStore::in_folder(&common.state_dir)?;
     let clock = Arc::new(SystemClock);
     let tasks = Arc::new(Tasks::new(t3, store, rules, clock, metrics.clone()));
     let watched = Arc::clone(&tasks);
@@ -169,21 +165,15 @@ impl Credentials for OneToken {
 }
 
 pub async fn list_projects(
-    server: &Server,
+    origin: &Origin,
     pairing: impl PairingCodes,
 ) -> anyhow::Result<Vec<Project>> {
-    let sign_in = OAuthSignIn::new(server.t3_origin.clone(), Access::ReadOnly, pairing)?;
+    let sign_in = OAuthSignIn::new(origin.clone(), Access::ReadOnly, pairing)?;
     let token = sign_in.sign_in().await?.token;
-    let client = T3Client::new(server.t3_origin.clone(), OneToken(token.clone()))?;
+    let client = T3Client::new(origin.clone(), OneToken(token.clone()))?;
     let projects = client.projects().await;
     sign_in.revoke(&token).await?;
     Ok(projects?)
-}
-
-async fn projects(server: &Server, pairing: impl PairingCodes) -> anyhow::Result<()> {
-    let projects = list_projects(server, pairing).await?;
-    println!("{}", serde_json::to_string(&projects)?);
-    Ok(())
 }
 
 async fn base(
@@ -197,11 +187,11 @@ async fn base(
     if let Some(address) = common.metrics_addr {
         serve_metrics(supervisor, address, metrics.clone()).await?;
     }
-    let sign_in = OAuthSignIn::new(common.server.t3_origin.clone(), access, pairing)?;
+    let sign_in = OAuthSignIn::new(common.t3_origin.clone(), access, pairing)?;
     let store = FileTokenStore::new(common.state_dir.join("token.json"));
     let (keeper, handle) = TokenKeeper::new(sign_in, store, SystemClock, metrics.clone());
     keep(supervisor, "token keeper", keeper.run());
-    let client = T3Client::new(common.server.t3_origin.clone(), handle.clone())?;
+    let client = T3Client::new(common.t3_origin.clone(), handle.clone())?;
     Ok((Arc::new(client), handle))
 }
 

@@ -5,13 +5,15 @@ use node_release::finding::Finding;
 use node_release::root::Root;
 use node_release::system::System;
 
+use crate::assistant::switch::Switch;
+use crate::assistant::targets::load;
 use crate::config::NodeConfig;
 use crate::control::{answers, guard_answers};
 use crate::discovery::is_program;
 use crate::files::altered;
 use crate::launch::Part;
 use crate::layout::{MACHINE, T3_POLICY};
-use crate::pairing::probe;
+use crate::pairing::{Door, probe};
 use crate::plan::has_t3_policy;
 use crate::record::{Record, supervisor};
 use crate::revocation::fresh;
@@ -30,7 +32,8 @@ impl Check<'_> {
     pub fn run(&self) -> Vec<Finding> {
         let record = Record::load(self.root).unwrap_or_default();
         let mut findings = vec![self.unaltered(), self.supervised()];
-        findings.extend(Part::ALL.map(|part| running(&record, part)));
+        findings.extend(Part::ALWAYS.map(|part| running(&record, part)));
+        findings.extend(self.assistant(&record));
         findings.push(self.listener(&record));
         findings.push(result(
             "T3 Code answers",
@@ -38,7 +41,7 @@ impl Check<'_> {
         ));
         findings.push(result(
             "the adapter can get a pairing code",
-            probe(self.root).map(|()| "a code was made and thrown away".to_owned()),
+            probe(self.root, Door::Signals).map(|()| "a code was made and thrown away".to_owned()),
         ));
         findings.push(self.guard());
         findings.push(self.joined());
@@ -66,6 +69,31 @@ impl Check<'_> {
             ),
         ));
         findings
+    }
+
+    fn assistant(&self, record: &Record) -> Vec<Finding> {
+        match Switch::read(self.root) {
+            Ok(Switch::Off) => Vec::new(),
+            Ok(Switch::On) => {
+                let mut findings: Vec<_> = Part::ASSISTANT.map(|part| running(record, part)).into();
+                findings.push(result(
+                    "the targets of the assistants are readable",
+                    load(self.root).map(|list| format!("{} clients", list.clients.len())),
+                ));
+                findings.push(result(
+                    "the adapter for assistants can get a pairing code",
+                    probe(self.root, Door::Tasks)
+                        .map(|()| "a code was made and thrown away".to_owned()),
+                ));
+                findings
+            }
+            Ok(Switch::Ending) => vec![Finding::new(
+                false,
+                "the assistant is on or off",
+                "it was switched off but did not end: run `assistant off` again",
+            )],
+            Err(error) => vec![result("the assistant is on or off", Err(error))],
+        }
     }
 
     fn unaltered(&self) -> Finding {

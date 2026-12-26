@@ -4321,6 +4321,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "t3-adapter",
  "tempfile",
  "tokio",
  "windows-owner",

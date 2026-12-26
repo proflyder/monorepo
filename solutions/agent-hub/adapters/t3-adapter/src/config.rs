@@ -36,13 +36,6 @@ pub enum RunMode {
         )]
         targets: PathBuf,
     },
-    #[command(about = "Print the projects of T3 Code as JSON")]
-    Projects {
-        #[command(flatten)]
-        server: Server,
-        #[command(flatten)]
-        issuer: Issuer,
-    },
 }
 
 #[derive(Clone, Copy, Debug, Args)]
@@ -66,7 +59,7 @@ impl Issuer {
 }
 
 #[derive(Debug, Args)]
-pub struct Server {
+pub struct Common {
     #[arg(long, env = "T3_ORIGIN", help = "Loopback address of T3 Code")]
     pub t3_origin: Origin,
     #[arg(
@@ -75,12 +68,6 @@ pub struct Server {
         help = "Local socket that gives pairing codes"
     )]
     pub pairing_socket: PathBuf,
-}
-
-#[derive(Debug, Args)]
-pub struct Common {
-    #[command(flatten)]
-    pub server: Server,
     #[arg(long, env = "GUARD_SOCKET", help = "Local socket of the guard")]
     pub guard_socket: PathBuf,
     #[arg(long, env = "GUARD_UID", help = "User the guard runs as")]
@@ -109,9 +96,7 @@ mod tests {
             "--t3-origin=http://127.0.0.1:3773",
             "--pairing-socket=/p",
         ];
-        let (RunMode::Signals { issuer, .. }
-        | RunMode::Tasks { issuer, .. }
-        | RunMode::Projects { issuer, .. }) =
+        let (RunMode::Signals { issuer, .. } | RunMode::Tasks { issuer, .. }) =
             Config::try_parse_from(line.iter().chain(extra)).ok()?.mode;
         issuer.user().ok()
     }
@@ -123,11 +108,7 @@ mod tests {
         let guard = format!("--guard-uid={ADMINISTRATOR}");
         let link = ["--guard-socket=/g", &guard, "--state-dir=/s"];
         let with_targets = [&link[..], &["--targets=/t"]].concat();
-        for (mode, options) in [
-            ("signals", &link[..]),
-            ("tasks", &with_targets),
-            ("projects", &[]),
-        ] {
+        for (mode, options) in [("signals", &link[..]), ("tasks", &with_targets)] {
             assert_eq!(issuer(mode, options), Some(ADMINISTRATOR), "{mode}");
             let as_owner = [options, &["--as-owner"]].concat();
             assert_eq!(issuer(mode, &as_owner), owner, "{mode}");

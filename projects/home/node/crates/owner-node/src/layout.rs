@@ -36,6 +36,13 @@ pub const INCOMING: &str = "/state/incoming";
 pub const LOGS: &str = "/logs";
 pub const TEMPORARY: &str = "/tmp";
 pub const APP: &str = "t3-owner";
+pub const ASSISTANT_APP: &str = "t3-assistant";
+pub const ASSISTANT_DIRECTORY: &str = "/assistant";
+pub const ASSISTANT_SWITCH: &str = "/assistant/switch";
+pub const TARGETS: &str = "/assistant/targets.json";
+pub const TASKS_STATE: &str = "/assistant/adapter";
+pub const TASKS_PAIRING_SOCKET: &str = "/run/tasks-pairing.sock";
+pub const TASKS_SOCKET: &str = "/run/adapters/t3-assistant.tasks.sock";
 
 pub const REVOCATION_PLACES: Places = Places {
     directory: GUARD_DIRECTORY,
