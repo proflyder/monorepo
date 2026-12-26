@@ -5,20 +5,14 @@ load("//platform/bazel/rust:musl_binary.bzl", "musl_binary")
 package(default_visibility = ["//visibility:public"])
 
 DEPS = [
-    "//packages/rust/android-attestation:android_attestation",
-    "//packages/rust/release-provenance:release_provenance",
     "//projects/home/node/crates/node-egress:node_egress_lib",
     "//projects/home/node/crates/node-gitcred:node_gitcred_lib",
+    "//projects/home/node/crates/node-release:node_release",
     "@crates//:anyhow",
     "@crates//:clap",
-    "@crates//:flate2",
-    "@crates//:hex",
     "@crates//:rustix",
     "@crates//:serde",
     "@crates//:serde_json",
-    "@crates//:sha2",
-    "@crates//:tar",
-    "@crates//:thiserror",
 ]
 
 COMPILE_DATA = glob([
@@ -65,6 +59,7 @@ rust_test(
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS + [
+        "//projects/home/node/crates/node-testing:node_testing",
         "@crates//:tempfile",
     ],
 )

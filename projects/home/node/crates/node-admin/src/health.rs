@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 
 use crate::instance::Instance;
-use crate::layout::Root;
-use crate::system::System;
+use node_release::root::Root;
+use node_release::system::System;
 
 const DEADLINE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_secs(1);

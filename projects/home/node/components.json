@@ -1,32 +1,43 @@
-[
-  {
-    "name": "t3",
-    "version": "0.1.17",
-    "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-x64.tar.gz",
-    "sha256": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e",
-    "content": { "tree": { "strip": "t3-0.1.17-linux-x64", "into": "t3" } }
-  },
-  {
-    "name": "claude",
-    "version": "2.1.358",
-    "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude",
-    "sha256": "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5",
-    "content": { "file": { "into": "bin/claude" } }
-  },
-  {
-    "name": "codex",
-    "version": "0.180.0",
-    "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
-    "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
-    "content": { "member": { "member": "codex-x86_64-unknown-linux-musl", "into": "bin/codex" } }
-  },
-  {
-    "name": "codexcodemodehost",
-    "version": "0.180.0",
-    "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-    "sha256": "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
-    "content": {
-      "member": { "member": "codex-code-mode-host-x86_64-unknown-linux-musl", "into": "bin/codex-code-mode-host" }
+{
+  "linux-x64": [
+    {
+      "name": "t3",
+      "version": "0.1.17",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-x64.tar.gz",
+      "sha256": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e",
+      "content": { "tree": { "strip": "t3-0.1.17-linux-x64", "into": "t3" } }
+    },
+    {
+      "name": "claude",
+      "version": "2.1.358",
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude",
+      "sha256": "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5",
+      "content": { "file": { "into": "bin/claude" } }
+    },
+    {
+      "name": "codex",
+      "version": "0.180.0",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+      "content": { "member": { "member": "codex-x86_64-unknown-linux-musl", "into": "bin/codex" } }
+    },
+    {
+      "name": "codexcodemodehost",
+      "version": "0.180.0",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
+      "content": {
+        "member": { "member": "codex-code-mode-host-x86_64-unknown-linux-musl", "into": "bin/codex-code-mode-host" }
+      }
     }
-  }
-]
+  ],
+  "darwin-arm64": [
+    {
+      "name": "t3",
+      "version": "0.1.17",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-darwin-arm64.tar.gz",
+      "sha256": "602fd5e77515e30f04c9f1b08b7e2ea6f4a1cd8a32b4f375d0d669dd030f8cec",
+      "content": { "tree": { "strip": "t3-0.1.17-darwin-arm64", "into": "t3" } }
+    }
+  ]
+}

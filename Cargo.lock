@@ -3456,6 +3456,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mac-node"
+version = "0.1.0"
+dependencies = [
+ "android-attestation",
+ "anyhow",
+ "clap",
+ "node-release",
+ "node-testing",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "macro_rules_attribute"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3717,21 +3733,16 @@ dependencies = [
 name = "node-admin"
 version = "0.1.0"
 dependencies = [
- "android-attestation",
  "anyhow",
  "clap",
- "flate2",
- "hex",
  "node-egress",
  "node-gitcred",
- "release-provenance",
+ "node-release",
+ "node-testing",
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "sha2 0.11.1",
- "tar",
  "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3774,6 +3785,37 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "node-release"
+version = "0.1.0"
+dependencies = [
+ "android-attestation",
+ "anyhow",
+ "clap",
+ "flate2",
+ "hex",
+ "node-egress",
+ "node-testing",
+ "release-provenance",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "node-testing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "node-release",
+ "tar",
+ "tempfile",
 ]
 
 [[package]]

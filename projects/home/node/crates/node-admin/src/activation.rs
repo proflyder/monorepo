@@ -3,20 +3,21 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 
-use crate::bundle::contents;
 use crate::config::NodeConfig;
+use crate::installed::require_installed;
 use crate::instance::Instance;
 use crate::layout::{
     CONFIG, CREDENTIALS, CURRENT, FILES, GROUP, GUARD_BINARY, GUARD_CONFIG, GUARD_GROUP, GUARD_KEY,
-    GUARD_STATE, GUARD_USER, PASSWD, Root, SYSUSERS, TMPFILES,
+    GUARD_STATE, GUARD_USER, PASSWD, SYSUSERS, TMPFILES,
 };
 use crate::render::{Access, Account, Accounts, Content, Rendered, accounts, files};
 use crate::state::State;
-use crate::system::{System, remove_if_present, replace_file, replace_link};
+use node_release::root::Root;
+use node_release::system::{System, remove_if_present, replace_file, replace_link};
 
 pub fn activate(root: &Root, system: &dyn System) -> anyhow::Result<String> {
     let config = NodeConfig::load(&root.path(CONFIG))?;
-    contents::require_installed(&root.path(CURRENT), &config.agents)?;
+    require_installed(&root.path(CURRENT), &config.agents)?;
     let state = State::load(root)?;
     if state.assistant_enabled {
         config.allow_assistant()?;
@@ -112,7 +113,7 @@ fn write(root: &Root, system: &dyn System, file: &Rendered) -> anyhow::Result<()
                 Access::Group(name) => id_of(root, GROUP, name)?,
             };
             replace_file(&path, text.as_bytes(), file.access.mode(), |staged| {
-                system.own(staged, group)?;
+                system.own(staged, 0, group)?;
                 if file.path == GUARD_CONFIG {
                     check_guard_config(system, staged)?;
                 }
@@ -147,7 +148,7 @@ fn restrict_guard(root: &Root, system: &dyn System) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let path = root.path(GUARD_BINARY);
-    system.own(&path, id_of(root, GROUP, GUARD_GROUP)?)?;
+    system.own(&path, 0, id_of(root, GROUP, GUARD_GROUP)?)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o750))
         .context("cannot restrict the guard program")
 }
@@ -184,7 +185,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::tests::EXAMPLE;
     use crate::layout::ACCOUNTS;
-    use crate::system::tests::FakeSystem;
+    use node_testing::system::FakeSystem;
 
     const COMPONENTS: &[u8] = include_bytes!("../../../components.json");
 
@@ -212,7 +213,11 @@ pub(crate) mod tests {
             std::fs::write(version.join("bin").join(program), "").expect("program");
         }
         std::fs::create_dir(version.join("t3")).expect("t3");
-        let components = crate::bundle::components::parse(COMPONENTS).expect("components");
+        let components = node_release::bundle::components::parse(
+            COMPONENTS,
+            node_release::bundle::components::Platform::LinuxX64,
+        )
+        .expect("components");
         let manifest = serde_json::json!({"version": "0.1.0", "components": components});
         std::fs::write(version.join("manifest.json"), manifest.to_string()).expect("manifest");
         replace_link(

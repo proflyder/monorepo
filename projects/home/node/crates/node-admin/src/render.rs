@@ -1,10 +1,10 @@
 use node_egress::address::special_v4_networks;
 use serde_json::{Map, Value, json};
 
-use crate::agent::Agent;
 use crate::config::NodeConfig;
 use crate::instance::Instance;
 use crate::layout::{FIREWALL, GUARD_CONFIG, GUARD_GROUP, SYSUSERS, TMPFILES, UNITS};
+use node_release::agent::Agent;
 
 const HARDENING: &str = include_str!("../templates/hardening.conf");
 const GUARD_SERVICE: &str = include_str!("../templates/node-guard.service");

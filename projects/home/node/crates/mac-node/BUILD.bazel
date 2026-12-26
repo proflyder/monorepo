@@ -1,0 +1,77 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
+    "//projects/home/node/crates/node-release:node_release",
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:rustix",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+]
+
+rust_library(
+    name = "mac_node_lib",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    compile_data = glob(["templates/*"]),
+    crate_name = "mac_node",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "mac-node",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS + [":mac_node_lib"],
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = glob(["templates/*"]) + ["//projects/home/node:mac-node.example.json"],
+    crate = ":mac_node_lib",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        "//projects/home/node/crates/node-testing:node_testing",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":mac-node",
+        ":mac_node_lib",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":mac-node",
+        ":mac_node_lib",
+        ":unit_tests",
+    ],
+)

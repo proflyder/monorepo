@@ -198,6 +198,8 @@ revoke, and within 2 seconds after a change of the file.
   guard never probes an app, because that would be traffic without a grant.
 - A boot clock that cannot be read returns `BootTime::UNKNOWN`. It is later than any
   deadline, so every grant and challenge counts as expired.
+- On macOS the boot clock is `CLOCK_MONOTONIC_RAW`, which goes on while the Mac
+  sleeps. `CLOCK_UPTIME_RAW` stops then and would prolong a grant.
 - After a jump of the date the state reports `WALL_TIME` only until the next record:
   then the wrong date is the newest one in the log.
 - A task list is not written to the audit log. It starts nothing, and a client may ask

@@ -3,15 +3,16 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::bundle::stage::{Source, verify};
 use crate::config::NodeConfig;
 use crate::confinement;
 use crate::instance::Instance;
-use crate::layout::{CURRENT_ADMIN, GUARD_BINARY, GUARD_CONFIG, Root};
-use crate::probe::{Finding, Outcome};
-use crate::provenance::Provenance;
+use crate::layout::{CURRENT_ADMIN, GUARD_BINARY, GUARD_CONFIG, PRODUCT};
 use crate::state::State;
-use crate::system::System;
+use node_release::bundle::stage::{Source, verify};
+use node_release::finding::Finding;
+use node_release::provenance::Provenance;
+use node_release::root::Root;
+use node_release::system::System;
 
 const TCP_TABLES: &[&str] = &["/proc/net/tcp", "/proc/net/tcp6"];
 const LISTENING: &str = "0A";
@@ -193,10 +194,10 @@ impl Acceptance<'_> {
         };
         let original = verify(&source, self.provenance);
         let directory = self.root.path(crate::layout::INCOMING);
-        crate::system::remove_if_present(&directory)?;
+        node_release::system::remove_if_present(&directory)?;
         std::fs::create_dir(&directory)?;
         let altered = self.verify_altered(&source, &directory);
-        crate::system::remove_if_present(&directory)?;
+        node_release::system::remove_if_present(&directory)?;
         Ok(vec![
             Finding::new(
                 original.is_ok(),
@@ -219,6 +220,7 @@ impl Acceptance<'_> {
             .open(&path)?
             .write_all(&[0])?;
         let altered = Source {
+            product: &PRODUCT,
             bundle: &path,
             attestation: source.attestation,
         };
@@ -264,23 +266,17 @@ fn by_hand() -> [Finding; 4] {
     ]
 }
 
-#[must_use]
-pub fn failed(findings: &[Finding]) -> bool {
-    findings.is_empty()
-        || findings
-            .iter()
-            .any(|finding| finding.outcome == Outcome::Fail)
-}
-
 #[cfg(test)]
 mod tests {
+    use node_release::finding::{Outcome, failed};
+
     use super::*;
-    use crate::agent::Agent;
-    use crate::bundle::pack::tests::Workshop;
-    use crate::bundle::stage::tests::{FakeProvenance, signed};
     use crate::config::tests::example;
     use crate::layout::{STATE_DIRECTORY, UNITS};
-    use crate::system::CommandError;
+    use node_release::agent::Agent;
+    use node_release::system::CommandError;
+    use node_testing::workshop::Workshop;
+    use node_testing::workshop::{FakeProvenance, signed};
 
     struct Scripted {
         probe: &'static str,
@@ -299,7 +295,7 @@ mod tests {
             Ok(answer.to_owned())
         }
 
-        fn own(&self, _: &Path, _: u32) -> std::io::Result<()> {
+        fn own(&self, _: &Path, _: u32, _: u32) -> std::io::Result<()> {
             Ok(())
         }
     }
@@ -325,7 +321,7 @@ mod tests {
         let unit = format!("{UNITS}/node-t3-owner.service");
         std::fs::write(root.path(&unit), "[Service]\nUser=node-agent\n").expect("unit");
         std::fs::write(root.path("/proc/net/tcp"), format!("{HEADER}{tcp}")).expect("table");
-        let workshop = Workshop::new();
+        let workshop = Workshop::new(&PRODUCT);
         let bundle = workshop.pack("0.1.0").expect("pack");
         let attestation = signed(&bundle);
         let strict = FakeProvenance { accepts: true };
@@ -336,6 +332,7 @@ mod tests {
             provenance: if altered_passes { &AcceptAll } else { &strict },
             config: &config,
             bundle: Some(Source {
+                product: &PRODUCT,
                 bundle: &bundle,
                 attestation: &attestation,
             }),

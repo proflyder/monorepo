@@ -2,10 +2,10 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::agent::Agent;
 use crate::instance::Instance;
-use crate::layout::Root;
-use crate::system::System;
+use node_release::agent::Agent;
+use node_release::root::Root;
+use node_release::system::System;
 
 pub trait Agents {
     fn running(&self, instances: &[Instance]) -> anyhow::Result<usize>;
@@ -71,7 +71,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
-    use crate::system::CommandError;
+    use node_release::system::CommandError;
 
     struct OneGroup;
 
@@ -80,7 +80,7 @@ mod tests {
             Ok("/system.slice/node-t3-owner.service\n".to_owned())
         }
 
-        fn own(&self, _: &Path, _: u32) -> std::io::Result<()> {
+        fn own(&self, _: &Path, _: u32, _: u32) -> std::io::Result<()> {
             Ok(())
         }
     }

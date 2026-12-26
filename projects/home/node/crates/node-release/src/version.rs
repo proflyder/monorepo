@@ -1,7 +1,11 @@
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
+
+use crate::system::remove_if_present;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a version is MAJOR.MINOR.PATCH")]
@@ -50,6 +54,32 @@ impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
     }
+}
+
+pub fn linked(link: &Path) -> anyhow::Result<Option<Version>> {
+    match std::fs::read_link(link) {
+        Ok(target) => target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse().ok())
+            .map(Some)
+            .context("the current version link is damaged"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("cannot read the current version link"),
+    }
+}
+
+pub fn keep_only(versions: &Path, kept: &[Version]) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(versions)? {
+        let entry = entry?;
+        if !kept
+            .iter()
+            .any(|version| entry.file_name() == version.to_string().as_str())
+        {
+            remove_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

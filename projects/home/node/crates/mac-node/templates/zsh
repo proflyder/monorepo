@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "${1:-}" = "-ilc" ]; then
+  shift
+  exec /bin/sh -c "$@"
+fi
+exec /bin/zsh "$@"

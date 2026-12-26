@@ -3,7 +3,7 @@ use std::fmt;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use crate::agent::Agent;
+use node_release::agent::Agent;
 
 const HOUR: u64 = 60 * 60;
 

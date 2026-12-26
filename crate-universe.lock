@@ -1,5 +1,5 @@
 {
-  "checksum": "1d19c40cef98b292e8e04b11d7d5a3fcf4ea6469559667b392c189f97e307f57",
+  "checksum": "2745f954bd0c2da476a60387a63bbd8b0347414a804a44df182bc85991723ec4",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -15286,6 +15286,59 @@
       "targets": [],
       "version": "0.1.0"
     },
+    "mac-node 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "rustix 1.1.6",
+            "target": "rustix"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "mac_node",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "mac-node",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "mac_node",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "macro_rules_attribute 0.2.3": {
       "common_attrs": {
         "crate_features": [
@@ -16454,14 +16507,6 @@
             "target": "clap"
           },
           {
-            "id": "flate2 1.1.11",
-            "target": "flate2"
-          },
-          {
-            "id": "hex 0.4.3",
-            "target": "hex"
-          },
-          {
             "id": "rustix 1.1.6",
             "target": "rustix"
           },
@@ -16472,18 +16517,6 @@
           {
             "id": "serde_json 1.0.154",
             "target": "serde_json"
-          },
-          {
-            "id": "sha2 0.11.1",
-            "target": "sha2"
-          },
-          {
-            "id": "tar 0.4.47",
-            "target": "tar"
-          },
-          {
-            "id": "thiserror 2.0.21",
-            "target": "thiserror"
           }
         ],
         "deps_dev": [
@@ -16645,6 +16678,110 @@
         {
           "Library": {
             "crate_name": "node_gitcred",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "node-release 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "flate2 1.1.11",
+            "target": "flate2"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
+            "id": "tar 0.4.47",
+            "target": "tar"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "node_release",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-release",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "node_release",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "node-testing 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "flate2 1.1.11",
+            "target": "flate2"
+          },
+          {
+            "id": "tar 0.4.47",
+            "target": "tar"
+          },
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "node_testing",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-testing",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "node_testing",
             "crate_root": "src/lib.rs"
           }
         }
@@ -38513,10 +38650,13 @@
     "hub-transport 0.1.0": "solutions/agent-hub/crates/hub-transport",
     "intercom 0.1.0": "solutions/intercom/crates/intercom",
     "logon_provider 0.1.0": "solutions/windows-logon-provider/crates/provider",
+    "mac-node 0.1.0": "projects/home/node/crates/mac-node",
     "mcp-gateway 0.1.0": "solutions/mcp-gateway/crates/mcp-gateway",
     "node-admin 0.1.0": "projects/home/node/crates/node-admin",
     "node-egress 0.1.0": "projects/home/node/crates/node-egress",
     "node-gitcred 0.1.0": "projects/home/node/crates/node-gitcred",
+    "node-release 0.1.0": "projects/home/node/crates/node-release",
+    "node-testing 0.1.0": "projects/home/node/crates/node-testing",
     "phone-push 0.1.0": "solutions/phone-push/crates/phone-push",
     "pulsar 0.0.0": "projects/station/pulsar/satellite/crates/pulsar",
     "pulsar-alsa 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-alsa",

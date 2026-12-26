@@ -7,27 +7,29 @@ use std::time::SystemTime;
 
 use anyhow::{Context, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use node_admin::acceptance::{Acceptance, failed};
+use node_admin::acceptance::Acceptance;
 use node_admin::activation::activate;
-use node_admin::agent::Agent;
 use node_admin::agents::ProcessAgents;
-use node_admin::bundle::components::{self, chosen};
-use node_admin::bundle::pack::{Inputs, pack};
-use node_admin::bundle::stage::{Source, listed, verify};
 use node_admin::config::NodeConfig;
 use node_admin::confinement;
-use node_admin::database::Databases;
 use node_admin::health::ServiceHealth;
 use node_admin::instance::Instance;
-use node_admin::layout::{CONFIG, LOCK, Root, STATE_DIRECTORY};
+use node_admin::layout::{CONFIG, CURRENT, LOCK, PRODUCT, REVOCATION_PLACES, STATE_DIRECTORY};
 use node_admin::lifecycle::{Lifecycle, UpdateOptions};
 use node_admin::probe::{self, Position, Targets};
-use node_admin::provenance::{RELEASE, SignedRelease};
 use node_admin::removal::{leftovers, uninstall};
-use node_admin::revocations;
 use node_admin::state::State;
 use node_admin::system::Linux;
-use node_admin::version::Version;
+use node_release::agent::Agent;
+use node_release::bundle::components::{self, Platform, chosen};
+use node_release::bundle::pack::{Inputs, pack};
+use node_release::bundle::stage::{Source, listed, verify};
+use node_release::database::Databases;
+use node_release::finding::failed;
+use node_release::provenance::{RELEASE, SignedRelease};
+use node_release::revocations;
+use node_release::root::Root;
+use node_release::version::{Version, linked};
 
 #[derive(Parser)]
 #[command(about = "Install, update and check an agent node", version)]
@@ -47,6 +49,7 @@ struct Release {
 impl Release {
     fn source(&self) -> Source<'_> {
         Source {
+            product: &PRODUCT,
             bundle: &self.bundle,
             attestation: &self.attestation,
         }
@@ -82,6 +85,8 @@ enum Command {
         version: Version,
         #[arg(long)]
         components: PathBuf,
+        #[arg(long, value_enum)]
+        platform: Platform,
         #[arg(long)]
         programs: PathBuf,
         #[arg(long)]
@@ -236,7 +241,7 @@ fn status() -> anyhow::Result<bool> {
     require_root()?;
     let root = Root::system();
     let state = State::load(&root)?;
-    let current = node_admin::state::installed_version(&root)?.context("nothing is installed")?;
+    let current = linked(&root.path(CURRENT))?.context("nothing is installed")?;
     println!("version: {current}");
     if let Some(previous) = state.previous {
         println!("previous: {previous}");
@@ -260,12 +265,7 @@ fn self_check(release: Option<&Release>) -> anyhow::Result<bool> {
     }
     .run(&State::load(&root)?)?;
     for finding in &findings {
-        println!(
-            "{:<6} {} ({})",
-            format!("{:?}", finding.outcome).to_uppercase(),
-            finding.check,
-            finding.detail
-        );
+        println!("{finding}");
     }
     Ok(!failed(&findings))
 }
@@ -275,11 +275,13 @@ fn database(
     directory: &std::path::Path,
     version: Version,
 ) -> anyhow::Result<bool> {
-    let databases = Databases::new(directory, version);
+    let live = directory.join("home/.t3/userdata");
+    let backups = directory.join("backups");
+    let databases = Databases::new(&live, &backups, version);
     match action {
         DatabaseAction::Backup => databases.back_up()?,
         DatabaseAction::Restore => databases.restore()?,
-        DatabaseAction::Prune => Databases::keep_only(directory, version)?,
+        DatabaseAction::Prune => Databases::keep_only(&backups, version)?,
     }
     Ok(true)
 }
@@ -289,13 +291,15 @@ fn run(command: Command) -> anyhow::Result<bool> {
         Command::Pack {
             version,
             components,
+            platform,
             programs,
             output,
         } => {
             let path = pack(
                 &Inputs {
+                    product: &PRODUCT,
                     version,
-                    components: &components::load(&components)?,
+                    components: &components::load(&components, platform)?,
                     programs: &programs,
                 },
                 &output,
@@ -351,7 +355,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
         Command::Revocations => {
             let root = Root::system();
             let _lock = lock(&root)?;
-            let count = revocations::fetch(&root, &Linux, SystemTime::now())?;
+            let count = revocations::fetch(&root, REVOCATION_PLACES, &Linux, SystemTime::now())?;
             println!("{count} revoked keys are listed; the list serves for a day");
             Ok(true)
         }

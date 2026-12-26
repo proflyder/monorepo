@@ -1508,7 +1508,7 @@ export const config = {
     {
       id: "home-node",
       platform: "bazel",
-      title: "projects/home/node (agent node: installer, egress proxy, Git tokens)",
+      title: "projects/home/node (agent nodes: Linux and Mac installers, egress proxy, Git tokens)",
       paths: [
         "projects/home/node/**",
         "packages/rust/android-attestation/**",
@@ -1517,6 +1517,9 @@ export const config = {
       bazel: {
         roots: ["//projects/home/node", "//packages/rust/release-provenance"],
         test_targets: [
+          "//projects/home/node/crates/mac-node:unit_tests",
+          "//projects/home/node/crates/mac-node:clippy",
+          "//projects/home/node/crates/mac-node:rustfmt",
           "//projects/home/node/crates/node-admin:unit_tests",
           "//projects/home/node/crates/node-admin:clippy",
           "//projects/home/node/crates/node-admin:rustfmt",
@@ -1526,6 +1529,15 @@ export const config = {
           "//projects/home/node/crates/node-gitcred:unit_tests",
           "//projects/home/node/crates/node-gitcred:clippy",
           "//projects/home/node/crates/node-gitcred:rustfmt",
+          "//projects/home/node/crates/node-release:unit_tests",
+          "//projects/home/node/crates/node-release:archive_test",
+          "//projects/home/node/crates/node-release:pack_test",
+          "//projects/home/node/crates/node-release:stage_test",
+          "//projects/home/node/crates/node-release:supply_test",
+          "//projects/home/node/crates/node-release:clippy",
+          "//projects/home/node/crates/node-release:rustfmt",
+          "//projects/home/node/crates/node-testing:clippy",
+          "//projects/home/node/crates/node-testing:rustfmt",
         ],
         build_targets: ["//projects/home/node/..."],
       },

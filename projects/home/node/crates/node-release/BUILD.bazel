@@ -1,0 +1,93 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/android-attestation:android_attestation",
+    "//packages/rust/release-provenance:release_provenance",
+    "//projects/home/node/crates/node-egress:node_egress_lib",
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:flate2",
+    "@crates//:hex",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:tar",
+    "@crates//:thiserror",
+]
+
+rust_library(
+    name = "node_release",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = ["//projects/home/node:components.json"],
+    crate = ":node_release",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + ["@crates//:tempfile"],
+)
+
+[
+    rust_test(
+        name = name + "_test",
+        size = "small",
+        srcs = ["tests/" + name + ".rs"],
+        edition = "2024",
+        lint_config = ":workspace_lints",
+        deps = [
+            ":node_release",
+            "//projects/home/node/crates/node-testing:node_testing",
+            "@crates//:anyhow",
+            "@crates//:tar",
+            "@crates//:tempfile",
+        ],
+    )
+    for name in [
+        "archive",
+        "pack",
+        "stage",
+        "supply",
+    ]
+]
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":archive_test",
+        ":node_release",
+        ":pack_test",
+        ":stage_test",
+        ":supply_test",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":archive_test",
+        ":node_release",
+        ":pack_test",
+        ":stage_test",
+        ":supply_test",
+        ":unit_tests",
+    ],
+)
