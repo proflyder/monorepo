@@ -2,7 +2,6 @@ package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.GrantAction
 import agenthub.proto.channel.v1.Role
-import android.content.Intent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -42,8 +41,10 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
@@ -76,6 +77,7 @@ internal class NodeViewModel(
         combine(board.nodes.filterNotNull(), services.sessions.state, services.hold.state, ::show).launchIn(viewModelScope)
         combine(visibility.visible, services.requests.waiting, ::requestFor)
             .filterNotNull().onEach(::openRequested).launchIn(viewModelScope)
+        visibility.visible.filterNot { it }.onEach { comeback?.cancel() }.launchIn(viewModelScope)
         viewModelScope.whileVisible(visibility, READ_PERIOD) { board.refresh(nodeId) }
         viewModelScope.whileVisible(visibility, CLOCK_PERIOD) { tick() }
     }
@@ -223,14 +225,17 @@ internal class NodeViewModel(
     private suspend fun openByDefault(node: NodeSnapshot, appId: String) {
         updateState { copy(node = node, tab = NodeTab.ACCESS, chosenApp = appId, seconds = GrantTimes.DEFAULT) }
         val result = ownOrder(GrantAction.GRANT_ACTION_OPEN)?.let { approve(it) }
-        if (result?.isAccepted == true) comeback = viewModelScope.launch { comeBack(SessionKey(nodeId, appId)) }
+        if (result?.isAccepted == true) awaitApp(SessionKey(nodeId, appId))
+    }
+
+    private fun awaitApp(key: SessionKey) {
+        if (!visibility.visible.value) return
+        comeback = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { comeBack(key) }
     }
 
     private suspend fun comeBack(key: SessionKey) {
-        val outcome = withTimeoutOrNull(COMEBACK_LIMIT) {
-            combine(visibility.visible, services.door.openings(key), ::Comeback).first { it.isDecided }
-        }
-        outcome?.app?.takeIf { outcome.isVisible }?.let { emit(NodeEvent.Launch(it)) }
+        val app = withTimeoutOrNull(COMEBACK_LIMIT) { services.door.openings(key).filterNotNull().first() }
+        app?.let { emit(NodeEvent.Launch(it)) }
     }
 
     private fun orderOwn(action: GrantAction) {
@@ -315,10 +320,6 @@ internal class NodeViewModel(
     private fun showPrompt(prompt: SignaturePrompt) = emit(NodeEvent.Sign(prompt))
 
     override fun onCleared() = signer.finish(DeviceSignatureResult.Cancelled)
-
-    private class Comeback(val isVisible: Boolean, val app: Intent?) {
-        val isDecided: Boolean get() = !isVisible || app != null
-    }
 
     private companion object {
         val COMEBACK_LIMIT = 10.seconds
