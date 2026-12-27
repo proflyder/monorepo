@@ -1,8 +1,11 @@
 use hub_connector::session::CallError;
 use hub_protocol::channel::DenyCode;
+use hub_transport::TransportError;
+use hub_transport::channel::ChannelError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    RelayAway,
     NodeAway,
     NoGrant,
     Locked,
@@ -21,7 +24,8 @@ pub enum Failure {
 }
 
 impl Failure {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
+        Self::RelayAway,
         Self::NodeAway,
         Self::NoGrant,
         Self::Locked,
@@ -42,6 +46,7 @@ impl Failure {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::RelayAway => "relay_away",
             Self::NodeAway => "node_away",
             Self::NoGrant => "no_grant",
             Self::Locked => "node_locked",
@@ -63,6 +68,7 @@ impl Failure {
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
+            Self::RelayAway => "Нет связи с ретранслятором агентов.",
             Self::NodeAway => "Узел с агентами не отвечает.",
             Self::NoGrant => {
                 "Доступ ассистента к узлу закрыт. Откройте его в приложении Home, раздел «Машины»."
@@ -108,6 +114,9 @@ impl From<CallError> for Failure {
     fn from(error: CallError) -> Self {
         match error {
             CallError::Denied(code) => code.into(),
+            CallError::Channel(ChannelError::Transport(TransportError::Unreachable)) => {
+                Self::RelayAway
+            }
             CallError::Channel(_) if error.is_temporary() => Self::NodeAway,
             CallError::Interrupted | CallError::Timeout => Self::Unavailable,
             CallError::KeyRefused => Self::NotEnrolled,

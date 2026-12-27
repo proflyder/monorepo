@@ -52,7 +52,7 @@ enum Command {
     },
     HubEnrol {
         #[arg(long)]
-        state_dir: PathBuf,
+        config: PathBuf,
     },
     Compact {
         #[arg(long)]
@@ -150,9 +150,13 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 },
             )
         }
-        Command::HubEnrol { state_dir } => {
+        Command::HubEnrol { config } => {
+            let agents = InstanceConfig::load(&config)?.agents;
+            let state_dir = agents
+                .hub_state_dir
+                .ok_or_else(|| anyhow::anyhow!("agents.hub_state_dir is not set"))?;
             restrict_file_mode();
-            let state = agent_work_hub::HubState::open(&state_dir)?;
+            let state = agent_work_hub::HubState::open(&state_dir, agents.relay.as_deref())?;
             let mut input = std::io::BufReader::new(std::io::stdin());
             agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;
             Ok(ExitCode::SUCCESS)

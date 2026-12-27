@@ -11,6 +11,7 @@ agent-work = { path = "../agent-work" }
 hub-connector = { path = "../../../agent-hub/crates/hub-connector" }
 hub-identity = { path = "../../../agent-hub/crates/hub-identity" }
 hub-protocol = { path = "../../../agent-hub/crates/hub-protocol" }
+hub-transport = { path = "../../../agent-hub/crates/hub-transport" }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
@@ -21,7 +22,6 @@ hex = { workspace = true }
 hub-guard = { path = "../../../agent-hub/crates/hub-guard" }
 hub-relay = { path = "../../../agent-hub/crates/hub-relay" }
 hub-testing = { path = "../../../agent-hub/crates/hub-testing" }
-hub-transport = { path = "../../../agent-hub/crates/hub-transport" }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 

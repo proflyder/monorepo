@@ -18,6 +18,7 @@ bb:
 agents:
   backend: bb
   hub_state_dir: /data/hub
+  relay: hub-relay.agent-hub.svc.cluster.local:7444
 bb_spawn:
   targets_file: bb-targets.yaml
 tool_hints:

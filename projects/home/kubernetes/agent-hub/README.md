@@ -63,7 +63,8 @@ mise run kubectl -- -n agent-hub delete deployment/hub-relay \
 `firewall/` drops connections to both NodePorts from outside the LAN before
 kube-proxy rewrites them, IPv6 included. The NetworkPolicy has the same limit; the
 host rule still holds if the policy controller is down. VPN clients arrive with
-the LAN address of CT 102. Copy the directory to the K3s node and run there:
+the LAN address of CT 102. Pods are outside the LAN too, so the assistants use the
+Service (`agents.relay` in `../agent-host`). Copy the directory to the K3s node and run there:
 
 ```bash
 sudo ./apply.sh --lan-cidr 192.0.2.0/24 --guard-port 30143 --client-port 30144

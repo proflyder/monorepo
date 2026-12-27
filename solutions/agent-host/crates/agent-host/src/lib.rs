@@ -167,7 +167,7 @@ pub async fn compact_all(config: &InstanceConfig, dry_run: bool) -> anyhow::Resu
 
 fn open_hub(config: &InstanceConfig) -> Option<Arc<dyn agent_work::WorkList>> {
     let directory = config.agents.hub_state_dir.as_ref()?;
-    let opened = agent_work_hub::HubState::open(directory)
+    let opened = agent_work_hub::HubState::open(directory, config.agents.relay.as_deref())
         .and_then(|state| agent_work_hub::HubWork::open(&state));
     match opened {
         Ok(work) => Some(Arc::new(work)),

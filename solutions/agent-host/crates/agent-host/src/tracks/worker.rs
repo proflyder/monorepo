@@ -267,7 +267,7 @@ fn may_have_started(error: &WorkError) -> bool {
 fn may_pass(error: &WorkError) -> bool {
     matches!(
         error.code.as_str(),
-        "unavailable" | "node_away" | "node_locked" | "busy"
+        "unavailable" | "relay_away" | "node_away" | "node_locked" | "busy"
     )
 }
 
