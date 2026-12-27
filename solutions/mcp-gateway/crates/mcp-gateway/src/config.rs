@@ -15,7 +15,6 @@ pub const DEFAULT_LOG_BYTE_CAP: usize = 64 << 10;
 pub const DEFAULT_TELEGRAM_API_URL: &str = "https://api.telegram.org";
 pub const DEFAULT_TIMEZONE: &str = "Asia/Almaty";
 pub const DEFAULT_BB_TIMEOUT: Duration = Duration::from_secs(15);
-pub const DEFAULT_HUB_STATE_DIR: &str = "/var/lib/mcp-gateway/hub";
 pub const DEFAULT_BB_USER: &str = "bb";
 pub const DEFAULT_CHAT_DB: &str = "/var/lib/mcp-gateway/chat.db";
 pub const DEFAULT_CHAT_MEDIA_DIR: &str = "/var/lib/mcp-gateway/media";
@@ -60,7 +59,7 @@ pub struct Config {
     pub bb_known_hosts_file: String,
     pub bb_timeout: Duration,
     pub bb_targets_file: String,
-    pub hub_state_dir: Option<std::path::PathBuf>,
+    pub agents_by_assistant: bool,
 
     pub voice_token_file: String,
     pub voice_token: String,
@@ -133,7 +132,7 @@ impl Config {
             bb_known_hosts_file: trimmed(getenv, "MCP_BB_KNOWN_HOSTS_FILE"),
             bb_timeout: DEFAULT_BB_TIMEOUT,
             bb_targets_file: trimmed(getenv, "MCP_BB_TARGETS_FILE"),
-            hub_state_dir: hub_state_dir(getenv)?,
+            agents_by_assistant: agents_by_assistant(getenv)?,
             voice_token_file: trimmed(getenv, "MCP_VOICE_TOKEN_FILE"),
             voice_token: String::new(),
             voice_routes: crate::voice::ProfileRoutes::parse(&value_or(
@@ -255,13 +254,13 @@ impl Config {
     }
 }
 
-fn hub_state_dir(getenv: &Getenv<'_>) -> Result<Option<std::path::PathBuf>, String> {
+fn agents_by_assistant(getenv: &Getenv<'_>) -> Result<bool, String> {
     match trimmed(getenv, "MCP_AGENT_WORK").as_str() {
-        "" | "bb" => Ok(None),
-        "hub" => Ok(Some(
-            value_or(getenv, "MCP_HUB_STATE_DIR", DEFAULT_HUB_STATE_DIR).into(),
+        "" | "bb" => Ok(false),
+        "assistant" => Ok(true),
+        other => Err(format!(
+            "MCP_AGENT_WORK must be bb or assistant, got {other:?}"
         )),
-        other => Err(format!("MCP_AGENT_WORK must be bb or hub, got {other:?}")),
     }
 }
 
@@ -279,7 +278,10 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
     if !cfg.voice_token_file.is_empty() {
         need_bb = true;
     }
-    if !need_bb {
+    if need_targets && cfg.bb_targets_file.is_empty() {
+        return Err("MCP_BB_TARGETS_FILE is required for group bb.act".to_owned());
+    }
+    if !need_bb || cfg.agents_by_assistant {
         return Ok(());
     }
     if cfg.bb_address.is_empty() || cfg.bb_key_file.is_empty() || cfg.bb_known_hosts_file.is_empty()
@@ -288,9 +290,6 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
             "groups bb.read/bb.act and the voice route require MCP_BB_SSH_ADDR, MCP_BB_SSH_KEY_FILE and MCP_BB_KNOWN_HOSTS_FILE"
                 .to_owned(),
         );
-    }
-    if need_targets && cfg.bb_targets_file.is_empty() {
-        return Err("MCP_BB_TARGETS_FILE is required for group bb.act".to_owned());
     }
     read_secret(read_file, &cfg.bb_key_file, "MCP_BB_SSH_KEY_FILE")?;
     read_secret(
@@ -555,20 +554,21 @@ mod tests {
     }
 
     #[test]
-    fn agents_work_on_bb_until_the_hub_is_chosen() {
+    fn agents_work_on_bb_until_the_assistant_is_chosen() {
         let read = |_path: &str| Ok(b"secret\n".to_vec());
-        let token = ("MCP_AUTH_TOKEN_FILE", "/token");
-        let groups = ("MCP_INFRA_CATALOG_FILE", "/catalog");
-        let state = |pairs: &[(&str, &str)]| {
-            Config::load_from(&env(pairs), &read).map(|config| config.hub_state_dir)
+        let load = |choice: &str| {
+            let pairs = [
+                ("MCP_AUTH_TOKEN_FILE", "/token"),
+                ("MCP_GROUPS", "bb.read,bb.act"),
+                ("MCP_BB_TARGETS_FILE", "/targets"),
+                ("MCP_AGENT_WORK", choice),
+            ];
+            Config::load_from(&env(&pairs), &read).map(|config| config.agents_by_assistant)
         };
-        assert_eq!(state(&[token, groups]), Ok(None));
-        assert_eq!(state(&[token, groups, ("MCP_AGENT_WORK", "bb")]), Ok(None));
-        assert_eq!(
-            state(&[token, groups, ("MCP_AGENT_WORK", "hub")]),
-            Ok(Some(DEFAULT_HUB_STATE_DIR.into()))
-        );
-        assert!(state(&[token, groups, ("MCP_AGENT_WORK", "other")]).is_err());
+        assert!(load("").expect_err("no bridge").contains("MCP_BB_SSH_ADDR"));
+        assert!(load("bb").is_err());
+        assert_eq!(load("assistant"), Ok(true));
+        assert!(load("hub").expect_err("unknown").contains("MCP_AGENT_WORK"));
     }
 
     #[test]

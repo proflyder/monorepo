@@ -52,8 +52,14 @@ router/DNS 192.0.2.1
   Prometheus/Alertmanager/Loki/Kubernetes and a confirmed rollout restart.
   Assistants (agent-host) have no Kubernetes API access of their own; all of it
   goes through the gateway (ClusterIP, Bearer, no ingress). It also hosts the
-  `bb.read`/`bb.act` groups for personal threads and the voice route
-  `/v1/voice/*`; it reaches bb only through an SSH forced command to CT 103.
+  `bb.read`/`bb.act` groups for personal agent threads and the voice route
+  `/v1/voice/*`; it reaches bb only through an SSH forced command to CT 103, or
+  the personal assistant when `MCP_AGENT_WORK=assistant`.
+- Agents start in bb or, after the switch, in T3 Code on an agent hub node
+  (`agents.backend` of each agent-host instance). Each instance is its own hub
+  client with the role `assistant`; the gateway is not one. On a Mac or Windows
+  node, which the owner runs, assistants share the T3 Code of the owner, and
+  their threads are in the owner's T3 app. A Linux node gives them a separate one.
 - The bb server (CT 103) holds bb and its SQLite and publishes no inbound
   ports. Home services touch bb only through the `profiles` plugin (work/personal
   isolation, provider and machine allowlist) and `home-dispatcher` (eight
@@ -91,9 +97,9 @@ router/DNS 192.0.2.1
 5. Infrastructure questions ("check the services", "why is X down") go from the
    personal assistant to `mcp-gateway` (MCP Streamable HTTP, Bearer): reads
    only; a restart needs a voice or Telegram confirmation and is one two-step
-   action. Spawning an agent from app or Telegram is `bb_prepare_spawn`,
-   confirmation, `bb_confirm`; by voice it is a spoken question and
-   agent-host's `bb_thread_start` after «да». Personal profile only.
+   action. Spawning an agent from app or Telegram is `agent_prepare_spawn`,
+   confirmation, `agent_confirm`; by voice it is a spoken question and
+   agent-host's `agent_thread_start` after «да». Personal profile only.
 6. TTS, announcements and alarms play on Pulsar; Pulsar owns no alarm or timer
    state.
 

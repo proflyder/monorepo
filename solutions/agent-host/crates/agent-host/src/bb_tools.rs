@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,22 +5,12 @@ use agent_work::{
     AgentWork, ListWork, SendWork, Sent, StartWork, Started, WorkError, WorkFuture, WorkList,
     WorkResult, WorkState, WorkStatus,
 };
-use axum::Router;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use axum::routing::post;
 use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project, Refusal};
-use home_secret::Token;
 use serde_json::{Value, json};
 
-use crate::config::{
-    BB_SERVER, BB_TOKEN_ENV, BbConfig, BbDefaults, BbSpawnConfig, InstanceConfig, McpServer,
-};
-use crate::work_tools;
+use crate::config::{BbConfig, BbDefaults, BbSpawnConfig};
 
-pub const PROTOCOL_VERSION: &str = "2025-06-18";
-const MAX_TITLE_CHARS: usize = 80;
+pub const MAX_TITLE_CHARS: usize = 80;
 const STATUS_LIMIT: u32 = 100;
 pub const MACHINE_UNAVAILABLE: &str = "машина недоступна";
 
@@ -75,82 +64,24 @@ pub struct BbTools {
     bridge: Arc<dyn Bridge>,
     defaults: BbDefaults,
     locked: bool,
-    token: Token,
     names: BbTargets,
-    hub: Option<Arc<dyn WorkList>>,
 }
 
 pub const PINNED_KEYS: [&str; 5] = ["project", "provider", "model", "reasoning_level", "machine"];
 
-#[must_use]
-pub fn new_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
-}
-
-pub fn register(config: &mut InstanceConfig, token: &str) {
-    let Some(bb) = &config.bb else {
-        return;
-    };
-    let url = format!("http://{}/mcp", bb.listen);
-    let mut headers = BTreeMap::new();
-    headers.insert(
-        "Authorization".to_owned(),
-        format!("Bearer ${{{BB_TOKEN_ENV}}}"),
-    );
-    config.mcp_servers.insert(
-        BB_SERVER.to_owned(),
-        McpServer {
-            url,
-            token_env: None,
-            headers,
-            builtin: true,
-            description: Some("bb threads of this instance's profiles".to_owned()),
-            login: None,
-        },
-    );
-    if let Some(process) = config.process_mut() {
-        process
-            .secret_env
-            .0
-            .insert(BB_TOKEN_ENV.to_owned(), token.to_owned());
-    }
-}
-
-fn list_query(args: &Value) -> ListWork {
-    let within = |key: &str, longest: u32| {
-        let given = args[key].as_u64()?;
-        Some(u32::try_from(given).unwrap_or(longest).clamp(1, longest))
-    };
-    ListWork {
-        limit: within("limit", STATUS_LIMIT).unwrap_or(20),
-        recent_hours: within("recent_hours", 168),
-    }
-}
-
 impl BbTools {
     #[must_use]
-    pub fn new(bridge: Arc<dyn Bridge>, defaults: BbDefaults, token: String) -> Arc<Self> {
-        Self::with_lock(bridge, defaults, false, token)
+    pub fn new(bridge: Arc<dyn Bridge>, defaults: BbDefaults) -> Arc<Self> {
+        Self::with_lock(bridge, defaults, false)
     }
 
     #[must_use]
-    pub fn with_lock(
-        bridge: Arc<dyn Bridge>,
-        defaults: BbDefaults,
-        locked: bool,
-        token: String,
-    ) -> Arc<Self> {
+    pub fn with_lock(bridge: Arc<dyn Bridge>, defaults: BbDefaults, locked: bool) -> Arc<Self> {
         Arc::new(Self {
             bridge,
             defaults,
             locked,
-            token: Token::new(token),
             names: BbTargets::default(),
-            hub: None,
         })
     }
 
@@ -177,22 +108,13 @@ impl BbTools {
             bridge: Arc::clone(&self.bridge),
             defaults: self.defaults.clone(),
             locked: self.locked,
-            token: self.token.clone(),
             names,
-            hub: self.hub.clone(),
         })
     }
 
     #[must_use]
-    pub fn with_hub(self: Arc<Self>, work: Arc<dyn WorkList>) -> Arc<Self> {
-        Arc::new(Self {
-            bridge: Arc::clone(&self.bridge),
-            defaults: self.defaults.clone(),
-            locked: self.locked,
-            token: self.token.clone(),
-            names: self.names.clone(),
-            hub: Some(work),
-        })
+    pub fn names(&self) -> &BbTargets {
+        &self.names
     }
 
     #[must_use]
@@ -234,10 +156,6 @@ impl BbTools {
         Ok(())
     }
 
-    pub fn router(self: Arc<Self>) -> Router {
-        Router::new().route("/mcp", post(handle)).with_state(self)
-    }
-
     async fn plugin(&self, method: &str, params: Value) -> Result<Value, String> {
         let answer = self
             .bridge
@@ -254,59 +172,6 @@ impl BbTools {
                     .unwrap_or("bb refused the request")
             ))
         }
-    }
-
-    pub async fn call_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
-        if let Some(hub) = &self.hub {
-            return self.call_hub(hub.as_ref(), name, args).await;
-        }
-        if name != "bb_threads" {
-            return work_tools::call(self, name, args).await;
-        }
-        let query = list_query(args);
-        let mut params = json!({ "limit": query.limit });
-        if let Some(hours) = query.recent_hours {
-            params["recentHours"] = json!(hours);
-        }
-        self.plugin("status", params).await
-    }
-
-    async fn call_hub(
-        &self,
-        hub: &dyn WorkList,
-        name: &str,
-        args: &Value,
-    ) -> Result<Value, String> {
-        match name {
-            "bb_threads" => {
-                let listed = hub.list(list_query(args)).await;
-                return listed.map_err(|error| error.message);
-            }
-            "bb_thread_start" => {}
-            _ => return work_tools::call(hub, name, args).await,
-        }
-        let spoken = argument(args, "project").ok_or("project is required")?;
-        let targets = hub.targets().await.map_err(|error| error.message)?;
-        let live: Vec<Project<'_>> = targets
-            .iter()
-            .map(|target| Project {
-                id: &target.id,
-                name: &target.name,
-            })
-            .collect();
-        let (index, _) = self
-            .names
-            .project(&live, spoken)
-            .map_err(|refusal| unavailable(spoken, &refusal))?;
-        let task = argument(args, "prompt").ok_or("prompt is required")?;
-        let prompt = self
-            .names
-            .worker_prompt(task)
-            .map_err(|_| "prompt is too long")?;
-        let mut args = args.clone();
-        args["project"] = json!(targets[index].id);
-        args["prompt"] = json!(prompt);
-        work_tools::call(hub, name, &args).await
     }
 
     async fn thread(&self, id: &str) -> Result<Value, String> {
@@ -483,7 +348,7 @@ impl BbTools {
     }
 }
 
-fn unavailable(spoken: &str, refusal: &Refusal) -> String {
+pub fn unavailable(spoken: &str, refusal: &Refusal) -> String {
     let reason = if refusal.ambiguous {
         "matches several projects"
     } else {
@@ -495,8 +360,20 @@ fn unavailable(spoken: &str, refusal: &Refusal) -> String {
     )
 }
 
-fn refused(message: String) -> WorkError {
-    WorkError::new("refused", message)
+fn code_of(message: &str) -> &str {
+    let is_code = |code: &&str| {
+        code.contains('_') && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    };
+    message
+        .split_once(": ")
+        .map(|(code, _)| code)
+        .filter(is_code)
+        .unwrap_or("refused")
+}
+
+fn refused(message: impl Into<String>) -> WorkError {
+    let message = message.into();
+    WorkError::new(code_of(&message), message.as_str())
 }
 
 fn string(value: &Value) -> String {
@@ -512,6 +389,7 @@ impl AgentWork for BbTools {
                 .map(|row| agent_work::Target {
                     id: string(&row["projectId"]),
                     name: string(&row["name"]),
+                    ..agent_work::Target::default()
                 })
                 .collect())
         })
@@ -554,7 +432,7 @@ impl AgentWork for BbTools {
     fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
         Box::pin(async move {
             if request.text.len() > MAX_PROMPT_BYTES {
-                return Err(refused("text is too long".to_owned()));
+                return Err(refused("text is too long"));
             }
             let detail = Self::send(self, &request.id, &request.text, &request.idempotency_key)
                 .await
@@ -571,6 +449,18 @@ impl AgentWork for BbTools {
             self.plugin("stop", json!({ "threadId": id }))
                 .await
                 .map_err(refused)
+        })
+    }
+}
+
+impl WorkList for BbTools {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
+        Box::pin(async move {
+            let mut params = json!({ "limit": query.limit });
+            if let Some(hours) = query.recent_hours {
+                params["recentHours"] = json!(hours);
+            }
+            self.plugin("status", params).await.map_err(refused)
         })
     }
 }
@@ -754,145 +644,4 @@ pub fn choose(
         model: model["model"].as_str().unwrap_or_default().to_owned(),
         reasoning,
     })
-}
-
-#[must_use]
-pub fn tool_list(locked: bool) -> Value {
-    let thread = json!({ "type": "string", "description": "bb thread id" });
-    let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
-        json!({
-            "name": name,
-            "description": description,
-            "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-        })
-    };
-    json!([
-        tool(
-            "bb_threads",
-            "List bb threads of the profiles this instance may use.",
-            json!({
-                "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-                "recent_hours": { "type": "integer", "minimum": 1, "maximum": 168 },
-            }),
-            &[]
-        ),
-        start_tool(locked),
-        tool(
-            "bb_thread_status",
-            "Status of one bb thread.",
-            json!({ "thread_id": thread }),
-            &["thread_id"]
-        ),
-        tool(
-            "bb_thread_send",
-            "Send a message to a bb thread started by this instance.",
-            json!({
-                "thread_id": thread,
-                "text": { "type": "string" },
-            }),
-            &["thread_id", "text"]
-        ),
-        tool(
-            "bb_thread_result",
-            "Result of the latest turn after a sequence cursor.",
-            json!({
-                "thread_id": thread,
-                "after_seq": { "type": "integer", "minimum": 0 },
-            }),
-            &["thread_id"]
-        ),
-        tool(
-            "bb_thread_stop",
-            "Stop a bb thread started by this instance.",
-            json!({ "thread_id": thread }),
-            &["thread_id"]
-        ),
-    ])
-}
-
-fn start_tool(locked: bool) -> Value {
-    let mut properties = json!({
-        "prompt": { "type": "string" },
-        "title": { "type": "string" },
-    });
-    let description = if locked {
-        "Start a visible bb thread. Call only after the owner explicitly confirmed this exact start in a previous turn. Project, provider, model, reasoning level and machine are locked by the instance config: omit them; a different value is rejected."
-    } else {
-        properties["project"] = json!({ "type": "string", "description": "project name as the owner said it, or a project id" });
-        properties["machine"] = json!({ "type": "string", "description": "bb machine id or name" });
-        for (key, description) in [
-            ("provider", "omit unless the owner named an agent"),
-            (
-                "model",
-                "agent or model as the owner said it; omit for the default",
-            ),
-            (
-                "reasoning_level",
-                "effort as the owner said it; omit for the default",
-            ),
-        ] {
-            properties[key] = json!({ "type": "string", "description": description });
-        }
-        "Start a visible bb thread in a project; the default project comes from the workspace. Call only after the owner explicitly confirmed this exact start in a previous turn."
-    };
-    json!({
-        "name": "bb_thread_start",
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "required": ["prompt"], "additionalProperties": false },
-    })
-}
-
-pub fn authorized(headers: &HeaderMap, token: &Token) -> bool {
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|given| token.ct_eq(given))
-}
-
-async fn handle(
-    State(tools): State<Arc<BbTools>>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    if !authorized(&headers, &tools.token) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-        return rpc_error(&Value::Null, -32700, "parse error");
-    };
-    let id = request["id"].clone();
-    if id.is_null() {
-        return StatusCode::ACCEPTED.into_response();
-    }
-    let result = match request["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "agent-host-bb", "version": env!("CARGO_PKG_VERSION") },
-        }),
-        "ping" => json!({}),
-        "tools/list" => json!({ "tools": tool_list(tools.locked) }),
-        "tools/call" => {
-            let name = request["params"]["name"].as_str().unwrap_or_default();
-            let args = &request["params"]["arguments"];
-            match tools.call_tool(name, args).await {
-                Ok(value) => json!({
-                    "content": [{ "type": "text", "text": value.to_string() }],
-                    "isError": false,
-                }),
-                Err(error) => json!({
-                    "content": [{ "type": "text", "text": error }],
-                    "isError": true,
-                }),
-            }
-        }
-        _ => return rpc_error(&id, -32601, "method not found"),
-    };
-    axum::Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
-}
-
-pub fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
-    axum::Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
-        .into_response()
 }

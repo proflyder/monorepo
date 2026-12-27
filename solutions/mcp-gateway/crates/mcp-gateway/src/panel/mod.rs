@@ -4,6 +4,7 @@ pub mod model;
 
 use std::sync::Arc;
 
+use agent_work::{ListWork, WorkList};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
@@ -11,7 +12,7 @@ use axum::http::{Response, StatusCode, header};
 use axum::routing::get;
 use serde::Serialize;
 
-use crate::bb::{BbApi, PROFILE_PERSONAL, StatusQuery, Thread};
+use crate::bb::Thread;
 use crate::domain::state::AgentMode;
 
 use catalog::{CatalogApi, Skills, Toolsets};
@@ -19,7 +20,7 @@ use history::{Health, HistoryApi};
 use model::{Agent, Agents, Channel, MessageRow, Reports, SessionPage, Voice};
 
 pub struct Sources {
-    pub bb: Option<Arc<dyn BbApi>>,
+    pub agents: Option<Arc<dyn WorkList>>,
     pub history: Option<Arc<dyn HistoryApi>>,
     pub catalog: Option<Arc<dyn CatalogApi>>,
     pub mode: Arc<AgentMode>,
@@ -36,25 +37,23 @@ impl Panel {
     }
 
     pub async fn agents(&self) -> Agents {
-        let Some(bb) = self.sources.bb.as_ref().filter(|bb| bb.configured()) else {
+        let Some(work) = &self.sources.agents else {
             return Agents {
                 available: false,
                 agents: Vec::new(),
             };
         };
-        let query = StatusQuery::personal(model::AGENT_LIMIT).recent(model::RECENT_AGENT_HOURS);
-        match bb.status(query).await {
-            Ok(status) => Agents {
+        let query = ListWork {
+            limit: model::AGENT_LIMIT,
+            recent_hours: Some(model::RECENT_AGENT_HOURS),
+        };
+        match crate::agents::threads(work.as_ref(), query).await {
+            Ok(threads) => Agents {
                 available: true,
-                agents: status
-                    .threads
-                    .into_iter()
-                    .filter(|thread| thread.profile == PROFILE_PERSONAL)
-                    .map(agent)
-                    .collect(),
+                agents: threads.into_iter().map(agent).collect(),
             },
             Err(error) => {
-                tracing::warn!(%error, "assistant panel: agent status failed");
+                tracing::warn!(code = error.code, "assistant panel: agent status failed");
                 Agents {
                     available: false,
                     agents: Vec::new(),

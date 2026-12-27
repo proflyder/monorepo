@@ -15,6 +15,9 @@ bb:
     provider: claude-code
     model: claude-opus-5-6
     reasoning_level: low
+agents:
+  backend: bb
+  hub_state_dir: /data/hub
 bb_spawn:
   targets_file: bb-targets.yaml
 tool_hints:
@@ -61,7 +64,7 @@ mcp_servers:
   infra:
     url: http://mcp-gateway.home-assistant.svc.cluster.local:8080/mcp
     token_env: INFRA_MCP_TOKEN
-    description: infrastructure, time, phones and bb agents
+    description: infrastructure, time, phones and coding agents
 toolsets:
   home: ["mcp__home__*"]
   music: ["mcp__music__*"]
@@ -103,8 +106,12 @@ toolsets:
     - mcp__infra__currency_latest
     - mcp__infra__currency_history
     - mcp__infra__currency_check
-  bb-threads: ["mcp__bb__*"]
-  bb:
+  agent-threads: ["mcp__agents__*", "mcp__bb__*"]
+  agent-cards:
+    - mcp__infra__agent_status
+    - mcp__infra__agent_prepare_spawn
+    - mcp__infra__agent_confirm
+    - mcp__infra__agent_cancel
     - mcp__infra__bb_status
     - mcp__infra__bb_prepare_spawn
     - mcp__infra__bb_confirm
@@ -112,7 +119,7 @@ toolsets:
 channels:
   voice:
     prompt_file: prompts/voice.md
-    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, agent-threads]
     deny_tools: &home_time_writers
       - mcp__home__StationAlarm*
       - mcp__home__StationTimer*
@@ -126,14 +133,14 @@ channels:
       effort: low
   telegram:
     prompt_file: prompts/telegram.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, bb, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, agent-cards, agent-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
     quote_context: true
   app:
     prompt_file: prompts/app.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, bb, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, agent-cards, agent-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm

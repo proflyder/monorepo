@@ -19,11 +19,11 @@ Prometheus; `infra_alert(ref)` — алерт по отпечатку или и�
 сообщении (ответ — до перезапуска), иначе `infra_cancel()`.
 TTL 90 с. Вопрос — последним, со знаком «?»: после ничего.
 
-Агенты bb — личный профиль. Голосом — вопрос «Да?», затем
-`bb_thread_start` в следующем ходе. В приложении и Telegram:
-`bb_status` — треды; `bb_prepare_spawn(project, model?, effort?, task)` —
+Агенты — личный профиль. Голосом — вопрос «Да?», затем
+`agent_thread_start` в следующем ходе. В приложении и Telegram:
+`agent_status` — треды; `agent_prepare_spawn(project, model?, effort?, task)` —
 вопрос на подтверждение; project — дословно, алиасы знает шлюз;
-`bb_confirm()` — после «подтверди»; `bb_cancel()` — отмена. Рабочих
+`agent_confirm()` — после «подтверди»; `agent_cancel()` — отмена. Рабочих
 проектов нет: на «по работе» — переключить профиль.
 
 Время — только инструменты `infra`: `time_now` → `alarm_set` / `timer_set` /

@@ -128,7 +128,7 @@ overwrites the credentials in place; no logout needed. A warm CLI process may
 keep the old session until it idles; `/new` in Telegram starts a new process
 right away.
 
-## Workspace and bb threads (`work`)
+## Workspace and agent threads (`work`)
 
 The `work` instance's content (instructions, MCP servers, tool policy, prompts,
 skills, egress domains, default bb project) is not in this repository: it
@@ -145,7 +145,7 @@ overlay contract: [`solutions/agent-host/README.md`](../../../../solutions/agent
 The clone is `/data/workspace` on the PVC. git goes direct (NetworkPolicy
 opens public 443), the CLI goes through the egress proxy, which passes MCP
 domains from the overlay's `egress_hosts`. SSH to CT 103 is a separate
-NetworkPolicy rule `${BB_CT_IP}/32:22` on both instances. The built-in MCP `bb`
+NetworkPolicy rule `${BB_CT_IP}/32:22` on both instances. The built-in MCP `agents`
 listens on `127.0.0.1:8650`; the CLI bypasses the proxy for it (`NO_PROXY`).
 
 A changed overlay is applied by restarting the process when no turns are
@@ -183,6 +183,28 @@ active (container restart; PVC and CLI login stay). State:
 4. Merge. Without the step 2 secrets the `ExternalSecret` is not ready and the
    instance's Flux Kustomization fails its health check.
 
+## Agent hub
+
+Off by default: `agents.backend: bb` in both `agent.yaml`. The channel key and the
+address of the node go to `/data/hub` on the PVC. Both instances may already
+reach the client port of the relay: `${NODE_LAN_IP}:${HUB_CLIENT_NODE_PORT}`, the
+address in the invite, and the relay pods on 7444, because the policy may see the
+address after the Service translated it. The ingress policy
+of the relay admits exactly these two pods to 7444.
+Steps:
+[switch to the hub and back](../../../../solutions/agent-host/README.md#switch-to-the-hub-and-back).
+
+The toolset of `work` keeps the name `bb-threads`: the private workspace overlay
+refers to it.
+
+Flux applies the config from `develop` before the image automation brings the new
+image, and the gateway and the assistants do not update together. agent-host
+restarts on a changed config, so for some minutes the old image runs with the new
+config or meets a gateway of the other version. The toolsets therefore list the
+old tool names (`mcp__bb__*`, `mcp__infra__bb_*`) next to the new ones; remove them
+together with bb. The gateway groups keep the names `bb.read` and `bb.act`
+because an unknown group stops the gateway at start.
+
 ## Full access inside the pod
 
 Both instances run with `guarantees.full_access: true`: `personal` with
@@ -219,17 +241,17 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
 - Network: API ingress from mcp-gateway and the node (voice-proxy runs in
   hostNetwork); egress to HAOS `:8123/:8095`, mcp-gateway `:8080`, public 443
   through the egress proxy.
-- bb threads: the built-in MCP `bb` (toolset `bb-threads` on channels `voice`,
+- Agent threads: the built-in MCP `agents` (toolset `agent-threads` on channels `voice`,
   `app` and `telegram`) with client `agent-host-personal`; the plugin allows
   only profile `personal`, so work projects stay out of reach. Voice follows
   two turns. The first turn uses no tools: the assistant only asks. After a
-  spoken "да" ("yes") it calls `bb_thread_start` with the project as heard and
+  spoken "да" ("yes") it calls `agent_thread_start` with the project as heard and
   the owner's task; an unclear answer is asked again once. Defaults (Opus, low
   effort) are in `bb.defaults`. Names and the rules every worker gets
   (`prompt_rules`) come from
   [`bb-targets.yaml`](../mcp-gateway/manifests/bb-targets.yaml), which the
   overlay ships from the gateway directory so both services share one file.
-  Threads are deleted in bb, not by voice.
+  Voice cannot delete a thread.
 - Skills are inlined into the prompt and `tool_hints` lists the callable MCP
   tools. When a Home Assistant script becomes part of a common request, add it
   to `tool_hints.servers.home`; unlisted ones still work, one step slower.

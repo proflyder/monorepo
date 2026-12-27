@@ -12,8 +12,8 @@ MCP client (agent-host, IDE, agent)          voice proxy
    mcp-gateway ── infra.read   → Prometheus / Alertmanager / Loki / Kubernetes REST
         │      ── infra.fix    → rollout restart (the only mutation)
         │      ── infra.report → Telegram Bot API (fixed recipient)
-        │      ── bb.read      → bb home-dispatcher: thread status (personal profile)
-        │      ── bb.act       → bb home-dispatcher: prepare/confirm/cancel spawn
+        │      ── bb.read  → agent threads: status (personal profile)
+        │      ── bb.act   → agent threads: prepare/confirm/cancel a start
         │      ── /v1/voice/*  → speech routing: assistant or agent
         ▼
   /healthz  /readyz  /metrics
@@ -111,10 +111,10 @@ the file holds a list); the model cannot choose it.
 
 | Tool | What it does |
 |---|---|
-| `bb_status()` | Short summary of running threads, only profile `personal`; work threads never reach `speech` or `details`. |
-| `bb_prepare_spawn(project, model?, effort?, task)` | Resolves the project **only among `personal` targets** in the `bb-targets.yaml` allowlist. Provider defaults to `claude-code`; model and reasoning level come from and are checked against the live plugin answer. Calls `validate_spawn`, stores one pending (90 s, key `bb.spawn`, separate from restart) and ends with the confirmation question so the speaker keeps listening. |
-| `bb_confirm()` | Takes the pending, calls `spawn` with the stored `idempotencyKey`, then turns agent mode on for the new thread. |
-| `bb_cancel()` | Drops the pending. |
+| `agent_status()` | Short summary of running threads, only profile `personal`; work threads never reach `speech` or `details`. |
+| `agent_prepare_spawn(project, model?, effort?, task)` | Resolves the project **only among `personal` targets** in the `bb-targets.yaml` allowlist. Provider defaults to `claude-code`; model and reasoning level come from and are checked against the live plugin answer. Calls `validate_spawn`, stores one pending (90 s, key `agents.spawn`, separate from restart) and ends with the confirmation question so the speaker keeps listening. |
+| `agent_confirm()` | Takes the pending, calls `spawn` with the stored `idempotencyKey`, then turns agent mode on for the new thread. |
+| `agent_cancel()` | Drops the pending. |
 
 Plugin answers are decoded against
 `../bb-home-dispatcher/contract/answers.json`, which the plugin's own tests
@@ -150,13 +150,14 @@ prompt_rules: |
 (for a name that must not appear in the repository); aliases are spoken names
 (Russian here). Case endings and close misspellings match too; an ambiguous
 name is refused, and the refusal lists the personal projects. `model` and
-`effort` also accept the aliases from `agents` and `efforts`. The matcher is
+`effort` also accept the aliases from `agents` and `efforts`. `hub_target` is the alias
+of the project on a hub node. The matcher is
 `packages/rust/bb-targets`, shared with agent-host, which reads the same file. Empty `model` means the first allowed model, empty `effort` the
 model's default level; explicit values are still checked against the plugin's
 lists before any pending is stored. `title_prefix` ("Voice") prefixes the
-thread title. `prompt_rules` is appended to the task sent to bb; the
+thread title. `prompt_rules` is appended to the task; the
 confirmation question and the thread title show only the task. agent-host
-appends the same text in `bb_thread_start`.
+appends the same text in `agent_thread_start`.
 
 ### `time` (alarms, timers, reminders)
 
@@ -238,15 +239,17 @@ Only for the voice proxy in the same namespace.
 | `POST /v1/voice/result {threadId, afterSeq, waitSeconds}` | Long-poll `turn_result` (at most 25 s): `{status, speech}` or `{status:"running"}`. |
 | `GET /v1/voice/state` | `{agentMode, threadId?}` for debugging. |
 
-Voice and `bb_confirm` start and follow agents through the trait `AgentWork`
-(`../agent-host/crates/agent-work`), implemented for bb in `src/bb_work.rs`;
-`Deps::agent_work` chooses the implementation. `MCP_AGENT_WORK` is `bb` (default)
-or `hub`. With `hub`, `bb_prepare_spawn` also asks the hub for its projects and
-refuses a model or effort, while `bb_status` and the panel still show bb threads.
-The steps before `hub` are the ones in the
-[agent-host README](../agent-host/README.md); here the command is
-`mcp-gateway hub-enrol` and the directory is `MCP_HUB_STATE_DIR`
-(`/var/lib/mcp-gateway/hub`).
+The agent tools, voice and the app panel start and follow agents through
+`AgentWork` and `WorkList` (`../agent-host/crates/agent-work`).
+`MCP_AGENT_WORK=bb` (default) uses the SSH bridge, `src/bb_work.rs`.
+`MCP_AGENT_WORK=assistant` sends each call to `POST /api/agents/call` of the
+assistant marked `agents: true`, with the API key the gateway already holds
+(`src/agents.rs`). That assistant decides whether bb or the agent hub runs the
+agent. The gateway therefore needs no enrolment, no channel key and no route to
+the relay, and the owner grants access to one client. If the assistant is down,
+agent calls fail; nothing falls back to bb. A model or effort is checked against
+the list of the target before the pending start is stored. Steps for the switch:
+[agent-host README](../agent-host/README.md#switch-to-the-hub-and-back).
 
 Utterance routes, in order:
 
@@ -399,7 +402,7 @@ source error gives `available=false`, never `5xx`.
 
 | Route | Source |
 |---|---|
-| `GET /v1/assistant/agents` | bb dispatcher `status` `{limit: 60, profile: "personal", recentHours: 24}` |
+| `GET /v1/assistant/agents` | agent threads of the last 24 hours, at most 60, from the chosen backend |
 | `GET /v1/assistant/reports` | instance sessions (`source=telegram`, `api_server`) whose turn called `infra_report` or used the `report` skill |
 | `GET /v1/assistant/voice` | instance `/v1/health` and voice sessions (`api-…`) |
 | `GET /v1/assistant/toolsets` | instance `/v1/toolsets` |
@@ -421,7 +424,7 @@ Not there, and why:
 ### Instances (`/v1/instances`)
 
 `MCP_ASSISTANTS_FILE` lists `default` and `instances.<id>` with `title`,
-required `url` + `token_file`, and `agents` (show bb threads in the panel).
+required `url` + `token_file`, and `agents` (show agent threads in the panel, and serve them when `MCP_AGENT_WORK=assistant`).
 An instance with an unreadable key is skipped with a warning.
 `GET /v1/instances` returns only the instances the token may use.
 `/v1/chat/*` and `/v1/assistant/*` pick the instance by

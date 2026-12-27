@@ -1,14 +1,19 @@
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_work::{ListWork, Sent, Started, Target, WorkResult, WorkState, WorkStatus};
+use agent_work::{
+    AgentChoice, AgentOption, ListWork, Sent, StartWork, Started, Target, WorkResult, WorkState,
+    WorkStatus,
+};
 use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::task_response::Response;
 use hub_protocol::channel::{
-    DenyCode, ListTasks, SendToTask, StartTask, TaskRequest, TaskResponse, TaskResult, TaskState,
-    TaskStatus,
+    self, DenyCode, ListTasks, SendToTask, StartTask, TaskRequest, TaskResponse, TaskResult,
+    TaskState, TaskStatus,
 };
 use hub_protocol::contract::{
     MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS, MAX_TASK_TEXT_BYTES,
+    MAX_TASK_TITLE_CHARS,
 };
 use serde_json::{Value, json};
 
@@ -23,14 +28,54 @@ pub fn request(request: impl Into<Request>) -> TaskRequest {
     }
 }
 
-pub fn start(alias: String, text: String, key: String) -> Result<TaskRequest, Failure> {
-    check_text(&text, &key)?;
+pub fn start(work: StartWork) -> Result<TaskRequest, Failure> {
+    check_text(&work.text, &work.idempotency_key)?;
+    let title = work.title.unwrap_or_default();
     Ok(request(StartTask {
-        alias,
-        text,
-        idempotency_key: key,
+        alias: work.target.ok_or(Failure::TargetNeeded)?,
+        text: work.text,
+        idempotency_key: work.idempotency_key,
+        title: title.chars().take(MAX_TASK_TITLE_CHARS).collect(),
+        agent: chosen(work.agent).into(),
         ..StartTask::default()
     }))
+}
+
+fn chosen(agent: AgentChoice) -> Option<channel::AgentChoice> {
+    (agent != AgentChoice::default()).then(|| channel::AgentChoice {
+        provider: agent.provider.unwrap_or_default(),
+        model: agent.model.unwrap_or_default(),
+        effort: agent.effort.unwrap_or_default(),
+        ..channel::AgentChoice::default()
+    })
+}
+
+pub fn check_choice(targets: &[Target], start: &StartWork) -> Result<(), Failure> {
+    let alias = start.target.as_deref().ok_or(Failure::TargetNeeded)?;
+    let target = targets
+        .iter()
+        .find(|target| target.id == alias)
+        .ok_or(Failure::TargetUnknown)?;
+    if target.agents.is_empty() {
+        return Err(Failure::AgentChosenByNode);
+    }
+    let agent = &start.agent;
+    let fits = |given: &Option<String>, offered: &String| {
+        given.as_ref().is_none_or(|given| given == offered)
+    };
+    let offered = target.agents.iter().any(|option| {
+        fits(&agent.provider, &option.provider)
+            && fits(&agent.model, &option.model)
+            && agent
+                .effort
+                .as_ref()
+                .is_none_or(|effort| option.efforts.contains(effort))
+    });
+    if offered && agent.machine.is_none() {
+        Ok(())
+    } else {
+        Err(Failure::AgentNotAllowed)
+    }
 }
 
 pub fn send(id: &str, text: String, key: String) -> Result<TaskRequest, Failure> {
@@ -89,13 +134,26 @@ pub fn targets(response: Response) -> Result<Vec<Target>, Failure> {
     let Response::Targets(list) = response else {
         return Err(Failure::Protocol);
     };
-    if list.aliases.len() > MAX_LIST_ENTRIES {
+    if list.aliases.len().max(list.targets.len()) > MAX_LIST_ENTRIES {
         return Err(Failure::Protocol);
     }
+    let mut offers: HashMap<String, Vec<AgentOption>> = list
+        .targets
+        .into_iter()
+        .map(|target| {
+            let agents = target.agents.into_iter().map(|agent| AgentOption {
+                provider: agent.provider,
+                model: agent.model,
+                efforts: agent.efforts,
+            });
+            (target.alias, agents.collect())
+        })
+        .collect();
     Ok(list
         .aliases
         .into_iter()
         .map(|alias| Target {
+            agents: offers.remove(&alias).unwrap_or_default(),
             id: alias.clone(),
             name: alias,
         })

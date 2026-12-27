@@ -27,6 +27,8 @@ pub struct Overlay {
     #[serde(default)]
     pub bb: Option<BbDefaults>,
     #[serde(default)]
+    pub agents: OverlayAgents,
+    #[serde(default)]
     pub watches: Vec<crate::watch::WatchConfig>,
     #[serde(default)]
     pub write_tools: crate::writes::WriteTools,
@@ -34,6 +36,13 @@ pub struct Overlay {
     pub tracks: Option<crate::tracks::OverlayTracks>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayAgents {
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -269,6 +278,9 @@ pub fn merge(
             }
         }
     }
+    if overlay.agents.target.is_some() {
+        config.agents.target.clone_from(&overlay.agents.target);
+    }
     config.watches.extend(overlay.watches.iter().cloned());
     config.write_tools.merge(&overlay.write_tools);
     if let Some(extra) = &overlay.tracks {
@@ -287,7 +299,7 @@ pub fn merge(
     crate::watch::install_channels(&mut config)?;
     crate::tracks::install_channels(&mut config)?;
     config.validate().map_err(|error| error.to_string())?;
-    if let Some(problem) = config.bb_lock_problem() {
+    if let Some(problem) = config.lock_problem() {
         return Err(problem);
     }
     Ok(config)

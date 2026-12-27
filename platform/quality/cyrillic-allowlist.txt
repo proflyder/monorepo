@@ -12,6 +12,7 @@ docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken
 docs/audit/STA4.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering
 packages/rust/bb-targets/src/lib.rs  Russian voice grammar: case endings, aliases and tests over them
+packages/rust/bb-targets/src/offer.rs  Russian voice grammar: case endings, aliases and tests over them
 packages/rust/bb-targets/src/spoken.rs  Russian voice grammar: case endings, aliases and tests over them
 packages/rust/home-app-auth/README.md  doc quoting the legacy token name, glossed in English
 packages/rust/home-app-auth/src/lib.rs  access module names shown to the Russian user
@@ -24,6 +25,8 @@ packages/rust/home-chat/src/testdata/contract/page.json  chat contract fixtures 
 packages/rust/home-chat/src/testdata/contract/send.json  chat contract fixtures with Russian content
 packages/rust/home-chat/src/testdata/contract/voice.json  chat contract fixtures with Russian content
 packages/rust/home-chat/src/tests.rs  tests over Russian chat/markdown rendering
+solutions/agent-host/crates/agent-host/src/agents.rs  refusals shown to the Russian user
+solutions/agent-host/crates/agent-work-hub/src/failure.rs  refusals shown to the Russian user
 solutions/mcp-gateway/crates/home-clients/src/alertmanager.rs  tests with Russian alert summaries
 packages/rust/home-ha/src/lib.rs  HA entity names and spoken confirmation in Russian
 packages/rust/home-proto/src/scheduler.rs  test with a multibyte Cyrillic string
@@ -383,9 +386,9 @@ solutions/mcp-gateway/testdata/contract/server/mcp_tools_list.json  contract fix
 solutions/mcp-gateway/testdata/contract/tools/mcp_resource_read_catalog.json  contract fixtures with Russian assistant/voice text
 solutions/mcp-gateway/testdata/contract/tools/mcp_tools_list_all.json  contract fixtures with Russian assistant/voice text
 solutions/mcp-gateway/testdata/contract/tools/mcp_tools_list_read.json  contract fixtures with Russian assistant/voice text
-solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_confirm_cancel.json  contract fixtures with Russian assistant/voice text
-solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_prepare_spawn.json  contract fixtures with Russian assistant/voice text
-solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_status.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_agent_confirm_cancel.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_agent_prepare_spawn.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_agent_status.json  contract fixtures with Russian assistant/voice text
 solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_alert.json  contract fixtures with Russian assistant/voice text
 solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_cancel.json  contract fixtures with Russian assistant/voice text
 solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_confirm.json  contract fixtures with Russian assistant/voice text

@@ -1,5 +1,5 @@
 {
-  "checksum": "310cb99c0e4ff89dc53d37c9f53e387b9741b15b973403243140a3f983b3ae1e",
+  "checksum": "f84f7929459243148be5a9dd7678efbe6eb11e0373d305a847afa8e0140a9b05",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -741,6 +741,10 @@
     "agent-work 0.1.0": {
       "common_attrs": {
         "deps": [
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
           {
             "id": "serde_json 1.0.154",
             "target": "serde_json"
@@ -18893,6 +18897,10 @@
             {
               "id": "hex 0.4.3",
               "target": "hex"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
             },
             {
               "id": "tempfile 3.27.0",

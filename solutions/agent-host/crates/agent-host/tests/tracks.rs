@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agent_host::config::Backend;
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
 use agent_host::runner::BoxFuture;
@@ -12,6 +13,10 @@ use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDeli
 use agent_host::tracks::{self, ReplyState, Track, TrackReply, TrackStatus, TrackStore, Tracks};
 use agent_host::watch::{self, Card, Delivery, Pressed, Watches};
 use agent_host::{InstanceConfig, Runner};
+use agent_work::{
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, WorkError, WorkFuture, WorkList,
+    WorkResult, WorkState, WorkStatus,
+};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::routing::post;
@@ -1162,13 +1167,13 @@ fn worker_harness(offline: bool) -> (Harness, Arc<WorkerBridge>) {
     let bridge = WorkerBridge::new(offline);
     let bb = harness.host.config.bb.clone().unwrap();
     assert!(bb.locked);
-    let tools = agent_host::bb_tools::BbTools::with_lock(
+    let threads = agent_host::bb_tools::BbTools::with_lock(
         Arc::clone(&bridge) as Arc<dyn agent_host::bb_tools::Bridge>,
         bb.defaults,
         bb.locked,
-        "t".to_owned(),
     );
-    let _first = harness.host.bb.set(tools);
+    let tools = agent_host::agents::Agents::new(threads, "t".to_owned());
+    let _first = harness.host.agents.set(Arc::new(tools));
     (harness, bridge)
 }
 
@@ -1459,6 +1464,332 @@ async fn a_launch_cut_by_a_restart_is_settled_from_bb() {
     }
 }
 
+const HUB_BLOCK: &str = "agents:
+  backend: hub
+  hub_state_dir: hub
+  target: lab
+bb:
+  listen: 127.0.0.1:0
+  address_env: UNUSED_BB_ADDRESS
+  key_file: /dev/null
+  known_hosts_file: /dev/null
+  locked: true
+  worker_compaction: { context_percent: 80 }
+";
+
+#[derive(Default)]
+struct FakeNode {
+    starts: Mutex<Vec<StartWork>>,
+    sends: Mutex<Vec<SendWork>>,
+    stops: Mutex<Vec<String>>,
+    follows: Mutex<Vec<i64>>,
+    refusal: Mutex<Option<&'static str>>,
+    result: Mutex<Option<WorkResult>>,
+}
+
+impl FakeNode {
+    fn refuse(&self, code: Option<&'static str>) {
+        *self.refusal.lock().unwrap() = code;
+    }
+
+    fn answer(&self, state: WorkState, turn: i64, text: &str, truncated: bool) {
+        *self.result.lock().unwrap() = Some(WorkResult {
+            state,
+            cursor: (turn > 0).then_some(turn),
+            spoken: None,
+            text: text.to_owned(),
+            detail: json!({ "truncated": truncated }),
+        });
+    }
+
+    fn give<T: Send + 'static>(&self, answer: T) -> WorkFuture<'_, T> {
+        let refusal = *self.refusal.lock().unwrap();
+        Box::pin(async move {
+            refusal.map_or(Ok(answer), |code| {
+                Err(WorkError::new(code, format!("refused: {code}")))
+            })
+        })
+    }
+}
+
+impl AgentWork for FakeNode {
+    fn targets(&self) -> WorkFuture<'_, Vec<agent_work::Target>> {
+        self.give(Vec::new())
+    }
+
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        self.starts.lock().unwrap().push(request);
+        self.give(Started {
+            id: "task-1".to_owned(),
+            repeated: false,
+            detail: json!({}),
+        })
+    }
+
+    fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
+        self.give(WorkStatus {
+            state: WorkState::Running,
+            detail: json!({}),
+        })
+    }
+
+    fn result<'a>(&'a self, _: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
+        self.follows.lock().unwrap().push(after);
+        let result = self.result.lock().unwrap().clone();
+        self.give(result.unwrap_or(WorkResult {
+            state: WorkState::Running,
+            cursor: None,
+            spoken: None,
+            text: String::new(),
+            detail: json!({}),
+        }))
+    }
+
+    fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
+        self.sends.lock().unwrap().push(request);
+        self.give(Sent {
+            cursor: 1,
+            detail: json!({}),
+        })
+    }
+
+    fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
+        self.stops.lock().unwrap().push(id.to_owned());
+        self.give(json!({}))
+    }
+}
+
+impl WorkList for FakeNode {
+    fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
+        self.give(json!({ "threads": [] }))
+    }
+}
+
+fn hub_harness() -> (Harness, Arc<FakeNode>, Arc<WorkerBridge>) {
+    let harness = Harness::start_with(HUB_BLOCK);
+    let node = Arc::new(FakeNode::default());
+    let bridge = WorkerBridge::new(false);
+    let threads = agent_host::bb_tools::BbTools::with_lock(
+        Arc::clone(&bridge) as Arc<dyn agent_host::bb_tools::Bridge>,
+        agent_host::config::BbDefaults::default(),
+        true,
+    );
+    let config = &harness.host.config.agents;
+    let tools = agent_host::agents::Agents::new(threads, "t".to_owned())
+        .with_hub(Some(node.clone()), config.target.clone())
+        .starting_in(config.backend);
+    let _first = harness.host.agents.set(Arc::new(tools));
+    (harness, node, bridge)
+}
+
+async fn press_card(harness: &Harness, card: &str, action: &str, text: Option<&str>) {
+    agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat))
+        .press(agent_host::cards::Target::Message(card), action, text)
+        .await
+        .unwrap();
+}
+
+fn restarted(harness: &Harness, path: &std::path::Path) -> Arc<Tracks> {
+    Tracks::with_store(
+        Arc::clone(&harness.host),
+        Arc::clone(&harness.chat),
+        TrackStore::open(path).unwrap(),
+        TOKEN.to_owned(),
+        Arc::new(|| 1_800_000_000_000),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_worker_on_the_hub_starts_asks_gets_its_answer_and_stops_without_bb() {
+    let (harness, node, bridge) = hub_harness();
+    let message = started_worker(&harness).await;
+    let starts = node.starts.lock().unwrap().clone();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].target.as_deref(), Some("lab"));
+    assert_eq!(starts[0].agent, agent_work::AgentChoice::default());
+    assert!(starts[0].idempotency_key.starts_with("track-worker-"));
+    assert!(!starts[0].text.contains("bb"), "{}", starts[0].text);
+    assert!(starts[0].text.contains("start every answer"));
+    let note = card_note(&harness.chat, &message).unwrap();
+    assert!(note.contains("task-1 (T3 Code)"), "{note}");
+
+    node.answer(
+        WorkState::Finished,
+        1,
+        "TRACK-ASK: Revert or patch?\nlong",
+        true,
+    );
+    assert_eq!(harness.tracks.watch_workers().await, 1);
+    assert_eq!(only_track(&harness).next_step, "Revert or patch?");
+    let card = latest_card(&harness.chat);
+    press_card(&harness, &card, tracks::WORKER_ANSWER_ACTION, Some("Patch")).await;
+    assert_eq!(node.sends.lock().unwrap()[0].text, "Patch");
+    assert_eq!(harness.tracks.watch_workers().await, 0);
+    assert_eq!(node.follows.lock().unwrap().last(), Some(&1));
+
+    node.answer(WorkState::WaitsForOwner, 0, "", false);
+    harness.tracks.watch_workers().await;
+    assert!(only_track(&harness).next_step.contains("T3 Code"));
+    let card = latest_card(&harness.chat);
+    assert!(!has(
+        &card_ids(&harness.chat, &card),
+        tracks::WORKER_ANSWER_ACTION
+    ));
+    press_card(&harness, &card, tracks::WORKER_STOP_ACTION, None).await;
+    assert_eq!(*node.stops.lock().unwrap(), ["task-1"]);
+    assert!(bridge.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ends_of_a_worker_on_the_hub_are_told_once() {
+    for (state, text, truncated, refusal, words) in [
+        (
+            WorkState::Other("stopped".into()),
+            "",
+            false,
+            None,
+            "остановлен на узле",
+        ),
+        (
+            WorkState::Finished,
+            "a long report",
+            true,
+            None,
+            "отчёт обрезан",
+        ),
+        (
+            WorkState::Running,
+            "",
+            false,
+            Some("no_grant"),
+            "больше не слежу",
+        ),
+        (WorkState::Failed, "", false, None, "ошибка"),
+    ] {
+        let (harness, node, _) = hub_harness();
+        started_worker(&harness).await;
+        node.answer(state, 1, text, truncated);
+        node.refuse(refusal);
+        assert_eq!(harness.tracks.watch_workers().await, 1, "{words}");
+        let track = only_track(&harness);
+        assert!(track.next_step.contains(words), "{}", track.next_step);
+        assert_eq!(track.status, TrackStatus::WaitingMe);
+        assert!(harness.tracks.store.active_worker(&track.id).is_none());
+        let asked = node.follows.lock().unwrap().len();
+        assert_eq!(harness.tracks.watch_workers().await, 0);
+        assert_eq!(node.follows.lock().unwrap().len(), asked, "{words}");
+    }
+}
+
+#[tokio::test]
+async fn a_launch_without_an_answer_is_repeated_with_the_same_key() {
+    let (harness, node, _) = hub_harness();
+    node.refuse(Some("unavailable"));
+    let message = started_worker(&harness).await;
+    let note = card_note(&harness.chat, &message).unwrap();
+    assert_eq!(note, tracks::text::WORKER_UNSURE_TEXT);
+    assert_eq!(harness.tracks.watch_workers().await, 0);
+    node.refuse(None);
+    assert_eq!(harness.tracks.watch_workers().await, 1);
+    let track = only_track(&harness);
+    let worker = harness.tracks.store.active_worker(&track.id).unwrap();
+    assert_eq!(worker.thread, "task-1");
+    let starts = node.starts.lock().unwrap().clone();
+    assert_eq!(starts.len(), 3);
+    assert!(starts.iter().all(|start| *start == starts[0]));
+}
+
+#[tokio::test]
+async fn a_refused_launch_is_not_repeated() {
+    let (harness, node, _) = hub_harness();
+    node.refuse(Some("no_grant"));
+    let message = started_worker(&harness).await;
+    let note = card_note(&harness.chat, &message).unwrap();
+    assert!(note.contains("refused: no_grant"), "{note}");
+    node.refuse(None);
+    assert_eq!(harness.tracks.watch_workers().await, 0);
+    assert_eq!(node.starts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_interrupted_launch_on_the_hub_is_settled_after_a_restart() {
+    for (sent, refusal, runs) in [
+        (true, None, true),
+        (true, Some("no_grant"), false),
+        (false, None, false),
+    ] {
+        let (harness, node, _) = hub_harness();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracks.db");
+        let store = TrackStore::open(&path).unwrap();
+        let wanted = tracks::Upsert {
+            title: Some("Release blocker".to_owned()),
+            ..tracks::Upsert::default()
+        };
+        let track = store.upsert(wanted, 1).unwrap().track;
+        store.offer_worker(&track.id).unwrap().unwrap();
+        let press = store.claim_worker(&track.id).unwrap().unwrap();
+        let launch = StartWork {
+            target: Some("lab".to_owned()),
+            text: "fix".to_owned(),
+            idempotency_key: format!("track-worker-{press}"),
+            ..StartWork::default()
+        };
+        store
+            .note_launch(&press, Backend::Hub, sent.then_some(&launch))
+            .unwrap();
+        drop(store);
+        node.refuse(refusal);
+        let tracks = restarted(&harness, &path);
+        assert_eq!(tracks.watch_workers().await, 1);
+        assert_eq!(tracks.store.active_worker(&track.id).is_some(), runs);
+        let expected: &[StartWork] = if sent {
+            std::slice::from_ref(&launch)
+        } else {
+            &[]
+        };
+        assert_eq!(*node.starts.lock().unwrap(), expected);
+        node.refuse(None);
+        tracks.watch_workers().await;
+        assert_eq!(node.starts.lock().unwrap().len(), expected.len());
+    }
+}
+
+#[tokio::test]
+async fn a_worker_started_in_bb_is_followed_and_stopped_in_bb_after_the_switch() {
+    let (harness, node, bridge) = hub_harness();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tracks.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "CREATE TABLE track_workers (
+            press TEXT PRIMARY KEY, track TEXT NOT NULL, state TEXT NOT NULL, thread TEXT,
+            cursor INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO track_workers VALUES ('p1', 't1', 'running', 'thr_w1', 3, 3);",
+    )
+    .unwrap();
+    drop(old);
+    let tracks = restarted(&harness, &path);
+    let wanted = tracks::Upsert {
+        title: Some("Release blocker".to_owned()),
+        ..tracks::Upsert::default()
+    };
+    let track = tracks.store.upsert(wanted, 1).unwrap().track;
+    assert_eq!(track.id, "t1");
+    assert_eq!(
+        tracks.store.active_worker("t1").unwrap().backend,
+        Backend::Bb
+    );
+    bridge.set_result(json!({ "status": "idle", "completedSeq": 9, "tail": "TRACK-ASK: Which?" }));
+    assert_eq!(tracks.watch_workers().await, 1);
+    assert_eq!(bridge.calls("turn_result")[0]["afterSeq"], 3);
+    let next = tracks.store.get("t1").unwrap().next_step;
+    assert_eq!(next, "Which?");
+    assert!(node.follows.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_second_sync_is_refused_and_a_cancelled_one_frees_the_slot() {
     let harness = Harness::start_refreshing();
@@ -1655,7 +1986,7 @@ async fn worker_failures_waits_and_deletions_update_the_track() {
     harness.tracks.watch_workers().await;
     assert_eq!(
         only_track(&harness).next_step,
-        tracks::text::WORKER_BLOCKED_NEXT
+        "Открыть тред воркера в bb и ответить ему"
     );
     bridge.set_result(json!({ "status": "failed", "speech": "Ход прерван." }));
     harness.tracks.watch_workers().await;
@@ -1814,12 +2145,18 @@ fn worker_prompt_appends_the_instance_extension_last() {
         title: "Sample".into(),
         ..Default::default()
     };
-    let plain = tracks::worker_prompt(&track, Some("note"), None, None);
+    let plain = tracks::worker_prompt(&track, Some("note"), Backend::Bb, None, None);
     assert_eq!(
-        tracks::worker_prompt(&track, Some("note"), None, Some("  ")),
+        tracks::worker_prompt(&track, Some("note"), Backend::Bb, None, Some("  ")),
         plain
     );
-    let extended = tracks::worker_prompt(&track, Some("note"), None, Some(" Extra rule. "));
+    let extended = tracks::worker_prompt(
+        &track,
+        Some("note"),
+        Backend::Bb,
+        None,
+        Some(" Extra rule. "),
+    );
     assert_eq!(extended, format!("{plain}\n\nExtra rule."));
 }
 

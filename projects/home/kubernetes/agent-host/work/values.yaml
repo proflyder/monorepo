@@ -38,3 +38,18 @@ networkPolicy:
       ports:
         - {protocol: TCP, port: 10300}
         - {protocol: TCP, port: 10305}
+    - to:
+        - ipBlock:
+            cidr: ${NODE_LAN_IP}/32
+      ports:
+        - protocol: TCP
+          port: ${HUB_CLIENT_NODE_PORT}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agent-hub
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hub-relay
+      ports:
+        - {protocol: TCP, port: 7444}

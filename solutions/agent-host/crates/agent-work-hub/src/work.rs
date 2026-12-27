@@ -22,29 +22,25 @@ use crate::wire;
 const CALL_LIMIT: Duration = Duration::from_secs(35);
 const MAX_CALLS: usize = 4;
 
-pub type Describe = fn(Failure) -> &'static str;
-
 pub struct HubWork<D: RelayDialers = TcpDialers> {
     channels: Channels<D>,
     endpoint: Endpoint,
-    describe: Describe,
     idle: Mutex<Option<Session<StreamOf<D>>>>,
     calls: Semaphore,
 }
 
 impl HubWork {
-    pub fn open(state: &HubState, describe: Describe) -> Result<Self, StateError> {
-        Ok(Self::new(state.channels()?, state.endpoint()?, describe))
+    pub fn open(state: &HubState) -> Result<Self, StateError> {
+        Ok(Self::new(state.channels()?, state.endpoint()?))
     }
 }
 
 impl<D: RelayDialers> HubWork<D> {
     #[must_use]
-    pub fn new(channels: Channels<D>, endpoint: Endpoint, describe: Describe) -> Self {
+    pub fn new(channels: Channels<D>, endpoint: Endpoint) -> Self {
         Self {
             channels,
             endpoint,
-            describe,
             idle: Mutex::new(None),
             calls: Semaphore::new(MAX_CALLS),
         }
@@ -88,16 +84,17 @@ impl<D: RelayDialers> HubWork<D> {
     fn reported<T>(&self, call: &'static str, result: Result<T, Failure>) -> Result<T, WorkError> {
         result.map_err(|failure| {
             tracing::warn!(call, code = failure.code(), "the hub call failed");
-            WorkError::new(failure.code(), (self.describe)(failure))
+            WorkError::new(failure.code(), failure.text())
         })
     }
 
     async fn try_start(&self, start: StartWork) -> Result<Started, Failure> {
-        if start.agent != AgentChoice::default() {
-            return Err(Failure::AgentChosenByNode);
+        let chosen = start.agent != AgentChoice::default();
+        let request = wire::start(start.clone())?;
+        if chosen {
+            let answer = self.call(wire::request(ListTargets::default())).await?;
+            wire::check_choice(&wire::targets(answer)?, &start)?;
         }
-        let alias = start.target.ok_or(Failure::TargetNeeded)?;
-        let request = wire::start(alias, start.text, start.idempotency_key)?;
         wire::started(self.call(request).await?)
     }
 

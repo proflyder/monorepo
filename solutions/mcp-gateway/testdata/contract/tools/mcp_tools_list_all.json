@@ -111,6 +111,79 @@
                   "openWorldHint": false,
                   "readOnlyHint": false
                 },
+                "description": "Drop the pending agent spawn without starting it.",
+                "inputSchema": {
+                  "additionalProperties": false,
+                  "type": "object"
+                },
+                "name": "agent_cancel"
+              },
+              {
+                "annotations": {
+                  "destructiveHint": true,
+                  "openWorldHint": false,
+                  "readOnlyHint": false
+                },
+                "description": "Start the agent prepared by agent_prepare_spawn. Takes no arguments, uses the stored idempotency key, and turns on agent conversation mode for the created thread.",
+                "inputSchema": {
+                  "additionalProperties": false,
+                  "type": "object"
+                },
+                "name": "agent_confirm"
+              },
+              {
+                "annotations": {
+                  "destructiveHint": true,
+                  "openWorldHint": false,
+                  "readOnlyHint": false
+                },
+                "description": "Validate that an agent may be started in one personal project and store exactly one pending spawn for 90 seconds. Project is resolved only among personal targets, by spoken name or alias; provider, model and reasoning level must be allowed by the dispatcher. Nothing is started yet: returns a short Russian confirmation question.",
+                "inputSchema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "effort": {
+                      "description": "optional reasoning level allowed by the dispatcher",
+                      "type": "string"
+                    },
+                    "model": {
+                      "description": "optional model id allowed by the dispatcher",
+                      "type": "string"
+                    },
+                    "project": {
+                      "description": "spoken project name or alias from the personal allowlist",
+                      "type": "string"
+                    },
+                    "task": {
+                      "description": "task text for the agent",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "project",
+                    "task"
+                  ],
+                  "type": "object"
+                },
+                "name": "agent_prepare_spawn"
+              },
+              {
+                "annotations": {
+                  "openWorldHint": false,
+                  "readOnlyHint": true
+                },
+                "description": "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
+                "inputSchema": {
+                  "additionalProperties": false,
+                  "type": "object"
+                },
+                "name": "agent_status"
+              },
+              {
+                "annotations": {
+                  "destructiveHint": true,
+                  "openWorldHint": false,
+                  "readOnlyHint": false
+                },
                 "description": "Выключить будильник, не удаляя его. Нужен id из alarm_list или all=true для явного «выключи все будильники». Не угадывай id по времени: сначала alarm_list. Ответ подтверждает, какой будильник выключен.",
                 "inputSchema": {
                   "additionalProperties": false,
@@ -269,79 +342,6 @@
                   "type": "object"
                 },
                 "name": "alarm_update"
-              },
-              {
-                "annotations": {
-                  "destructiveHint": true,
-                  "openWorldHint": false,
-                  "readOnlyHint": false
-                },
-                "description": "Drop the pending agent spawn without starting it.",
-                "inputSchema": {
-                  "additionalProperties": false,
-                  "type": "object"
-                },
-                "name": "bb_cancel"
-              },
-              {
-                "annotations": {
-                  "destructiveHint": true,
-                  "openWorldHint": false,
-                  "readOnlyHint": false
-                },
-                "description": "Start the agent prepared by bb_prepare_spawn. Takes no arguments, uses the stored idempotency key, and turns on agent conversation mode for the created thread.",
-                "inputSchema": {
-                  "additionalProperties": false,
-                  "type": "object"
-                },
-                "name": "bb_confirm"
-              },
-              {
-                "annotations": {
-                  "destructiveHint": true,
-                  "openWorldHint": false,
-                  "readOnlyHint": false
-                },
-                "description": "Validate that an agent may be started in one personal project and store exactly one pending spawn for 90 seconds. Project is resolved only among personal targets, by spoken name or alias; provider, model and reasoning level must be allowed by the dispatcher. Nothing is started yet: returns a short Russian confirmation question.",
-                "inputSchema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "effort": {
-                      "description": "optional reasoning level allowed by the dispatcher",
-                      "type": "string"
-                    },
-                    "model": {
-                      "description": "optional model id allowed by the dispatcher",
-                      "type": "string"
-                    },
-                    "project": {
-                      "description": "spoken project name or alias from the personal allowlist",
-                      "type": "string"
-                    },
-                    "task": {
-                      "description": "task text for the agent",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "project",
-                    "task"
-                  ],
-                  "type": "object"
-                },
-                "name": "bb_prepare_spawn"
-              },
-              {
-                "annotations": {
-                  "openWorldHint": false,
-                  "readOnlyHint": true
-                },
-                "description": "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
-                "inputSchema": {
-                  "additionalProperties": false,
-                  "type": "object"
-                },
-                "name": "bb_status"
               },
               {
                 "annotations": {

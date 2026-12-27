@@ -1,4 +1,4 @@
-use agent_work::{AgentChoice, AgentWork, SendWork, StartWork};
+use agent_work::{AgentChoice, ListWork, SendWork, StartWork, WorkList};
 use serde_json::Value;
 
 fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -16,10 +16,22 @@ fn new_key() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-pub async fn call(work: &dyn AgentWork, name: &str, args: &Value) -> Result<Value, String> {
+fn list_query(args: &Value) -> ListWork {
+    let within = |key: &str, longest: u32| {
+        let given = args[key].as_u64()?;
+        Some(u32::try_from(given).unwrap_or(longest).clamp(1, longest))
+    };
+    ListWork {
+        limit: within("limit", 100).unwrap_or(20),
+        recent_hours: within("recent_hours", 168),
+    }
+}
+
+pub async fn call(work: &dyn WorkList, name: &str, args: &Value) -> Result<Value, String> {
     let id = || text(args, "thread_id").ok_or_else(|| "thread_id is required".to_owned());
     let answer = match name {
-        "bb_thread_start" => work
+        "agent_threads" => work.list(list_query(args)).await,
+        "agent_thread_start" => work
             .start(StartWork {
                 target: owned(args, "project"),
                 agent: AgentChoice {
@@ -34,8 +46,8 @@ pub async fn call(work: &dyn AgentWork, name: &str, args: &Value) -> Result<Valu
             })
             .await
             .map(|started| started.detail),
-        "bb_thread_status" => work.status(id()?).await.map(|status| status.detail),
-        "bb_thread_send" => work
+        "agent_thread_status" => work.status(id()?).await.map(|status| status.detail),
+        "agent_thread_send" => work
             .send(SendWork {
                 id: id()?.to_owned(),
                 text: owned(args, "text").ok_or("text is required")?,
@@ -43,13 +55,13 @@ pub async fn call(work: &dyn AgentWork, name: &str, args: &Value) -> Result<Valu
             })
             .await
             .map(|sent| sent.detail),
-        "bb_thread_result" => {
+        "agent_thread_result" => {
             let after = args["after_seq"].as_u64().unwrap_or_default();
             work.result(id()?, i64::try_from(after).unwrap_or(i64::MAX))
                 .await
                 .map(|result| result.detail)
         }
-        "bb_thread_stop" => work.stop(id()?).await,
+        "agent_thread_stop" => work.stop(id()?).await,
         other => return Err(format!("unknown tool {other}")),
     };
     answer.map_err(|error| error.message)

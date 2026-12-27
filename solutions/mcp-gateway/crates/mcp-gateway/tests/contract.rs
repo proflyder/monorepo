@@ -749,7 +749,7 @@ fn seed(scenario: &str, world: &World) {
         },
     ];
     match scenario {
-        "tools_call_bb_status" => {
+        "tools_call_agent_status" => {
             *world.bb.status.lock().expect("bb") = StatusResult {
                 threads: vec![
                     Thread {
@@ -773,7 +773,7 @@ fn seed(scenario: &str, world: &World) {
                 ],
             };
         }
-        scenario if scenario.starts_with("tools_call_bb_confirm") => {
+        scenario if scenario.starts_with("tools_call_agent_confirm") => {
             *world.bb.spawn_result.lock().expect("bb") = SpawnResult {
                 thread_id: "thr_new".to_owned(),
                 idempotent: false,
@@ -1081,7 +1081,7 @@ fn mutate(scenario: &str, step: usize, world: &World) {
         "tools_call_infra_confirm" if step == 10 => {
             world.clock.advance(180);
         }
-        "tools_call_bb_status" => match step {
+        "tools_call_agent_status" => match step {
             4 => *world.bb.status.lock().expect("bb") = StatusResult::default(),
             5 => {
                 *world.bb.status_error.lock().expect("bb") =
@@ -1089,7 +1089,7 @@ fn mutate(scenario: &str, step: usize, world: &World) {
             }
             _ => {}
         },
-        "tools_call_bb_prepare_spawn" => match step {
+        "tools_call_agent_prepare_spawn" => match step {
             9 => {
                 *world.bb.validate_error.lock().expect("bb") =
                     Some(BbError::new("thread_limit", "Лимит тредов."));
@@ -1109,7 +1109,7 @@ fn mutate(scenario: &str, step: usize, world: &World) {
 fn contract_groups(scenario: &str) -> Vec<String> {
     match scenario {
         "mcp_tools_list_read" => vec!["infra.read".to_owned()],
-        "mcp_tools_list_bb_read" => vec!["bb.read".to_owned()],
+        "mcp_tools_list_agents_read" => vec!["bb.read".to_owned()],
         "mcp_tools_list_all" => vec![
             "infra.read".to_owned(),
             "infra.fix".to_owned(),
@@ -1119,7 +1119,7 @@ fn contract_groups(scenario: &str) -> Vec<String> {
             "time".to_owned(),
             "phone".to_owned(),
         ],
-        other if other.starts_with("tools_call_bb_") => vec![
+        other if other.starts_with("tools_call_agent_") => vec![
             "infra.read".to_owned(),
             "bb.read".to_owned(),
             "bb.act".to_owned(),
@@ -1170,7 +1170,7 @@ fn build_deps(catalog: Arc<Catalog>, world: &Arc<World>) -> Arc<Deps> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
-        hub_work: None,
+        assistant_work: None,
         currency: None,
     })
 }
@@ -1266,7 +1266,7 @@ fn server_router(_scenario: &str, _worlds: &Worlds) -> Router {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
-        hub_work: None,
+        assistant_work: None,
         currency: None,
     });
     let groups: Vec<Arc<dyn ToolGroup>> = vec![Arc::new(ReadGroup::new(deps.clone()))];
@@ -1449,7 +1449,7 @@ async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
     let group = mcp_gateway::tools::bb::BbActGroup::new(build_deps(catalog, &world));
     let question = group
         .call(
-            "bb_prepare_spawn",
+            "agent_prepare_spawn",
             serde_json::json!({ "project": "стан лэб", "task": "почини тесты" }),
         )
         .await
@@ -1462,7 +1462,7 @@ async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
     assert!(world.bb.spawns.lock().expect("bb").is_empty());
 
     group
-        .call("bb_confirm", serde_json::json!({}))
+        .call("agent_confirm", serde_json::json!({}))
         .await
         .expect("confirm");
     let spawns = world.bb.spawns.lock().expect("bb");

@@ -1,6 +1,6 @@
 {
-  "name": "tools_call_bb_confirm_cancel",
-  "description": "bb_confirm and bb_cancel: no pending, a successful spawn that turns on agent mode, a second confirm, then prepare/cancel/cancel.",
+  "name": "tools_call_agent_confirm_cancel",
+  "description": "agent_confirm and agent_cancel: no pending, a successful spawn that turns on agent mode, a second confirm, then prepare/cancel/cancel.",
   "compare": "semantic",
   "steps": [
     {
@@ -93,7 +93,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_confirm"
+            "name": "agent_confirm"
           }
         }
       },
@@ -136,7 +136,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -176,7 +176,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_confirm"
+            "name": "agent_confirm"
           }
         }
       },
@@ -216,7 +216,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_confirm"
+            "name": "agent_confirm"
           }
         }
       },
@@ -259,7 +259,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -299,7 +299,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_cancel"
+            "name": "agent_cancel"
           }
         }
       },
@@ -339,7 +339,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {},
-            "name": "bb_cancel"
+            "name": "agent_cancel"
           }
         }
       },

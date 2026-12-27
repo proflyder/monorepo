@@ -1,10 +1,15 @@
+mod call;
+
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use call::{WorkAnswer, WorkCall, perform};
 
 pub type WorkFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, WorkError>> + Send + 'a>>;
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[error("{message}")]
 pub struct WorkError {
     pub code: String,
@@ -21,13 +26,23 @@ impl WorkError {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub agents: Vec<AgentOption>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentOption {
+    pub provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentChoice {
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -35,7 +50,7 @@ pub struct AgentChoice {
     pub machine: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartWork {
     pub target: Option<String>,
     pub agent: AgentChoice,
@@ -44,14 +59,15 @@ pub struct StartWork {
     pub idempotency_key: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendWork {
     pub id: String,
     pub text: String,
     pub idempotency_key: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum WorkState {
     Starting,
     Running,
@@ -61,20 +77,20 @@ pub enum WorkState {
     Other(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Started {
     pub id: String,
     pub repeated: bool,
     pub detail: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkStatus {
     pub state: WorkState,
     pub detail: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkResult {
     pub state: WorkState,
     pub cursor: Option<i64>,
@@ -83,13 +99,13 @@ pub struct WorkResult {
     pub detail: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
     pub cursor: i64,
     pub detail: Value,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListWork {
     pub limit: u32,
     pub recent_hours: Option<u32>,
@@ -136,6 +152,18 @@ impl WorkState {
             Self::Failed => "failed",
             Self::Other(status) => status,
         }
+    }
+}
+
+impl From<String> for WorkState {
+    fn from(status: String) -> Self {
+        Self::from_bb(&status)
+    }
+}
+
+impl From<WorkState> for String {
+    fn from(state: WorkState) -> Self {
+        state.as_bb().to_owned()
     }
 }
 

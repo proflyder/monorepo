@@ -101,6 +101,8 @@ spec:
               value: /run/secrets/mcp-gateway-bb-ssh/id_ed25519
             - name: MCP_BB_KNOWN_HOSTS_FILE
               value: /run/secrets/mcp-gateway-bb-ssh/known_hosts
+            - name: MCP_AGENT_WORK
+              value: bb
             - name: MCP_BB_TARGETS_FILE
               value: /etc/mcp-gateway/bb-targets.yaml
             - name: MCP_VOICE_TOKEN_FILE

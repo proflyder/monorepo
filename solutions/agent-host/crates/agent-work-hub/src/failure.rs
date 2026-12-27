@@ -15,12 +15,13 @@ pub enum Failure {
     Unavailable,
     TextSize,
     AgentChosenByNode,
+    AgentNotAllowed,
     Refused,
     Protocol,
 }
 
 impl Failure {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::NodeAway,
         Self::NoGrant,
         Self::Locked,
@@ -33,6 +34,7 @@ impl Failure {
         Self::Unavailable,
         Self::TextSize,
         Self::AgentChosenByNode,
+        Self::AgentNotAllowed,
         Self::Refused,
         Self::Protocol,
     ];
@@ -52,6 +54,7 @@ impl Failure {
             Self::Unavailable => "unavailable",
             Self::TextSize => "text_size",
             Self::AgentChosenByNode => "agent_chosen_by_node",
+            Self::AgentNotAllowed => "agent_not_allowed",
             Self::Refused => "refused",
             Self::Protocol => "protocol",
         }
@@ -60,26 +63,25 @@ impl Failure {
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
-            Self::NodeAway => "the node is not reachable",
-            Self::NoGrant => "the owner has not opened tasks for this assistant on the node",
-            Self::Locked => "the node is locked; the owner unlocks it on the node",
-            Self::NotEnrolled => "this assistant is not enrolled at the node",
-            Self::TargetNeeded => "project is required",
-            Self::TargetUnknown => "the node offers no such project",
-            Self::TaskUnknown => "the node knows no such task of this assistant",
-            Self::WaitsForOwner => {
-                "the task waits for the owner, who answers it on their own device"
+            Self::NodeAway => "Узел с агентами не отвечает.",
+            Self::NoGrant => {
+                "Доступ ассистента к узлу закрыт. Откройте его в приложении Home, раздел «Машины»."
             }
-            Self::Busy => "the node has too many tasks or requests; try later",
-            Self::Unavailable => {
-                "the agent service of the node gave no answer; the request may still have arrived"
+            Self::Locked => "Узел заблокирован. Разблокируйте его на самом узле.",
+            Self::NotEnrolled => "Помощник не зарегистрирован на узле.",
+            Self::TargetNeeded => "Не указан проект.",
+            Self::TargetUnknown => "На узле нет такого проекта.",
+            Self::TaskUnknown => "Такая задача не найдена.",
+            Self::WaitsForOwner => "Агент ждёт вашего решения. Откройте его тред в T3 Code.",
+            Self::Busy => "На узле слишком много задач. Попробуйте позже.",
+            Self::Unavailable => "Узел не ответил. Задача могла запуститься, проверьте её.",
+            Self::TextSize => "Задача пустая или слишком длинная.",
+            Self::AgentChosenByNode => "Этот узел сам выбирает агента, модель и усилие.",
+            Self::AgentNotAllowed => {
+                "Для этого проекта узел не разрешает такого агента, модель или усилие."
             }
-            Self::TextSize => "the text is empty or longer than 12 KiB",
-            Self::AgentChosenByNode => {
-                "the node chooses provider, model, effort and machine; omit them"
-            }
-            Self::Refused => "the node refused the request",
-            Self::Protocol => "the node gave an answer that does not fit the request",
+            Self::Refused => "Узел отклонил запрос.",
+            Self::Protocol => "Узел ответил непонятно.",
         }
     }
 }
@@ -92,6 +94,7 @@ impl From<DenyCode> for Failure {
             DenyCode::DENY_CODE_NO_GRANT => Self::NoGrant,
             DenyCode::DENY_CODE_APP_UNAVAILABLE => Self::Unavailable,
             DenyCode::DENY_CODE_TARGET_UNKNOWN => Self::TargetUnknown,
+            DenyCode::DENY_CODE_AGENT_NOT_ALLOWED => Self::AgentNotAllowed,
             DenyCode::DENY_CODE_TASK_UNKNOWN => Self::TaskUnknown,
             DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER => Self::WaitsForOwner,
             DenyCode::DENY_CODE_RATE_LIMITED | DenyCode::DENY_CODE_LIMIT_REACHED => Self::Busy,

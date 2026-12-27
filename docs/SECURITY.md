@@ -157,8 +157,14 @@ Facts: `STATE.md`; network and port access: `NETWORK.md`; OpenBao paths:
 - The voice profile (personal/work) is switched only by hand and read from HA
   as the source of truth; a read error is a refusal, not a guess. In the work
   profile free speech never goes to the personal instance (fail-closed). The
-  personal instance and `bb_status` see only personal projects; work projects
+  personal instance and `agent_status` see only personal projects; work projects
   look the same as non-existent ones.
+- On the agent hub each agent-host instance has its own channel key (mode 0600 on
+  its volume) and the role `assistant`. The owner opens its access in Home and it
+  lasts until revoked. The node keeps a separate list of targets for each client,
+  which holds the split between personal and work projects. An instance sees only
+  its own targets and tasks and has no call that approves or answers for the
+  owner. The locked work instance starts only `agents.target`.
 - Speech text is not logged by voice-proxy or the gateway (only route, profile,
   thread id and length); bb dispatcher prompts and message texts are not logged.
 - The wallpaper HUD (`GET /v1/system/hud` in mcp-gateway) is read-only. The

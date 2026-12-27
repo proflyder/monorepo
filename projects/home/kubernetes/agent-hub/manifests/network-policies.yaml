@@ -34,6 +34,24 @@ spec:
         - protocol: TCP
           port: 7444
     - from:
+        - namespaceSelector:
+            matchLabels:
+              proflyder.dev/agent-host-instance: personal
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent-host
+              app.kubernetes.io/instance: agent-host-personal
+        - namespaceSelector:
+            matchLabels:
+              proflyder.dev/agent-host-instance: work
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent-host
+              app.kubernetes.io/instance: agent-host-work
+      ports:
+        - protocol: TCP
+          port: 7444
+    - from:
         - ipBlock:
             cidr: ${NODE_LAN_IP}/32
         - namespaceSelector:

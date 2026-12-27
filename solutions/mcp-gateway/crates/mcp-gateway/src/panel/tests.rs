@@ -10,7 +10,10 @@ use super::catalog::{CatalogApi, Skill, UpstreamList, UpstreamToolset};
 use super::history::{Health, HistoryApi, HistoryError, RelayClient};
 use super::model::{self, MessagePage, MessageRow, SessionList};
 use super::{Panel, Sources};
-use crate::bb::{BbApi, BbFuture, Dispatcher, Runner};
+use agent_work::WorkList;
+
+use crate::bb::{BbFuture, Dispatcher, Runner};
+use crate::bb_work::BbWork;
 use crate::domain::state::AgentMode;
 use crate::ssh::Answer;
 use crate::tools::BoxFuture;
@@ -29,11 +32,11 @@ impl Runner for FixedRunner {
     }
 }
 
-fn bb(answer: Value) -> Arc<dyn BbApi> {
-    Arc::new(Dispatcher::new(
+fn bb(answer: Value) -> Arc<dyn WorkList> {
+    Arc::new(BbWork::new(Arc::new(Dispatcher::new(
         Arc::new(FixedRunner(answer)),
         std::time::Duration::from_secs(1),
-    ))
+    ))))
 }
 
 #[derive(Default)]
@@ -75,9 +78,9 @@ impl HistoryApi for FakeHistory {
     }
 }
 
-fn panel(bb: Option<Arc<dyn BbApi>>, history: Option<FakeHistory>) -> Panel {
+fn panel(agents: Option<Arc<dyn WorkList>>, history: Option<FakeHistory>) -> Panel {
     Panel::new(Sources {
-        bb,
+        agents,
         history: history.map(|history| Arc::new(history) as Arc<dyn HistoryApi>),
         catalog: None,
         mode: Arc::new(AgentMode::new()),
@@ -387,7 +390,7 @@ const TOOLSETS: &str = include_str!("testdata/toolsets.json");
 
 fn catalog_panel(catalog: Option<FixtureCatalog>) -> Arc<Panel> {
     Arc::new(Panel::new(Sources {
-        bb: None,
+        agents: None,
         history: None,
         catalog: catalog.map(|catalog| Arc::new(catalog) as Arc<dyn CatalogApi>),
         mode: Arc::new(AgentMode::new()),

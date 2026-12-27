@@ -280,11 +280,12 @@ class BBTargetTests(unittest.TestCase):
                 self.assertNotIn(key, seen, f"duplicate alias {alias}")
                 seen.add(key)
             self.assertEqual(entry.get("provider"), "claude-code")
+            self.assertRegex(entry["hub_target"], r"^[a-z0-9-]{1,32}$")
             self.assertTrue(entry.get("title_prefix", "").strip())
 
     def test_worker_rules_are_shipped(self):
         rules = load_bb_targets()["prompt_rules"]
-        for forbidden in ("ssh", "kubectl", "merge", "bb thread spawn"):
+        for forbidden in ("ssh", "kubectl", "merge", "запуск других агентов"):
             self.assertIn(forbidden, rules)
 
     def test_aliases_do_not_name_work_projects(self):
@@ -471,6 +472,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["TELEGRAM_CHAT_ID_FILE"], "/run/secrets/mcp-gateway-telegram/chat_id")
         self.assertEqual(env["MCP_BB_SSH_ADDR"], "${BB_CT_IP}:22")
         self.assertEqual(env["MCP_BB_SSH_USER"], "bb")
+        self.assertEqual(env["MCP_AGENT_WORK"], "bb")
         self.assertEqual(env["MCP_BB_SSH_KEY_FILE"], "/run/secrets/mcp-gateway-bb-ssh/id_ed25519")
         self.assertEqual(env["MCP_BB_KNOWN_HOSTS_FILE"], "/run/secrets/mcp-gateway-bb-ssh/known_hosts")
         self.assertEqual(env["MCP_BB_TARGETS_FILE"], "/etc/mcp-gateway/bb-targets.yaml")

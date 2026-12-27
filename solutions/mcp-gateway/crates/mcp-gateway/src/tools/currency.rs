@@ -560,7 +560,7 @@ mod tests {
                 Arc::new(FixedClock),
             )),
             bb_mode: Arc::new(AgentMode::new()),
-            hub_work: None,
+            assistant_work: None,
             currency,
         })
     }

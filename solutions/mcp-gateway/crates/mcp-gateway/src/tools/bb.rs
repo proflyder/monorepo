@@ -5,18 +5,16 @@ use rand::Rng as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use agent_work::AgentWork;
-use agent_work_hub::Failure;
+use agent_work::{ListWork, WorkList};
 
-use crate::bb::{
-    self, BbApi, BbResolver, PROFILE_PERSONAL, ResolveError, SpawnAction, speech_for_error,
-};
+use crate::agents;
+use crate::bb::{self, BbApi, BbResolver, ResolveError, SpawnAction, speech_for_error};
 
 use super::{
     Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure, respond,
 };
 
-pub const BB_PENDING_KEY: &str = "bb.spawn";
+pub const BB_PENDING_KEY: &str = "agents.spawn";
 
 pub const MAX_BB_TASK_RUNES: usize = 2000;
 
@@ -38,7 +36,7 @@ impl ToolGroup for BbReadGroup {
 
     fn tools(&self) -> Vec<ToolSpec> {
         vec![ToolSpec {
-            name: "bb_status",
+            name: "agent_status",
             description: "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
             input_schema: empty_schema(),
             annotations: Annotations::read_only(),
@@ -52,7 +50,7 @@ impl ToolGroup for BbReadGroup {
     ) -> BoxFuture<'a, Result<ToolOutcome, String>> {
         Box::pin(async move {
             match name {
-                "bb_status" => Ok(bb_status(&self.deps).await),
+                "agent_status" => Ok(agent_status(&self.deps).await),
                 other => Err(format!("unknown tool {other:?}")),
             }
         })
@@ -78,7 +76,7 @@ impl ToolGroup for BbActGroup {
     fn tools(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
-                name: "bb_prepare_spawn",
+                name: "agent_prepare_spawn",
                 description: "Validate that an agent may be started in one personal project and store exactly one pending spawn for 90 seconds. Project is resolved only among personal targets, by spoken name or alias; provider, model and reasoning level must be allowed by the dispatcher. Nothing is started yet: returns a short Russian confirmation question.",
                 input_schema: json!({
                     "type": "object",
@@ -94,13 +92,13 @@ impl ToolGroup for BbActGroup {
                 annotations: Annotations::destructive(),
             },
             ToolSpec {
-                name: "bb_confirm",
-                description: "Start the agent prepared by bb_prepare_spawn. Takes no arguments, uses the stored idempotency key, and turns on agent conversation mode for the created thread.",
+                name: "agent_confirm",
+                description: "Start the agent prepared by agent_prepare_spawn. Takes no arguments, uses the stored idempotency key, and turns on agent conversation mode for the created thread.",
                 input_schema: empty_schema(),
                 annotations: Annotations::destructive(),
             },
             ToolSpec {
-                name: "bb_cancel",
+                name: "agent_cancel",
                 description: "Drop the pending agent spawn without starting it.",
                 input_schema: empty_schema(),
                 annotations: Annotations::destructive(),
@@ -115,9 +113,9 @@ impl ToolGroup for BbActGroup {
     ) -> BoxFuture<'a, Result<ToolOutcome, String>> {
         Box::pin(async move {
             match name {
-                "bb_prepare_spawn" => Ok(prepare_spawn(&self.deps, arguments).await),
-                "bb_confirm" => Ok(confirm(&self.deps).await),
-                "bb_cancel" => Ok(cancel(&self.deps)),
+                "agent_prepare_spawn" => Ok(prepare_spawn(&self.deps, arguments).await),
+                "agent_confirm" => Ok(confirm(&self.deps).await),
+                "agent_cancel" => Ok(cancel(&self.deps)),
                 other => Err(format!("unknown tool {other:?}")),
             }
         })
@@ -135,26 +133,23 @@ struct ErrorDetail {
     code: String,
 }
 
-async fn bb_status(deps: &Deps) -> ToolOutcome {
-    let Some(api) = deps.bb() else {
+async fn agent_status(deps: &Deps) -> ToolOutcome {
+    let Some(work) = deps.agent_work() else {
         return failure(bb::SPEECH_NOT_READY, None::<Value>);
     };
-    let status = match api.status(bb::StatusQuery::personal(20)).await {
-        Ok(status) => status,
+    let query = ListWork {
+        limit: 20,
+        recent_hours: None,
+    };
+    let mut personal = match agents::threads(work.as_ref(), query).await {
+        Ok(threads) => threads,
         Err(error) => {
-            return failure(
-                speech_for_error(&error),
-                Some(ErrorDetail {
-                    code: error.code.clone(),
-                }),
-            );
+            return failure(error.message, Some(ErrorDetail { code: error.code }));
         }
     };
-    let personal: Vec<bb::Thread> = status
-        .threads
-        .into_iter()
-        .filter(|thread| thread.profile == PROFILE_PERSONAL)
-        .collect();
+    if deps.assistant_work.is_some() {
+        personal.retain(agents::is_active);
+    }
     let total = personal.len();
     respond(
         status_speech(&personal),
@@ -228,15 +223,11 @@ fn refused(speech: impl Into<String>, reason: impl Into<String>) -> ToolOutcome 
     failure(speech, Some(PrepareDetail::refused(reason)))
 }
 
-async fn plan_on_hub(
-    work: &dyn AgentWork,
+async fn plan_by_assistant(
+    work: &dyn WorkList,
     resolver: &BbResolver,
     order: Order<'_>,
 ) -> Result<SpawnAction, ToolOutcome> {
-    if !order.model.trim().is_empty() || !order.effort.trim().is_empty() {
-        let failure = Failure::AgentChosenByNode;
-        return Err(refused(bb::hub_speech(failure), failure.code()));
-    }
     let targets = work
         .targets()
         .await
@@ -247,12 +238,15 @@ async fn plan_on_hub(
             let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
             refused(resolve_speech(error, &names), error.to_string())
         })?;
+    let agent = resolver
+        .task_agent(target, order.model, order.effort)
+        .map_err(|error| refused(resolve_speech(error, &[]), error.to_string()))?;
     Ok(SpawnAction {
         project: target.name.clone(),
         project_id: target.id.clone(),
-        provider_id: String::new(),
-        model: String::new(),
-        reasoning_level: String::new(),
+        provider_id: agent.provider.unwrap_or_default(),
+        model: agent.model.unwrap_or_default(),
+        reasoning_level: agent.effort.unwrap_or_default(),
         title: title("", order.task),
         prompt: order.prompt,
         idempotency_key: new_idempotency_key(),
@@ -294,9 +288,6 @@ async fn plan_on_bb(
 
 async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
     let input: SpawnInput = serde_json::from_value(arguments).unwrap_or_default();
-    let Some(api) = deps.bb() else {
-        return failure(bb::SPEECH_NOT_READY, None::<Value>);
-    };
     let Some(resolver) = deps.bb_targets.as_deref() else {
         return failure(bb::SPEECH_NOT_READY, None::<Value>);
     };
@@ -335,9 +326,10 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         task: &task,
         prompt,
     };
-    let planned = match deps.hub_work.as_deref() {
-        Some(work) => plan_on_hub(work, resolver, order).await,
-        None => plan_on_bb(api, resolver, order).await,
+    let planned = match (&deps.assistant_work, deps.bb()) {
+        (Some(work), _) => plan_by_assistant(work.as_ref(), resolver, order).await,
+        (None, Some(api)) => plan_on_bb(api, resolver, order).await,
+        (None, None) => return failure(bb::SPEECH_NOT_READY, None::<Value>),
     };
     let action = match planned {
         Ok(action) => action,
@@ -350,7 +342,7 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
             .unwrap_or(jiff::Timestamp::MAX);
     tracing::info!(
         event = "action_prepared",
-        action = "bb_spawn",
+        action = "agent_spawn",
         target = %action.project_id,
         provider = %action.provider_id,
         model = %action.model,
@@ -430,7 +422,7 @@ fn new_idempotency_key() -> String {
     let mut buffer = [0u8; 16];
     rand::rng().fill_bytes(&mut buffer);
     let mut key = String::with_capacity(8 + 32);
-    key.push_str("bb-spawn-");
+    key.push_str("agent-spawn-");
     for byte in buffer {
         let _ = write!(key, "{byte:02x}");
     }
@@ -471,7 +463,11 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
         Ok(result) => result,
         Err(error) => {
             let code = error.code.clone();
-            deps.audit("bb_spawn", &action.project_id, &format!("failure:{code}"));
+            deps.audit(
+                "agent_spawn",
+                &action.project_id,
+                &format!("failure:{code}"),
+            );
             return failure(
                 error.message,
                 Some(ConfirmDetail {
@@ -483,7 +479,7 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
         }
     };
     if result.id.is_empty() {
-        deps.audit("bb_spawn", &action.project_id, "failure:empty thread id");
+        deps.audit("agent_spawn", &action.project_id, "failure:empty thread id");
         return failure(
             bb::SPEECH_UNAVAILABLE,
             Some(ConfirmDetail {
@@ -494,7 +490,7 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
         );
     }
     deps.bb_mode.enter(&result.id);
-    deps.audit("bb_spawn", &action.project_id, "success");
+    deps.audit("agent_spawn", &action.project_id, "success");
     respond(
         "Запустил агента. Теперь это режим агента.",
         Some(ConfirmDetail {
@@ -519,7 +515,7 @@ fn cancel(deps: &Deps) -> ToolOutcome {
     deps.bb_pending.clear(BB_PENDING_KEY);
     match action {
         Some(action) => {
-            deps.audit("bb_spawn", &action.project_id, "cancelled");
+            deps.audit("agent_spawn", &action.project_id, "cancelled");
             respond(
                 "Отменил запуск агента.",
                 Some(CancelDetail {
@@ -541,8 +537,8 @@ mod tests {
     use std::sync::Mutex;
 
     use agent_work::{
-        AgentChoice, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
-        WorkStatus,
+        AgentChoice, AgentOption, AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError,
+        WorkFuture, WorkResult, WorkStatus,
     };
 
     use super::*;
@@ -554,7 +550,7 @@ mod tests {
     struct NoBb;
 
     fn unused<T: Send + 'static>() -> BbFuture<'static, Result<T, Error>> {
-        Box::pin(async { panic!("bb is not asked while the hub is chosen") })
+        Box::pin(async { panic!("bb is not asked while the assistant is chosen") })
     }
 
     impl BbApi for NoBb {
@@ -596,6 +592,11 @@ mod tests {
             let lab = Target {
                 id: "lab".to_owned(),
                 name: "lab".to_owned(),
+                agents: vec![AgentOption {
+                    provider: "runner".to_owned(),
+                    model: "model-x".to_owned(),
+                    efforts: vec!["low".to_owned()],
+                }],
             };
             Box::pin(async { Ok(vec![lab]) })
         }
@@ -622,6 +623,18 @@ mod tests {
         }
     }
 
+    impl WorkList for FakeHub {
+        fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
+            Box::pin(async {
+                Ok(json!({ "threads": [
+                    { "threadId": "a", "project": "lab", "status": "running", "title": "Fix" },
+                    { "threadId": "b", "project": "lab", "status": "waiting_input" },
+                    { "threadId": "c", "project": "lab", "status": "idle" },
+                ] }))
+            })
+        }
+    }
+
     fn field(outcome: ToolOutcome, name: &str) -> Value {
         let details = outcome.details.expect("details");
         let details: Value = serde_json::from_str(&details).expect("json");
@@ -629,7 +642,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chosen_hub_plans_and_starts_without_bb() {
+    async fn a_chosen_assistant_plans_starts_and_lists_without_bb() {
         let hub = Arc::new(FakeHub::default());
         let names = "targets: [{project: lab, aliases: [station lab]}]\nprompt_rules: no deploys";
         let deps = Deps {
@@ -637,12 +650,13 @@ mod tests {
             bb_targets: Some(Arc::new(
                 BbResolver::parse(names.as_bytes()).expect("names"),
             )),
-            hub_work: Some(hub.clone()),
+            assistant_work: Some(hub.clone()),
             ..crate::system::tests::empty_deps()
         };
         for wrong in [
             json!({"project": "garden", "task": "fix"}),
-            json!({"project": "lab", "task": "fix", "model": "model-x"}),
+            json!({"project": "lab", "task": "fix", "model": "model-y"}),
+            json!({"project": "lab", "task": "fix", "effort": "high"}),
         ] {
             assert_eq!(field(prepare_spawn(&deps, wrong).await, "allowed"), false);
         }
@@ -650,11 +664,19 @@ mod tests {
         assert_eq!(field(prepare_spawn(&deps, order).await, "allowed"), true);
         assert!(hub.0.lock().expect("starts").is_empty());
         assert_eq!(field(confirm(&deps).await, "started"), true);
+        let status = agent_status(&deps).await;
+        assert_eq!(status.speech, "Работают 2 тредов: Fix, lab.");
+        assert_eq!(field(status, "total"), 2);
         assert_eq!(deps.bb_mode.active().as_deref(), Some("task-1"));
-        let starts = hub.0.lock().expect("starts");
+        let starts = hub.0.lock().expect("starts").clone();
         assert_eq!(starts.len(), 1);
         assert_eq!(starts[0].target.as_deref(), Some("lab"));
         assert_eq!(starts[0].agent, AgentChoice::default());
         assert_eq!(starts[0].text, "fix it\n\nno deploys");
+        let order = json!({"project": "lab", "task": "fix it", "model": "Model X"});
+        assert_eq!(field(prepare_spawn(&deps, order).await, "model"), "model-x");
+        assert_eq!(field(confirm(&deps).await, "started"), true);
+        let chosen = hub.0.lock().expect("starts").pop().expect("start").agent;
+        assert_eq!(chosen.provider.as_deref(), Some("runner"));
     }
 }

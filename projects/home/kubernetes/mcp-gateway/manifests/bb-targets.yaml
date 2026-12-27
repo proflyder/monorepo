@@ -1,5 +1,6 @@
 targets:
   - project: "${BB_PROJECT_STATION_LAB}"
+    hub_target: monorepo
     aliases:
       - "стан лэб"
       - "станция лаб"
@@ -20,6 +21,7 @@ targets:
     title_prefix: "Голос"
 
   - project: "${BB_PROJECT_ENGLISH_NOTES}"
+    hub_target: english-notes
     aliases:
       - "инглиш нотс"
       - "английские заметки"
@@ -31,6 +33,7 @@ targets:
     title_prefix: "Инглиш"
 
   - project: "*.github.io"
+    hub_target: site
     aliases:
       - "сайт"
       - "пейдж"
@@ -42,6 +45,7 @@ targets:
     title_prefix: "Сайт"
 
   - project: "Desktop"
+    hub_target: desktop
     aliases:
       - "рабочий стол"
       - "десктоп"
@@ -76,6 +80,6 @@ prompt_rules: |
   Правила: прочитай AGENTS.md проекта, если он есть, а в монорепе ещё
   .claude/skills/spawn-worker (SKILL.md и prompt-rules.md), и следуй им.
   Запрещено: ssh, kubectl, adb, bao, деплой, merge, launchctl, установки в
-  /Applications, bb thread spawn, инструмент Agent, комментарии в коде,
-  упоминания AI в коммитах и PR.
+  /Applications, запуск других агентов и тредов, инструмент Agent,
+  комментарии в коде, упоминания AI в коммитах и PR.
   В конце: что сделано, изменённые файлы, проверки, блокеры.

@@ -1,6 +1,6 @@
 {
-  "name": "tools_call_bb_prepare_spawn",
-  "description": "bb_prepare_spawn: a personal alias, a work project and an unknown project (indistinguishable refusal), a disallowed model and effort, an empty task, a validate_spawn refusal and a missing bridge.",
+  "name": "tools_call_agent_prepare_spawn",
+  "description": "agent_prepare_spawn: a personal alias, a work project and an unknown project (indistinguishable refusal), a disallowed model and effort, an empty task, a validate_spawn refusal and a missing bridge.",
   "compare": "semantic",
   "steps": [
     {
@@ -96,7 +96,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -139,7 +139,7 @@
               "project": "работа",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -182,7 +182,7 @@
               "project": "неизвестный",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -226,7 +226,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -270,7 +270,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -313,7 +313,7 @@
               "project": "стан лэб",
               "task": "   "
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -356,7 +356,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },
@@ -399,7 +399,7 @@
               "project": "стан лэб",
               "task": "почини тесты"
             },
-            "name": "bb_prepare_spawn"
+            "name": "agent_prepare_spawn"
           }
         }
       },

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use agent_work::{
-    AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
-    WorkState, WorkStatus,
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
+    WorkList, WorkResult, WorkState, WorkStatus,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -59,6 +59,7 @@ impl AgentWork for BbWork {
                 .map(|project| Target {
                     id: project.project_id.clone(),
                     name: project.name.clone(),
+                    ..Target::default()
                 })
                 .collect())
         })
@@ -124,6 +125,21 @@ impl AgentWork for BbWork {
 
     fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
         Box::pin(async move { Ok(self.api.stop(id).await?) })
+    }
+}
+
+impl WorkList for BbWork {
+    fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
+        Box::pin(async move {
+            let limit = usize::try_from(query.limit).unwrap_or(STATUS_LIMIT);
+            let mut asked = StatusQuery::personal(limit);
+            asked.recent_hours = query.recent_hours;
+            let mut listed = self.api.status(asked).await?;
+            listed
+                .threads
+                .retain(|thread| thread.profile == PROFILE_PERSONAL);
+            Ok(detail(&listed))
+        })
     }
 }
 
