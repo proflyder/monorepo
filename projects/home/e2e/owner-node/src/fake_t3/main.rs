@@ -69,6 +69,10 @@ fn answer(mut stream: TcpStream) -> std::io::Result<()> {
             start_agent();
             Some("{}".to_owned())
         }
+        "/variables" => {
+            let variables: std::collections::BTreeMap<_, _> = std::env::vars().collect();
+            Some(format!("{variables:?} {:?}", std::env::current_dir()?))
+        }
         "/.well-known/t3/environment" => Some("{}".to_owned()),
         path => {
             let port = stream.local_addr()?.port();

@@ -3,6 +3,7 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use node_testing::archive::zip;
+use owner_node::control::Background;
 use windows_owner::job::{Breakaway, Job};
 
 use crate::{Lab, eventually, prepare, tree};
@@ -14,6 +15,14 @@ pub fn packed(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut entries = vec![("t3-1/", None)];
     entries.extend(files.iter().map(|&(name, content)| (name, Some(content))));
     zip(&entries)
+}
+
+pub const fn control(lab: &Lab) -> Background<'_> {
+    Background(&lab.root)
+}
+
+pub const fn variables(_: &Path) -> [(&'static str, PathBuf); 0] {
+    []
 }
 
 fn enter_a_terminal() {

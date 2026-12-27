@@ -13,7 +13,6 @@ use node_release::root::Root;
 use node_release::version::{Version, linked};
 use node_testing::workshop::{FakeProvenance, Workshop, signed};
 use owner_node::config::{NodeConfig, Owner};
-use owner_node::control::Background;
 use owner_node::layout::{COMMAND, CURRENT, PRODUCT, REVOCATIONS, T3_DATA, T3_PROGRAM};
 use owner_node::lifecycle::{Lifecycle, UpdateOptions};
 use owner_node::process::Local;
@@ -30,7 +29,7 @@ use mac as machine;
 use windows as machine;
 
 #[cfg(unix)]
-pub use mac::contained_without_accounts;
+pub use mac::{FakeLaunchd, contained_without_accounts};
 pub use machine::{contained, end, processes};
 
 const PATIENCE: Duration = Duration::from_secs(40);
@@ -152,7 +151,7 @@ impl Lab {
         action(&Lifecycle {
             root: &self.root,
             system: &Local,
-            control: &Background(&self.root),
+            control: &machine::control(self),
             join_pause: JOIN_PAUSE,
         })
     }
@@ -183,7 +182,7 @@ impl Lab {
             PRODUCT
                 .programs
                 .iter()
-                .zip(["OWNER_NODE_BIN", "HUB_GUARD_BIN", "T3_ADAPTER_BIN"])
+                .zip(["OWNER_NODE_BIN", "HUB_GUARD_BIN", "T3_ADAPTER_BIN", "NODE_LAUNCHER_BIN"])
         {
             let target = workshop.directory.path().join("programs").join(name);
             std::fs::copy(program(variable), target).expect("program");
@@ -244,6 +243,7 @@ impl Lab {
     pub fn hub_with(&self, arguments: &[&str], input: &str) -> Answer {
         let mut child = Command::new(self.command())
             .args(arguments)
+            .envs(machine::variables(&self.folder))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -266,13 +266,19 @@ impl Lab {
     }
 
     pub fn start_agent(&self) {
+        let _started = self.ask_t3("/agent");
+        assert!(eventually(|| self.agents() == 1), "no agent");
+    }
+
+    #[must_use]
+    pub fn ask_t3(&self, path: &str) -> String {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).expect("T3");
         stream
-            .write_all(b"GET /agent HTTP/1.1\r\n\r\n")
+            .write_all(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes())
             .expect("request");
         let mut answer = String::new();
         stream.read_to_string(&mut answer).expect("answer");
-        assert!(eventually(|| self.agents() == 1), "no agent");
+        answer
     }
 
     #[must_use]

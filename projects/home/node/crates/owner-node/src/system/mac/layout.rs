@@ -16,6 +16,9 @@ pub const T3_PROGRAM: &str = PRODUCT.server;
 pub const SUPERVISOR_PROCESS: &str = SUPERVISOR_LOCK;
 pub const SHELL_DIRECTORY: &str = "/shell";
 pub const SHELL: &str = "/shell/zsh";
+pub const LAUNCHER: &str = "/Agent Hub";
+pub const LAUNCHER_PROGRAM: &str = "bin/node-launcher";
+pub const LABEL: &str = "dev.proflyder.agent-hub";
 pub const T3_POLICY: &str = "/Library/Application Support/T3Code/policy.json";
 
 pub const PRODUCT: Product = product::MAC;

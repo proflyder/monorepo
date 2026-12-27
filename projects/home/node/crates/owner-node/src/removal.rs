@@ -25,6 +25,7 @@ pub fn remove(node: &Lifecycle<'_>, options: RemovalOptions) -> anyhow::Result<(
     );
     node.refuse_running_agents(options.force)?;
     node.control.stop()?;
+    node.control.leave_the_system()?;
     remove_folder(root).context("cannot remove the folder")
 }
 

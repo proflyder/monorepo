@@ -11,6 +11,7 @@ use windows_owner::job::{Breakaway, Job, this_process_ends_with_its_job};
 use super::channel::Listener;
 use super::layout::{EXIT_KEPT_BY_TERMINAL, SUPERVISOR_CHANNEL};
 use super::process::find;
+use crate::config::NodeConfig;
 use crate::launch::{Part, own_program};
 use crate::process::Process;
 
@@ -24,6 +25,15 @@ pub const KEPT_BY_TERMINAL: &str =
 #[must_use]
 pub const fn session_ended() -> std::future::Ready<Option<bool>> {
     std::future::ready(None)
+}
+
+#[must_use]
+pub const fn launched() -> bool {
+    false
+}
+
+pub const fn still_wanted(_: &Root, _: &NodeConfig) -> anyhow::Result<bool> {
+    Ok(true)
 }
 
 pub struct Group {

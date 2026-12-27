@@ -13,8 +13,10 @@ use crate::launch::{Part, launch, open_log, prepare};
 use crate::layout::{CONFIG, SUPERVISOR_LOCK, TEMPORARY};
 use crate::process::find;
 use crate::record::{PartRecord, Record, hold_supervisor_lock};
+use crate::system::process::end_leftovers;
 use crate::system::supervision::{
-    Group, Host, end_all, explain, leave_the_terminal, look, session_ended,
+    Group, Host, end_all, explain, launched, leave_the_terminal, look, session_ended,
+    still_wanted,
 };
 
 const TICK: Duration = Duration::from_millis(500);
@@ -202,10 +204,18 @@ impl Supervisor<'_> {
 pub async fn supervise(root: &Root) -> anyhow::Result<()> {
     leave_the_terminal()?;
     let Some(_lock) = hold_supervisor_lock(root)? else {
+        ensure!(!launched(), "another supervisor runs");
         println!("another supervisor runs");
         return Ok(());
     };
     let config = NodeConfig::load(&root.path(CONFIG))?;
+    if launched() {
+        if !still_wanted(root, &config)? {
+            println!("autostart is off");
+            return Ok(());
+        }
+        end_leftovers(root, Record::load(root)?.family).await?;
+    }
     remove_if_present(&root.path(TEMPORARY))?;
     create_folders(root)?;
     let mut supervisor = Supervisor {
