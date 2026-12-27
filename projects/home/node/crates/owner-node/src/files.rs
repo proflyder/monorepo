@@ -117,10 +117,14 @@ fn is_empty(folder: &Path) -> std::io::Result<bool> {
     Ok(std::fs::read_dir(folder)?.next().is_none())
 }
 
+pub fn create_folders(root: &Root) -> anyhow::Result<()> {
+    FOLDERS
+        .iter()
+        .try_for_each(|(path, _)| private_directory(&root.path(path)))
+}
+
 pub fn write(root: &Root, system: &dyn System, config: &NodeConfig) -> anyhow::Result<()> {
-    for (path, _) in FOLDERS {
-        private_directory(&root.path(path))?;
-    }
+    create_folders(root)?;
     let guard = installed(root, GUARD_PROGRAM)?.display().to_string();
     for entry in files(config, Switch::read(root)?)? {
         let check = |staged: &Path| match (entry.path, staged.to_str()) {

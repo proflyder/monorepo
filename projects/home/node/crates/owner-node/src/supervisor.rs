@@ -8,14 +8,18 @@ use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::assistant::switch::Switch;
 use crate::config::NodeConfig;
-use crate::launch::{Part, launch, open_log, prepare, private_directory};
+use crate::files::create_folders;
+use crate::launch::{Part, launch, open_log, prepare};
 use crate::layout::{CONFIG, SUPERVISOR_LOCK, TEMPORARY};
 use crate::process::find;
 use crate::record::{PartRecord, Record, hold_supervisor_lock};
-use crate::system::supervision::{Group, Host, end_all, explain, leave_the_terminal, look};
+use crate::system::supervision::{
+    Group, Host, end_all, explain, leave_the_terminal, look, session_ended,
+};
 
 const TICK: Duration = Duration::from_millis(500);
 const LOOK: Duration = Duration::from_secs(1);
+const SESSION_LOOK: Duration = Duration::from_secs(60);
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 const STEADY: Duration = Duration::from_secs(60);
@@ -99,6 +103,7 @@ struct Supervisor<'a> {
     config: NodeConfig,
     host: Host,
     parts: Vec<Kept>,
+    session_ended: Option<bool>,
     saved: Record,
 }
 
@@ -117,6 +122,7 @@ impl Supervisor<'_> {
                 .filter_map(|kept| kept.running.as_ref())
                 .flat_map(|(_, group)| group.members())
                 .collect(),
+            session_ended: self.session_ended,
         };
         if record != self.saved {
             record.save(self.root)?;
@@ -155,10 +161,15 @@ impl Supervisor<'_> {
         let mut ticks = interval(TICK);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut looked = Instant::now();
+        let mut asked = None;
         loop {
             tokio::select! {
                 () = self.host.asked_to_stop() => return Ok(()),
                 _ = ticks.tick() => {}
+            }
+            if asked.is_none_or(|asked: Instant| asked.elapsed() > SESSION_LOOK) {
+                self.session_ended = session_ended().await.or(self.session_ended);
+                asked = Some(Instant::now());
             }
             self.follow_the_switch().await?;
             for index in 0..self.parts.len() {
@@ -196,12 +207,13 @@ pub async fn supervise(root: &Root) -> anyhow::Result<()> {
     };
     let config = NodeConfig::load(&root.path(CONFIG))?;
     remove_if_present(&root.path(TEMPORARY))?;
-    private_directory(&root.path(TEMPORARY))?;
+    create_folders(root)?;
     let mut supervisor = Supervisor {
         root,
         config,
         host: Host::new(root)?,
         parts: Part::ALWAYS.into_iter().map(Kept::new).collect(),
+        session_ended: None,
         saved: Record::default(),
     };
     println!("the supervisor runs as process {}", std::process::id());

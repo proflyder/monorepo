@@ -20,6 +20,8 @@ use crate::revocation::fresh;
 use crate::state::State;
 use crate::system::port::only_listener;
 
+pub const SESSION_ENDED: &str = "the login session the node was started in has ended, so ssh and the logins of the agents fail: use stop, then start";
+
 pub struct Check<'a> {
     pub root: &'a Root,
     pub system: &'a dyn System,
@@ -32,6 +34,7 @@ impl Check<'_> {
     pub fn run(&self) -> Vec<Finding> {
         let record = Record::load(self.root).unwrap_or_default();
         let mut findings = vec![self.unaltered(), self.supervised()];
+        findings.extend(record.session_ended.map(session));
         findings.extend(Part::ALWAYS.map(|part| running(&record, part)));
         findings.extend(self.assistant(&record));
         findings.push(self.listener(&record));
@@ -140,6 +143,11 @@ impl Check<'_> {
         });
         result("the relay accepted this node", joined)
     }
+}
+
+fn session(ended: bool) -> Finding {
+    let detail = if ended { SESSION_ENDED } else { "it is known" };
+    Finding::new(!ended, "the node knows the account of its owner", detail)
 }
 
 fn running(record: &Record, part: Part) -> Finding {

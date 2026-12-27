@@ -29,6 +29,8 @@ use mac as machine;
 #[cfg(windows)]
 use windows as machine;
 
+#[cfg(unix)]
+pub use mac::contained_without_accounts;
 pub use machine::{contained, end, processes};
 
 const PATIENCE: Duration = Duration::from_secs(40);

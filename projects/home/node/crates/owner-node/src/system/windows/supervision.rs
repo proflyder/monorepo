@@ -21,6 +21,11 @@ const POLL: Duration = Duration::from_millis(100);
 pub const KEPT_BY_TERMINAL: &str =
     "this terminal does not let a program outlive it: open an ordinary PowerShell window";
 
+#[must_use]
+pub const fn session_ended() -> std::future::Ready<Option<bool>> {
+    std::future::ready(None)
+}
+
 pub struct Group {
     job: Job,
     members: Vec<Process>,

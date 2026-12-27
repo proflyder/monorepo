@@ -1,5 +1,6 @@
 use std::io::Read as _;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::Duration;
 
 use anyhow::Context;
 use node_release::root::Root;
@@ -8,8 +9,11 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use super::environment::marker;
 use super::process::{Family, find, heirs, table};
 use crate::launch::{Part, open_log, own_program};
-use crate::process::Process;
+use crate::process::{Process, clean, own_account};
 use crate::record::Record;
+
+const ID: &str = "/usr/bin/id";
+const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Group(Family);
 
@@ -68,6 +72,20 @@ pub fn explain(status: ExitStatus) -> String {
 pub fn leave_the_terminal() -> anyhow::Result<()> {
     let _already_leader = rustix::process::setsid();
     Ok(())
+}
+
+pub async fn session_ended() -> Option<bool> {
+    let mut id = tokio::process::Command::from(clean(ID, &["-un"]));
+    let answer = id.stdin(Stdio::null()).kill_on_drop(true).output();
+    let output = tokio::time::timeout(ANSWERS_WITHIN, answer)
+        .await
+        .ok()?
+        .ok()?;
+    let number = own_account().ok()?;
+    output
+        .status
+        .success()
+        .then(|| output.stdout.trim_ascii() == number.as_bytes())
 }
 
 pub struct Host {

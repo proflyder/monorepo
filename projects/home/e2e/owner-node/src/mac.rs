@@ -25,6 +25,9 @@ pub fn end(process: u32) {
     signal(process, Signal::KILL);
 }
 
+const NO_ACCOUNTS: &str =
+    r#"(deny mach-lookup (global-name-prefix "com.apple.system.opendirectoryd"))"#;
+
 fn profile(lab: &Path) -> String {
     let lab = lab.display();
     format!(
@@ -41,6 +44,14 @@ fn profile(lab: &Path) -> String {
 }
 
 pub fn contained(test: &str, body: impl FnOnce(&Lab)) {
+    contained_by(test, "", body);
+}
+
+pub fn contained_without_accounts(test: &str, body: impl FnOnce(&Lab)) {
+    contained_by(test, NO_ACCOUNTS, body);
+}
+
+fn contained_by(test: &str, rules: &str, body: impl FnOnce(&Lab)) {
     if let Some(folder) = std::env::var_os(LAB) {
         let folder = PathBuf::from(folder);
         for outside in ["outside", "home/outside", "agents/outside"] {
@@ -61,7 +72,7 @@ pub fn contained(test: &str, body: impl FnOnce(&Lab)) {
     std::fs::write(lab.join("home/.zprofile"), "profile").expect("write");
     let before = tree(lab);
     let status = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", &profile(lab)])
+        .args(["-p", &format!("{}\n{rules}", profile(lab))])
         .arg(std::env::current_exe().expect("test"))
         .args(["--exact", test, "--nocapture"])
         .env(LAB, lab)
