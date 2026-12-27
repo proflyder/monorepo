@@ -1562,6 +1562,7 @@ export const config = {
       title: "projects/home/node (agent nodes: Linux and Mac installers, egress proxy, Git tokens)",
       paths: [
         "projects/home/node/**",
+        "projects/home/backup/t3/receive.py",
         "projects/home/e2e/owner-node/**",
         "packages/rust/android-attestation/**",
         "packages/rust/release-provenance/**",
@@ -1590,6 +1591,9 @@ export const config = {
           "//projects/home/node/crates/node-release:rustfmt",
           "//projects/home/node/crates/node-testing:clippy",
           "//projects/home/node/crates/node-testing:rustfmt",
+          "//projects/home/node/crates/thread-backup:unit_tests",
+          "//projects/home/node/crates/thread-backup:clippy",
+          "//projects/home/node/crates/thread-backup:rustfmt",
           "//projects/home/e2e/owner-node:owner_node_tests",
           "//projects/home/e2e/owner-node:clippy",
           "//projects/home/e2e/owner-node:rustfmt",
@@ -1640,6 +1644,7 @@ export const config = {
       title: "projects/home/node (bundle of a Mac node, macOS arm64 programs)",
       paths: [
         "projects/home/node/**",
+        "projects/home/backup/t3/receive.py",
         "projects/home/e2e/owner-node/**",
         "projects/home/e2e/agent-hub/src/**",
         "packages/proto/hub/**",

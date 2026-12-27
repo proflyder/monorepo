@@ -35,6 +35,11 @@ pub const FOLDERS: &[(&str, &str)] = &[
     (ASSISTANT_DIRECTORY, "switch and targets of the assistants"),
     (TASKS_STATE, "state of the adapter for assistants"),
     (BACKUPS, "copy of the T3 databases before an update"),
+    #[cfg(unix)]
+    (
+        crate::layout::THREAD_BACKUP,
+        "settings and last encrypted copy of T3 threads",
+    ),
     (LOGS, "one log per part"),
     (TEMPORARY, "temporary files, emptied at each start"),
 ];

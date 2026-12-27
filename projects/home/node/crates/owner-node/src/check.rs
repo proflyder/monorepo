@@ -37,6 +37,11 @@ impl Check<'_> {
         findings.extend(record.session_ended.map(session));
         findings.extend(Part::ALWAYS.map(|part| running(&record, part)));
         findings.extend(self.assistant(&record));
+        #[cfg(unix)]
+        if crate::backup::is_on(self.root) {
+            findings.extend(Part::BACKUP.map(|part| running(&record, part)));
+            findings.push(crate::backup::finding(self.root));
+        }
         findings.push(self.listener(&record));
         findings.push(result(
             "T3 Code answers",

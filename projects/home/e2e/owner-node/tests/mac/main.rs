@@ -1,6 +1,7 @@
 #![cfg(target_os = "macos")]
 
 mod assistant;
+mod backup;
 
 use std::process::Command;
 

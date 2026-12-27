@@ -5,7 +5,7 @@ receives it, keeps 7 daily and 4 weekly copies and mirrors the same set to Googl
 The node cannot read a copy: the private key is only in the owner's password manager.
 
 The Mac side (what is copied, keys, restore) belongs to the
-[agent node](../../node/README.md).
+[agent node](../../node/THREAD-BACKUP.md).
 
 | Part | Account | What it may do |
 |---|---|---|
@@ -28,8 +28,8 @@ mise run admin:t3-backup-install -- --dry-run
 mise run admin:t3-backup-install
 ```
 
-The last line is the host key of the node. The Mac pins it, so take it from here and not
-from `ssh-keyscan`. A repeated install replaces the programs and the sender key and keeps
+The last line is the host key of the node. The Mac pins it with `hub backup server
+--host-key`, so take it from here and not from `ssh-keyscan`. A repeated install replaces the programs and the sender key and keeps
 the copies.
 
 ## Check

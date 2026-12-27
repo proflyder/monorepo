@@ -36,9 +36,13 @@ use owner_node::state::State;
 use owner_node::supervisor::supervise;
 #[cfg(windows)]
 use owner_node::system::setup::{Curl, Setup, Window, has_clients};
-use owner_node::{pairing, revocation};
 #[cfg(unix)]
-use owner_node::{process::Process, system::supervision::watch_over};
+use owner_node::{
+    backup::{self, commands::BackupCommand},
+    process::Process,
+    system::supervision::watch_over,
+};
+use owner_node::{pairing, revocation};
 
 #[cfg(windows)]
 const FIRST_DEVICE: &str = "phone";
@@ -125,6 +129,12 @@ enum Command {
     Pair,
     #[command(subcommand, about = "Let assistants work in projects of this node")]
     Assistant(AssistantCommand),
+    #[cfg(unix)]
+    #[command(
+        subcommand,
+        about = "Keep encrypted copies of chosen T3 threads on a server"
+    )]
+    Backup(BackupCommand),
     #[command(about = "Close every grant and refuse new ones")]
     Lock,
     #[command(about = "Allow grants again")]
@@ -218,6 +228,9 @@ enum Command {
     ServeTasksPairing,
     #[command(hide = true)]
     KeepRevocations,
+    #[cfg(unix)]
+    #[command(hide = true)]
+    KeepBackup,
 }
 
 fn change(
@@ -322,6 +335,10 @@ fn status(root: &Root) -> anyhow::Result<bool> {
     }
     println!("joined    {}", state.joined);
     println!("assistant {}", Switch::read(root)?.name());
+    #[cfg(unix)]
+    for line in backup::summary(root) {
+        println!("{line}");
+    }
     println!("t3        {}", config.origin());
     for (agent, program) in &config.agents {
         println!("agent     {agent} {}", program.display());
@@ -395,6 +412,8 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
         Command::Assistant(AssistantCommand::Change(command)) => {
             change(root, |node| commands::run(node, command))
         }
+        #[cfg(unix)]
+        Command::Backup(command) => backup::commands::run(root, command),
         Command::Lock => guard(root, &["lock"]),
         Command::Unlock => guard(root, &["unlock"]),
         Command::Update {
@@ -498,6 +517,8 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
         Command::ServePairing => wait(pairing::serve(root, Door::Signals)).map(|()| true),
         Command::ServeTasksPairing => wait(pairing::serve(root, Door::Tasks)).map(|()| true),
         Command::KeepRevocations => wait(revocation::keep(root)).map(|()| true),
+        #[cfg(unix)]
+        Command::KeepBackup => backup::keep(root).map(|()| true),
     }
 }
 

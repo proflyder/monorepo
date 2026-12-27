@@ -18,7 +18,10 @@ DEPS = [
         "@crates//:data-encoding",
         "@crates//:tempfile",
     ],
-    "//conditions:default": ["@crates//:rustix"],
+    "//conditions:default": [
+        "//projects/home/node/crates/thread-backup:thread_backup",
+        "@crates//:rustix",
+    ],
 })
 
 rust_library(
