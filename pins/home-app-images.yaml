@@ -21,7 +21,7 @@ data:
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
   HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy:1.0.763@sha256:5f562d9a84b6487fbb4247238782f525be6e866893045288158dae33627e7617" # {"$imagepolicy": "flux-system:home-deploy"}
-  HUB_RELAY_IMAGE: "ghcr.io/proflyder/hub-relay:1.0.765@sha256:be80fc7fc5f30d233d8699628e07b6a8f352174b2d85b0fe597ab2d5db250d03" # {"$imagepolicy": "flux-system:hub-relay"}
+  HUB_RELAY_IMAGE: "ghcr.io/proflyder/hub-relay:1.0.766@sha256:3ccc5a01a62a08c69fbe0b94dc0c60b5a1d168c1cf2f3a88332a7b4056308cfa" # {"$imagepolicy": "flux-system:hub-relay"}
   INTERCOM_IMAGE: "ghcr.io/proflyder/intercom:1.0.763@sha256:d4f2aed81b620168365b229d0448aa65c59504df5a5969f492d5138c390b6400" # {"$imagepolicy": "flux-system:intercom"}
   MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway:1.0.765@sha256:3ea2ec506a71e421f83a515cbeee44aa2d318c8b807689a0f84495e4829245b9" # {"$imagepolicy": "flux-system:mcp-gateway"}
   PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push:1.0.763@sha256:1d8c200fa16c7853614cab6163a3d95ed644e3147248279d912669cefc076b82" # {"$imagepolicy": "flux-system:phone-push"}
