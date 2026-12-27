@@ -28,6 +28,7 @@ import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.GrantOrder
 import dev.proflyder.home.feature.nodes.model.HistoryLine
 import dev.proflyder.home.feature.nodes.model.HistorySlice
+import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeProblem
 import dev.proflyder.home.feature.nodes.model.NodeReading
@@ -383,13 +384,15 @@ class NodeViewModelTest {
     @Test
     fun aMachineWithoutLastingAccessGetsNoOrderForTheAssistant() = runBlocking {
         val timed = NodeFixtures.assistantApp().copy(maxSeconds = 2 * HOUR, isUntilRevoked = false)
-        listOf(emptyList(), listOf(timed)).forEach { apps ->
-            gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = apps))
-            viewModel.dispatch(NodeIntent.Refresh)
-            state { it.node?.live?.reading?.assistantApps == apps && !it.isPulled }
-            viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
-        }
+        listOf(emptyList(), listOf(timed)).forEach { openForAssistantWith(it) }
         assertTrue(gateway.orders.isEmpty())
+    }
+
+    private suspend fun openForAssistantWith(apps: List<NodeApp>) {
+        gateway.reading = HubResult.Success(NodeFixtures.reading().copy(assistantApps = apps))
+        viewModel.dispatch(NodeIntent.Refresh)
+        state { it.node?.live?.reading?.assistantApps == apps && !it.isPulled }
+        viewModel.dispatch(NodeIntent.OpenForClient(assistant.id))
     }
 
     private suspend fun read() {
