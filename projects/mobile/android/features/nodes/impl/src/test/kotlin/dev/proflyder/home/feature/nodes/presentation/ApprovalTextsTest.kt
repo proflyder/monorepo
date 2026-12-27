@@ -33,7 +33,7 @@ class ApprovalTextsTest {
     fun theDescriptionNamesClientAppScopeAndTime() {
         val own = "App: T3 Code\nAllows: full access of the owner\nDuration: 1 h"
         assertEquals(own, description(statement(Role.ROLE_OWNER)))
-        val tasks = "Client: home\nApp: t3-assistant\nAllows: only the assistant’s own tasks\nDuration: 30 d"
+        val tasks = "Client: home\nApp: t3-assistant\nAllows: only the assistant’s own tasks\nDuration: until revoked"
         assertEquals(tasks, description(assistantStatement()))
     }
 
@@ -69,7 +69,8 @@ class ApprovalTextsTest {
         fun assistantStatement(): GrantStatement = statement(Role.ROLE_ASSISTANT).toBuilder()
             .setTargetClientId(NodeFixtures.ASSISTANT_ID)
             .setAppId(ASSISTANT_APP_ID)
-            .setDurationS(30 * 24 * HOUR)
+            .setDurationS(0)
+            .setUntilRevoked(true)
             .build()
     }
 }

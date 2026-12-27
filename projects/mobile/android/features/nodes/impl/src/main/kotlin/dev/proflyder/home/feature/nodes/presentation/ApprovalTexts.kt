@@ -34,13 +34,17 @@ internal class ApprovalTexts(private val texts: NodeTexts) {
 
     private fun description(statement: GrantStatement, nameOf: (String) -> String): String {
         val target = statement.targetClientId.takeIf { it != statement.clientId }
-        val duration = statement.durationS.takeIf { it > 0 }
         return listOfNotNull(
             target?.let { texts.text(R.string.nodes_prompt_client, nameOf(it)) },
             statement.appId.ifEmpty { null }?.let { texts.text(R.string.nodes_prompt_app, texts.app(it)) },
             texts.text(R.string.nodes_prompt_role, texts.text(scope(statement.role))),
-            duration?.let { texts.text(R.string.nodes_prompt_duration, texts.exactDuration(it.seconds)) },
+            term(statement)?.let { texts.text(R.string.nodes_prompt_duration, it) },
         ).joinToString("\n")
+    }
+
+    private fun term(statement: GrantStatement): String? {
+        if (statement.untilRevoked) return texts.text(R.string.nodes_prompt_until_revoked)
+        return statement.durationS.takeIf { it > 0 }?.let { texts.exactDuration(it.seconds) }
     }
 
     private fun scope(role: Role): Int = when (role) {

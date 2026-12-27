@@ -57,6 +57,7 @@ T3 does not offer a machine without a project. Add the first one on the Mac:
 | `pair` | shows a code that pairs the T3 app with this Mac |
 | `lock`, `unlock` | closes all grants and refuses new ones; allows them again |
 | `rollback --discard-newer-history` | returns to the version and the T3 databases before the last update, once |
+| `assistant …` | lets an assistant start agents here, see [below](#the-assistant) |
 | `remove` | stops and deletes `~/AgentHub`. Then take the node off the relay and off the phone |
 
 `remove` refuses while `t3/worktrees` has working copies, because they may hold unsaved
@@ -64,6 +65,50 @@ work; `--discard-worktrees` deletes them. `update`, `rollback` and `remove` refu
 an agent runs; `--force` stops it. An update copies the T3 databases first and starts the
 new version to check it. When the check fails the old version and its databases come
 back. A node that was stopped is stopped again afterwards.
+
+## The assistant
+
+An assistant is a program on another machine, for example a chat or voice service. It starts and
+follows agents in the projects the owner names for it. It works in the same T3 as the
+owner, so its threads are in the T3 app under the title the assistant gave them. The part is off
+after an installation. T3 and running agents go on through all of these commands.
+
+```bash
+~/AgentHub/hub assistant on
+~/AgentHub/hub assistant invite --name work
+~/AgentHub/hub assistant target add --client work --folder ~/src/app --agent claude:MODEL:low,high
+~/AgentHub/hub assistant clients
+```
+
+`invite` prints a text for the assistant and asks to compare the code. Then open the
+access once in Home: machine, "Clients", the assistant, "Allow assistant tasks". It stays
+open through restarts of the Mac until it is revoked.
+
+| `assistant` … | What happens |
+|---|---|
+| `on` | starts the part; tasks need an open access and a target |
+| `off` | closes the access of all assistants, stops their tasks and ends the part. Clients and targets stay, but after `on` the access has to be opened again |
+| `clients` | lists the assistants with limits and targets |
+| `target add` | names a project by its folder; the folder must be a project of T3. The same name replaces the target |
+| `target remove --client NAME TARGET` | takes it away; its running tasks go on without new messages |
+| `limits NAME` | changes `--running` (2), `--starts-per-day` (20) and `--hours-per-task` (2) |
+| `revoke NAME` | closes the access and stops the tasks; the client and its targets stay |
+| `remove NAME` | also removes the client and its targets |
+
+Options of `target add`:
+
+- `--agent AGENT:MODEL[:EFFORT,…]`, repeatable. The assistant can choose only among these; the
+  first with its first effort is the default.
+- `--mode` is `approval-required` when not given: the owner answers every question in the T3
+  app, the assistant cannot. `auto-accept-edits` and `auto` ask less. There is no full access.
+- `--workspace worktree`, the default, gives each task a new working copy; `project` lets
+  it work in the folder itself.
+- `--name` is what the assistant calls the target, by default the name of the folder.
+
+The access also ends with `revoke` or "Stop all access" in Home and with `hub lock`. All of
+this works without the relay and holds after a restart. Before a `rollback` to a version
+without this part, run `assistant off`: the older guard would leave the stored access
+behind, and it would be open again after the next update.
 
 ## Configuration
 
@@ -94,6 +139,10 @@ gets a permission error.
   owner, an agent included, can read the node key, change the rules of the guard, open a
   grant, add a client and rewrite the audit log. This is the price of a node without an
   own account. The guard protects from outsiders and from the relay.
+- **A task of an assistant is an agent of the owner.** A target chooses the project and mode
+  it starts in and does not lock it into the folder. The
+  assistant, its host and whoever may talk to it can give orders to this agent. A
+  mode other than `approval-required` lets them run commands on the Mac without a question.
 - Any process of the owner can talk to T3 on loopback, and can take its port while T3
   is down. `self-check` compares the listener with the processes of the node.
 - A security program can stop a part. `start` then names the part, stops the others and
@@ -105,7 +154,8 @@ gets a permission error.
 
 ## Code notes
 
-- One supervisor starts guard, T3, pairing, adapter and revocations, and starts a part
+- One supervisor starts guard, T3, pairing, adapter and revocations, with the assistant
+  also a second pairing and adapter with an own token, and starts a part
   that ended again after 1 s, then 2 s, up to a minute. It holds a lock on
   `state/supervisor.lock` with its PID inside. The kernel drops the lock with the
   process, so a PID from a held lock is always the right one.
@@ -117,6 +167,9 @@ gets a permission error.
 - `watch` waits on a pipe from the supervisor. When the supervisor is killed the pipe
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
+- `assistant/` holds the switch, the allow list and the state of the second adapter. The
+  supervisor reads the switch twice a second. A damaged switch counts as "off is not finished":
+  the guard offers nothing, and `assistant off` completes it.
 - The guard and the adapter accept only root as their administrator. `--as-owner`, which
   exists only in builds for macOS and Windows, puts the own user in its place.
 - T3 gets a fixed list of variables (`environment.rs`), so a token, a proxy or an SSH

@@ -1,14 +1,14 @@
+mod api;
+
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
-const ANSWER: &str =
-    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-type: application/json\r\n\r\n{}";
 const CODE_OF_A_REMOVAL: u8 = 77;
-const MISSING: &str = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
+const MISSING: &str = "HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
 
 fn agent() -> ! {
     #[cfg(unix)]
@@ -31,27 +31,60 @@ fn start_agent() {
 }
 
 fn note_start(program: &Path) {
-    let home = PathBuf::from(std::env::var_os("T3CODE_HOME").expect("T3CODE_HOME"));
     let version = program.ancestors().nth(2).and_then(Path::file_name);
     let mut database = File::options()
         .create(true)
         .append(true)
-        .open(home.join("userdata/state.sqlite"))
+        .open(api::data().join("state.sqlite"))
         .expect("database");
     writeln!(database, "{}", version.expect("version").display()).expect("note");
 }
 
-fn answer(mut stream: TcpStream) -> std::io::Result<()> {
-    let mut request = String::new();
-    BufReader::new(&stream).read_line(&mut request)?;
-    let answer = match request.split_whitespace().nth(1) {
-        Some("/agent") => {
-            start_agent();
-            ANSWER
+fn request(stream: &TcpStream) -> std::io::Result<(String, String)> {
+    let mut reader = BufReader::new(stream);
+    let mut first = String::new();
+    reader.read_line(&mut first)?;
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let line = line.trim_end().to_lowercase();
+        if line.is_empty() {
+            break;
         }
-        Some("/.well-known/t3/environment") => ANSWER,
-        _ => MISSING,
+        if let Some(value) = line.strip_prefix("content-length:") {
+            length = value.trim().parse().expect("length");
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let path = first.split_whitespace().nth(1).unwrap_or_default();
+    Ok((path.to_owned(), String::from_utf8_lossy(&body).into_owned()))
+}
+
+fn answer(mut stream: TcpStream) -> std::io::Result<()> {
+    let (path, body) = request(&stream)?;
+    let answer = match path.as_str() {
+        "/agent" => {
+            start_agent();
+            Some("{}".to_owned())
+        }
+        "/.well-known/t3/environment" => Some("{}".to_owned()),
+        path => {
+            let port = stream.local_addr()?.port();
+            api::answer(path, port, &body).map(|answer| answer.to_string())
+        }
     };
+    let answer = answer.map_or_else(
+        || MISSING.to_owned(),
+        |body| {
+            format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\
+                 content-type: application/json\r\n\r\n{body}",
+                body.len()
+            )
+        },
+    );
     stream.write_all(answer.as_bytes())
 }
 

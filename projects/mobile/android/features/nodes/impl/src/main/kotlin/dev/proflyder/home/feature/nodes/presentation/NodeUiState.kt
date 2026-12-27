@@ -13,7 +13,6 @@ import dev.proflyder.home.feature.nodes.model.NodeApp
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeGrant
 import dev.proflyder.home.feature.nodes.model.NodeProblem
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
@@ -46,7 +45,6 @@ internal data class NodeUiState(
     val tab: NodeTab = NodeTab.ACCESS,
     val chosenApp: String? = null,
     val seconds: Int = GrantTimes.DEFAULT,
-    val assistantSeconds: Int = GrantTimes.ASSISTANT_DEFAULT,
     val work: NodeWork = NodeWork.NONE,
     val session: AccessSession? = null,
     val route: RelayRoute = RelayRoute.OPEN,
@@ -68,11 +66,6 @@ internal data class NodeUiState(
 
     val assistantApp: NodeApp? get() = node?.live?.reading?.assistantApps?.firstOrNull()
 
-    val assistantTimes: List<Int> get() = GrantTimes.assistantUpTo(assistantApp?.maxSeconds ?: 0)
-
-    val chosenAssistantTime: Int?
-        get() = assistantTimes.lastOrNull { it <= assistantSeconds } ?: assistantTimes.firstOrNull()
-
     val isFree: Boolean get() = work == NodeWork.NONE
 
     val canOpenApp: Boolean
@@ -81,17 +74,11 @@ internal data class NodeUiState(
 
 internal object GrantTimes {
     private val OWN = listOf(15.minutes, 1.hours, 4.hours, 8.hours).map { it.inWholeSeconds.toInt() }
-    private val ASSISTANT = listOf(1.days, 7.days, 30.days).map { it.inWholeSeconds.toInt() }
     val DEFAULT = 1.hours.inWholeSeconds.toInt()
-    val ASSISTANT_DEFAULT = 7.days.inWholeSeconds.toInt()
 
-    fun upTo(maximum: Int): List<Int> = fitting(OWN, maximum)
-
-    fun assistantUpTo(maximum: Int): List<Int> = fitting(ASSISTANT, maximum)
-
-    private fun fitting(offered: List<Int>, maximum: Int): List<Int> {
-        val fitting = offered.filter { it <= maximum }
-        val isBetween = maximum in 1 until offered.last() && maximum !in fitting
+    fun upTo(maximum: Int): List<Int> {
+        val fitting = OWN.filter { it <= maximum }
+        val isBetween = maximum in 1 until OWN.last() && maximum !in fitting
         return if (isBetween) fitting + maximum else fitting
     }
 }
@@ -101,7 +88,6 @@ internal sealed interface NodeIntent {
     data class ShowTab(val tab: NodeTab) : NodeIntent
     data class ChooseApp(val appId: String) : NodeIntent
     data class ChooseTime(val seconds: Int) : NodeIntent
-    data class ChooseAssistantTime(val seconds: Int) : NodeIntent
     data object OpenAccess : NodeIntent
     data object RenewAccess : NodeIntent
     data object CloseAccess : NodeIntent

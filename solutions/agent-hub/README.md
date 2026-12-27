@@ -2,8 +2,9 @@
 
 Remote access to programs on own machines, such as a coding agent or a web
 terminal, through an own relay. A node opens no inbound port, the relay cannot
-read the traffic, and nothing reaches a program without a time-limited grant
-that the node checks itself.
+read the traffic, and nothing reaches a program without a grant that the node
+checks itself. A grant of a person has a time limit. Only the task app of an
+assistant can stay open until it is revoked.
 
 State: guard, relay, connectors for Windows and Android and the T3 Code adapter
 exist and are tested against each other. The relay and the first node run at home;
@@ -38,7 +39,14 @@ request and response channel. The relay cannot tell the two apart by name.
 | Client device | its own two keys | anything without a grant; a compromised client can use an open grant |
 | Guard account | node key, policy, client list, audit log | nothing further |
 | App account and agents | app data | guard keys, policy, log and control socket |
+| Assistant | tasks in the targets the node lists for it | other targets, tasks of others, answers to questions and approvals |
 | Node administrator | everything on the node | other nodes |
+
+On a [Mac](../../projects/home/node/MAC.md) or a
+[Windows PC](../../projects/home/node/WINDOWS.md) the last three accounts are one: guard,
+adapter and agents run as the owner, and the assistant works in the same T3 Code
+as the owner. The guard and the adapter still limit the assistant, but an agent
+it starts has the rights of the owner.
 
 Task text of the assistant role is visible to the service that sends it. That is
 the one exception to end-to-end confidentiality.
@@ -82,7 +90,8 @@ guard and the connector combine them.
   new file next to it.
 - `GrantStatement` and `JoinStatement` are the exception: they are frozen. A new
   field needs a new payload type, because an older client would sign something it
-  cannot show.
+  cannot show. `until_revoked` was added without one: it is absent from every
+  statement of the old kind, and strict decoding makes an older client refuse the rest.
 
 ### Keys and identifiers
 
@@ -139,7 +148,8 @@ of Google. A list that is missing or older than 24 hours refuses the enrolment.
 
 ### Grants
 
-1. `ChallengeRequest` names action, target client, app and duration.
+1. `ChallengeRequest` names action, target client, app and duration or
+   `until_revoked`.
 2. The guard answers with the exact statement bytes. They contain a nonce for one
    use and the exporter value of this TLS connection.
 3. The client decodes them strictly, compares them with its request
@@ -158,7 +168,16 @@ of Google. A list that is missing or older than 24 hours refuses the enrolment.
   client. Revoking a client or replacing its approval key closes every grant it
   approved, with its streams.
 - A deadline is a `BootTime`, which counts suspend. Wall time is for logs only.
-  Grants live in memory, so a guard restart closes them.
+  Grants with a deadline live in memory, so a guard restart closes them.
+- `until_revoked` is the only way to say that a grant has no end. It comes with a
+  duration of 0, never with a deadline, so a peer that does not know the field reads a
+  grant that is over. The statement format allows it only for the role `assistant` and
+  only for opening; there is nothing to renew.
+- The guard stores such a grant as the signed approval and checks it again at each
+  start: signature, node, approver, channel key, role and app must still fit. It ends with a
+  revoke, a lock, the removal of the client or of its approver, a new approval key of
+  the approver, or when the app leaves the configuration. It does not come back; the owner
+  opens it again.
 - Policy decides the maximum duration; `MAX_GRANT_SECONDS` is the outer limit of
   the format.
 - A WebAuthn assertion must be made for `hub.internal`, with user presence and
@@ -172,14 +191,17 @@ of Google. A list that is missing or older than 24 hours refuses the enrolment.
 - The guard stamps the node on a signal of an adapter, and the relay checks it
   against the tunnel. The acknowledgement follows delivery to the next hop.
 - Task calls work only for the assistant role. The guard adds the client
-  identifier, so the adapter can limit a client to its own tasks.
+  identifier, so the adapter can limit a client to its own targets and tasks.
+- `TargetList.targets` names the agents, models and efforts a caller may choose for each
+  target. `StartTask.agent` asks for one of them; an unset field takes the first listed
+  value, and anything else is `AGENT_NOT_ALLOWED`. `StartTask.title` becomes the name of the thread.
 - Task text is at most 12 KiB, a result at most 2000 characters. `start` and
   `send` carry an idempotency key: a repeat returns the first answer, the same key
   with other content gives `IDEMPOTENCY_CONFLICT`.
 - The guard tells the tasks adapter which clients have access: right after the
   adapter connects and after each change. While a client has none, the adapter
   refuses `start` and `send` and stops its running tasks, whether access ended by
-  time, `Lock`, a closed grant or a revoked client. An adapter that was away learns
+  `Lock`, a closed grant or a revoked client. An adapter that was away learns
   the state when it connects. What a stop does is in the
   [adapter README](adapters/t3-adapter/README.md#end-of-access).
 - `turn` is 1 after `start` and grows by one with each accepted `send`.
@@ -197,7 +219,7 @@ of Google. A list that is missing or older than 24 hours refuses the enrolment.
 - `at_unix_ms` is the date of the node at the answer. A client reports a difference
   of more than 5 minutes to its own date. An older guard sends 0, which means that
   nothing is compared.
-- `assistant_apps` holds the app of the assistant role and its longest grant. Only an
+- `assistant_apps` holds the app of the assistant role, with `until_revoked`. Only an
   owner receives it.
 - `target_client_id` in a history entry is the client an action was for. It is empty
   when there was none and in records without one.

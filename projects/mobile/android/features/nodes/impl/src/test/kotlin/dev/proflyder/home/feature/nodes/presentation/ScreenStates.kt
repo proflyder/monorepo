@@ -31,7 +31,7 @@ internal object ScreenStates {
     private val granted = NodeFixtures.reading(
         grants = listOf(
             NodeFixtures.grant(HOUR * 3 / 2),
-            NodeFixtures.grant(6 * 24 * HOUR, NodeFixtures.ASSISTANT_ID, ASSISTANT_APP_ID, Role.ROLE_ASSISTANT),
+            NodeFixtures.assistantGrant(),
         ),
     )
 
@@ -81,6 +81,14 @@ internal object ScreenStates {
         ),
     )
 
+    val closedAssistant = clients.copy(node = NodeFixtures.snapshot())
+
+    val oldAssistant = clients.copy(
+        node = NodeFixtures.snapshot(
+            NodeLive(reading = NodeFixtures.reading().copy(assistantApps = listOf(NodeApp(ASSISTANT_APP_ID, true, 24 * HOUR)))),
+        ),
+    )
+
     val noAssistantApp = clients.copy(
         node = NodeFixtures.snapshot(NodeLive(reading = NodeFixtures.reading().copy(assistantApps = emptyList()))),
     )
@@ -90,7 +98,7 @@ internal object ScreenStates {
         history = Listing(
             items = listOf(
                 line(7, AuditAction.AUDIT_ACTION_REVOKE_CLIENT, 0).copy(appId = "", targetClientId = NodeFixtures.nodeId(3)),
-                line(6, AuditAction.AUDIT_ACTION_OPEN_GRANT, 7 * 24 * HOUR)
+                line(6, AuditAction.AUDIT_ACTION_OPEN_GRANT, 0)
                     .copy(appId = ASSISTANT_APP_ID, targetClientId = NodeFixtures.ASSISTANT_ID),
                 line(5, AuditAction.AUDIT_ACTION_OPEN_APP, 0),
                 line(4, AuditAction.AUDIT_ACTION_OPEN_GRANT, HOUR).copy(targetClientId = NodeFixtures.clientId),
@@ -122,6 +130,8 @@ internal object ScreenStates {
         "node-removed" to removed,
         "node-clients" to clients,
         "node-history" to history,
+        "node-clients-assistant-closed" to closedAssistant,
+        "node-clients-old-node" to oldAssistant,
         "node-clients-no-app" to noAssistantApp,
     ) + clocks
 

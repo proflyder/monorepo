@@ -60,6 +60,7 @@ class HubNodeGatewayTest {
         asked += ask
         DeviceSignatureResult.Signed(byteArrayOf(9))
     }
+    private val lasting = order.copy(targetRole = Role.ROLE_ASSISTANT, seconds = 0, isUntilRevoked = true)
     private var statement: GrantStatement.Builder.() -> Unit = {}
     private var accepted: ApprovalAccepted.Builder.() -> Unit = {}
     private val hub = FakeHub(::answer)
@@ -74,7 +75,7 @@ class HubNodeGatewayTest {
         assertTrue(reading.apps.single().isRunning)
         assertEquals(60 * NodeFixtures.SECOND_NANOS + 5, reading.grants.single().deadlineNanos)
         assertEquals(record.id, hub.nodes.single().id)
-        assertEquals(listOf("tasks" to 2 * HOUR), reading.assistantApps.map { it.id to it.maxSeconds })
+        assertEquals(listOf("tasks" to true), reading.assistantApps.map { it.id to it.isUntilRevoked })
         assertEquals(ClockTrouble.NodeDate, reading.clock)
     }
 
@@ -149,6 +150,29 @@ class HubNodeGatewayTest {
     }
 
     @Test
+    fun accessUntilRevokedIsOrderedAndAcceptedOnlyAsSuch() = runTest {
+        statement = { role = Role.ROLE_ASSISTANT }
+        accepted = { grant = lastingGrant() }
+        val result = gateway.approve(record, lasting, signs)
+        val opened = checkNotNull(((result as HubResult.Success).value as Approval.Accepted).grant)
+        assertTrue(opened.isUntilRevoked && opened.isOpen(Long.MAX_VALUE))
+        assertTrue(hub.requests.first { it.hasChallenge() }.challenge.untilRevoked)
+
+        accepted = { grant = lastingGrant().toBuilder().setUntilRevoked(false).setRemainingS(HOUR).build() }
+        assertEquals(outOfProtocol(), gateway.approve(record, lasting, signs))
+        accepted = { grant = lastingGrant() }
+        assertEquals(outOfProtocol(), gateway.approve(record, lasting.copy(seconds = HOUR, isUntilRevoked = false), signs))
+    }
+
+    @Test
+    fun onlyAnAssistantGetsAccessUntilRevoked() = runTest {
+        assertEquals(outOfProtocol(), gateway.approve(record, lasting.copy(targetRole = Role.ROLE_OWNER), signs))
+        assertTrue(asked.isEmpty())
+        val claimed = NodeAnswers(clock).grant(lastingGrant().toBuilder().setRole(Role.ROLE_OWNER).build())
+        assertFalse(claimed.isUntilRevoked || claimed.isOpen(clock.elapsedNanos()))
+    }
+
+    @Test
     fun aStatementThatIsNotTheOrderIsNeverSigned() = runTest {
         val foreign = KeyIds.digest(byteArrayOf(1))
         val changes = mapOf<String, GrantStatement.Builder.() -> Unit>(
@@ -163,6 +187,10 @@ class HubNodeGatewayTest {
             "app" to { appId = "terminal" },
             "action" to { action = GrantAction.GRANT_ACTION_RENEW },
             "longer" to { durationS = HOUR + 1 },
+            "until revoked" to {
+                durationS = 0
+                untilRevoked = true
+            },
             "nonce" to { nonce = ByteString.copyFrom(ByteArray(8)) },
             "role" to { role = Role.ROLE_UNSPECIFIED },
         )
@@ -246,7 +274,7 @@ class HubNodeGatewayTest {
             keySha256 = ContractFixtures.key("node", "sha256"),
             clientId = decoded.clientId,
         )
-        val contractOrder = GrantOrder(decoded.action, decoded.targetClientId, decoded.role, decoded.appId, decoded.durationS)
+        val contractOrder = GrantOrder(decoded.action, decoded.targetClientId, decoded.role, decoded.appId, decoded.durationS, decoded.untilRevoked)
         HubNodeGateway(contractHub, keys, clock).approve(contractRecord, contractOrder, signs)
         return contractHub.requests.filter { it.hasApproval() }
     }
@@ -270,11 +298,13 @@ class HubNodeGatewayTest {
         .setRole(Role.ROLE_OWNER)
         .addApps(AppStatus.newBuilder().setAppId("t3-owner").setState(AppState.APP_STATE_RUNNING).setMaxDurationS(HOUR))
         .addApps(AppStatus.newBuilder().setAppId("../etc"))
-        .addAssistantApps(AppStatus.newBuilder().setAppId("tasks").setMaxDurationS(2 * HOUR))
+        .addAssistantApps(AppStatus.newBuilder().setAppId("tasks").setUntilRevoked(true))
         .setClockFault(ClockFault.CLOCK_FAULT_WALL_TIME)
 
     private fun grant(seconds: Int): Grant.Builder =
         Grant.newBuilder().setClientId(record.clientId).setAppId("t3-owner").setRole(Role.ROLE_OWNER).setRemainingS(seconds)
+
+    private fun lastingGrant(): Grant = grant(0).setRole(Role.ROLE_ASSISTANT).setUntilRevoked(true).build()
 
     private fun client(): EnrolledClient.Builder =
         EnrolledClient.newBuilder().setClientId(NodeFixtures.ASSISTANT_ID).setName("assistant").setRole(Role.ROLE_ASSISTANT)
@@ -296,6 +326,7 @@ class HubNodeGatewayTest {
         .setRole(Role.ROLE_OWNER)
         .setAction(frame.challenge.action)
         .setDurationS(frame.challenge.durationS)
+        .setUntilRevoked(frame.challenge.untilRevoked)
         .setNonce(ByteString.copyFrom(ByteArray(32) { 3 }))
         .setTlsExporter(ByteString.copyFrom(hub.exporter))
         .setPolicyRevision(1)

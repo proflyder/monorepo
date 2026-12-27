@@ -55,10 +55,12 @@ internal object NodeFixtures {
         isLocked: Boolean = false,
     ) = NodeReading(name, isLocked, Role.ROLE_OWNER, apps, grants, "1.0", listOf(assistantApp()))
 
-    fun assistantApp(seconds: Int = 30 * 24 * HOUR) = NodeApp(ASSISTANT_APP_ID, isRunning = false, maxSeconds = seconds)
+    fun assistantApp() = NodeApp(ASSISTANT_APP_ID, isRunning = false, maxSeconds = 0, isUntilRevoked = true)
 
     fun grant(seconds: Int = HOUR, client: String = clientId, app: String = T3_APP_ID, role: Role = Role.ROLE_OWNER) =
         NodeGrant(client, app, role, seconds * SECOND_NANOS)
+
+    fun assistantGrant() = NodeGrant(ASSISTANT_ID, ASSISTANT_APP_ID, Role.ROLE_ASSISTANT, deadlineNanos = 0, isUntilRevoked = true)
 
     fun snapshot(live: NodeLive = NodeLive(reading = reading()), record: NodeRecord = record()) = NodeSnapshot(record, live)
 
