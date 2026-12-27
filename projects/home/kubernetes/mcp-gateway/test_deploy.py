@@ -472,7 +472,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["TELEGRAM_CHAT_ID_FILE"], "/run/secrets/mcp-gateway-telegram/chat_id")
         self.assertEqual(env["MCP_BB_SSH_ADDR"], "${BB_CT_IP}:22")
         self.assertEqual(env["MCP_BB_SSH_USER"], "bb")
-        self.assertEqual(env["MCP_AGENT_WORK"], "bb")
+        self.assertEqual(env["MCP_AGENT_WORK"], "assistant")
         self.assertEqual(env["MCP_BB_SSH_KEY_FILE"], "/run/secrets/mcp-gateway-bb-ssh/id_ed25519")
         self.assertEqual(env["MCP_BB_KNOWN_HOSTS_FILE"], "/run/secrets/mcp-gateway-bb-ssh/known_hosts")
         self.assertEqual(env["MCP_BB_TARGETS_FILE"], "/etc/mcp-gateway/bb-targets.yaml")

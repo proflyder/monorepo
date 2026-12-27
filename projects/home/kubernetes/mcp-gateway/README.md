@@ -80,8 +80,8 @@ print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
 `HAOS_IP`, `STATION_IP`, `BB_CT_IP`, `BB_PROJECT_STATION_LAB`,
 `BB_PROJECT_ENGLISH_NOTES`.
 
-`MCP_AGENT_WORK` is `bb`; `assistant` sends agent calls to the personal instance
-over the existing `:8642` route.
+`MCP_AGENT_WORK` is `assistant`: agent calls go to the personal instance over the
+existing `:8642` route. `bb` is the way back.
 
 Agent groups: only `profile == personal` threads are ever exposed. Voice routes come
 from `MCP_VOICE_PROFILE_ROUTES` (`personal=assistant_agent_mode,work=assistant`):
