@@ -31,7 +31,8 @@ object GrantStatements {
             statement.action == request.action &&
             statement.targetClientId == request.targetClientId &&
             statement.appId == request.appId &&
-            statement.durationS == request.durationS
+            statement.durationS == request.durationS &&
+            statement.untilRevoked == request.untilRevoked
         ensure(same, ContractViolation.Reason.NOT_REQUESTED)
     }
 
@@ -51,6 +52,7 @@ object GrantStatements {
             .setNonce(statement.nonce)
             .setTlsExporter(statement.tlsExporter)
             .setPolicyRevision(statement.policyRevision)
+            .setUntilRevoked(statement.untilRevoked)
             .build()
             .toByteArray()
 
@@ -67,16 +69,17 @@ object GrantStatements {
 
     private fun fitsAction(statement: GrantStatement): Boolean {
         val hasApp = statement.appId.isNotEmpty()
-        val isTimed = statement.durationS in 1..HubContract.MAX_GRANT_SECONDS
-        val hasNoDuration = statement.durationS == 0
+        val isTimed = !statement.untilRevoked && statement.durationS in 1..HubContract.MAX_GRANT_SECONDS
+        val hasNoTerm = !statement.untilRevoked && statement.durationS == 0
         return when (statement.action) {
-            GrantAction.GRANT_ACTION_OPEN,
-            GrantAction.GRANT_ACTION_RENEW,
-            -> hasApp && isTimed
-
-            GrantAction.GRANT_ACTION_CLOSE -> hasApp && hasNoDuration
-            GrantAction.GRANT_ACTION_REVOKE_CLIENT -> !hasApp && hasNoDuration
+            GrantAction.GRANT_ACTION_OPEN -> hasApp && (isTimed || isLasting(statement))
+            GrantAction.GRANT_ACTION_RENEW -> hasApp && isTimed
+            GrantAction.GRANT_ACTION_CLOSE -> hasApp && hasNoTerm
+            GrantAction.GRANT_ACTION_REVOKE_CLIENT -> !hasApp && hasNoTerm
             else -> false
         }
     }
+
+    private fun isLasting(statement: GrantStatement): Boolean =
+        statement.untilRevoked && statement.durationS == 0 && statement.role == Role.ROLE_ASSISTANT
 }

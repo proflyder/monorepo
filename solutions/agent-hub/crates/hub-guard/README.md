@@ -64,7 +64,7 @@ may write to them. The guard account needs read access, for example `root:node-g
     },
     "t3-assistant": {
       "adapter": { "uid": 992, "gid": 992, "modes": ["tasks"] },
-      "max_duration_s": { "assistant": 2592000 }
+      "assistant": "until_revoked"
     }
   }
 }
@@ -78,7 +78,8 @@ may write to them. The guard account needs read access, for example `root:node-g
 | `android_app` | the only application whose key attestation is accepted; without it an enrolment needs `--allow-unattested` |
 | `connect` | `tcp:<loopback>:<port>` or `unix:<absolute path>`; needed for `owner` and `viewer` |
 | `adapter` | account of the app and its sockets; `tasks` goes with the `assistant` role and only with it |
-| `max_duration_s` | longest grant per role, at most 30 days; a role that is not listed gets no access |
+| `max_duration_s` | longest grant of `owner` and `viewer`, at most 30 days; a role that is not listed gets no access |
+| `assistant` | `until_revoked` is the only value: the role `assistant` gets access without an end. It needs `adapter` with the mode `tasks`. An `assistant` under `max_duration_s` is an error |
 
 At most 32 apps, and one app for the assistant. Unknown keys are errors.
 
@@ -153,6 +154,23 @@ The guard listens on `<adapters-dir>/<app>.<mode>.sock`, where the mode is
   adapter gets an empty `TaskAccess` before the connection closes. A closed connection
   alone means nothing to an adapter: its tasks go on. The guard waits 5 seconds for an
   adapter that does not read, then cuts the connection. Open calls fail at once.
+
+## Access until revoked
+
+`grants.json` in the state directory holds the grants of the role `assistant`: the signed
+approval and the time of opening. They survive a restart of the guard and of the machine.
+All other grants are gone after a restart.
+
+- The guard signs nothing itself. At the start it verifies each stored approval against
+  the client list and the configuration, and drops what no longer fits.
+- A file that is missing, damaged, readable for others or of another owner opens nothing.
+- A grant is written before it opens. If that fails, it stays closed.
+- An end is written at once. If that fails, access still ends, the guard deletes the
+  file or repeats the write every second, and a lock stays until it succeeds.
+- The adapter gets its first `TaskAccess` after the file is read, so a restart does not
+  stop tasks.
+- Whoever can write as the guard account can put back an older copy of the file with a
+  revoked grant. The guard cannot tell it from the current one.
 
 Remaining risk: the adapter runs as the account of its app. A compromised app
 account can forge signals or task answers of its own instance, but not of another

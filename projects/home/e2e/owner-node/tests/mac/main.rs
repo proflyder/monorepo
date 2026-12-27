@@ -1,9 +1,10 @@
 #![cfg(target_os = "macos")]
 
-use std::net::{SocketAddr, SocketAddrV4};
+mod assistant;
+
 use std::process::Command;
 
-use agent_hub_e2e::relay::{RelayProcess, relay_key};
+use agent_hub_e2e::relay::RelayProcess;
 use owner_node::layout::{T3_DATA, T3_WORKTREES};
 use owner_node::record::Record;
 use owner_node_e2e::{Lab, contained, end, eventually, processes};
@@ -76,14 +77,7 @@ fn a_node_joins_updates_returns_and_goes() {
     contained("a_node_joins_updates_returns_and_goes", |lab| {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let relay = runtime.block_on(RelayProcess::start());
-        let SocketAddr::V4(address) = relay.ports.nodes else {
-            panic!("no IPv4 address");
-        };
-        let config = lab.config(
-            SocketAddrV4::new(*address.ip(), address.port()),
-            hex::encode(relay_key().as_bytes()),
-        );
-        lab.install("0.1.0", &config);
+        lab.install("0.1.0", &lab.config_for(&relay));
         assert!(!lab.hub(&["joined"]).succeeded);
         let token = runtime.block_on(relay.token()).to_text();
         let joined = lab.hub_with(&["join"], &token);

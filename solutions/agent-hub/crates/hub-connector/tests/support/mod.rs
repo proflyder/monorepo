@@ -336,6 +336,7 @@ impl FakeNode {
             role: Role::ROLE_OWNER,
             action,
             duration_s: request.duration_s + u32::from(forged),
+            until_revoked: request.until_revoked,
             nonce: [7; 32],
             tls_exporter: peer.exporter,
             policy_revision: 1,
@@ -406,7 +407,7 @@ impl FakeNode {
             clock_fault: ClockFault::CLOCK_FAULT_WALL_TIME.into(),
             assistant_apps: vec![AppStatus {
                 app_id: "tasks".to_owned(),
-                max_duration_s: 7200,
+                until_revoked: true,
                 ..AppStatus::default()
             }],
             ..NodeStatus::default()

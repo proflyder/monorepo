@@ -84,7 +84,10 @@ class ContractTest {
 
     @Test
     fun `the statement decodes and only the requested one is signed`() {
-        val expected = contract.section("statement")
+        listOf("statement", "lasting_statement").map(contract::section).forEach(::assertSignsOnlyWhatWasAsked)
+    }
+
+    private fun assertSignsOnlyWhatWasAsked(expected: JsonObject) {
         val payload = expected.bytes("payload")
         val statement = GrantStatements.decode(payload)
         assertArrayEquals(expected.bytes("signed_bytes"), GrantStatements.signedBytes(payload))
@@ -93,6 +96,7 @@ class ContractTest {
             .setTargetClientId(expected.text("target_client_id"))
             .setAppId(expected.text("app_id"))
             .setDurationS(expected.text("duration_s").toInt())
+            .setUntilRevoked(expected.text("until_revoked").toBoolean())
             .build()
         val check = { asked: ChallengeRequest, exporter: ByteArray ->
             GrantStatements.requireAnswer(
@@ -106,6 +110,9 @@ class ContractTest {
         val exporter = expected.bytes("tls_exporter")
         check(request, exporter)
         assertRefused("duration") { check(request.toBuilder().setDurationS(1).build(), exporter) }
+        assertRefused("term") {
+            check(request.toBuilder().setUntilRevoked(!request.untilRevoked).build(), exporter)
+        }
         assertRefused("application") { check(request.toBuilder().setAppId("x").build(), exporter) }
         assertRefused("connection") { check(request, ByteArray(HubContract.EXPORTER_BYTES)) }
     }

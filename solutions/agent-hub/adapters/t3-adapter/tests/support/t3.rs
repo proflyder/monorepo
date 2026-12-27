@@ -25,6 +25,8 @@ pub struct FakeThread {
     pub title: String,
     pub status: &'static str,
     pub approval: bool,
+    pub request: String,
+    pub mode: String,
     pub answer: String,
     pub run_seconds: Option<i64>,
 }
@@ -102,6 +104,8 @@ impl FakeT3 {
             title: format!("{CANARY} title"),
             status,
             approval,
+            request: String::new(),
+            mode: "auto".to_owned(),
             answer: format!("{CANARY} answer"),
             run_seconds: None,
         });
@@ -272,15 +276,28 @@ fn accepted_arguments(tool: &str) -> &'static [&'static str] {
             "allProjects",
             "includeSubagents",
             "statuses",
-            "titleContains",
+            "clientRequestId",
             "cursor",
             "limit",
         ],
+        "t3_project_list" => &["cursor", "limit"],
         "t3_thread_read" => &["threadId", "view", "limit", "runLimit", "maxCharsPerItem"],
         "t3_thread_send" => &["threadId", "message", "mode", "clientRequestId"],
         "t3_thread_interrupt" => &["threadId", "stop", "clientRequestId"],
         _ => panic!("the adapter must not call {tool}"),
     }
+}
+
+fn projects(arguments: &Value) -> Value {
+    let first = arguments["cursor"] == 0;
+    let number = u8::from(!first) + 1;
+    json!({
+        "projects": [{
+            "id": format!("p-{number}"), "title": "Project",
+            "workspaceRoot": format!("/work/{number}"), "scripts": [],
+        }],
+        "nextCursor": first.then_some(1),
+    })
 }
 
 impl World {
@@ -292,6 +309,7 @@ impl World {
         match tool {
             "t3_thread_launch" => Some(self.launch(arguments)),
             "t3_thread_list" => Some(self.list(arguments)),
+            "t3_project_list" => Some(projects(arguments)),
             _ => {
                 let id = arguments["threadId"].as_str().expect("thread");
                 let thread = self.threads.iter_mut().find(|thread| thread.id == id)?;
@@ -306,16 +324,19 @@ impl World {
     }
 
     fn launch(&mut self, arguments: &Value) -> Value {
-        assert_eq!(
-            arguments["workspaceStrategy"],
-            json!({ "type": "worktree" })
-        );
+        let strategy = arguments["workspaceStrategy"]["type"].as_str();
+        assert!(matches!(strategy, Some("worktree" | "root")));
         let id = format!("mcp:launch:{}", self.threads.len());
         self.threads.push(FakeThread {
             id: id.clone(),
             title: arguments["title"].as_str().expect("title").to_owned(),
             status: "running",
             approval: false,
+            request: arguments["clientRequestId"]
+                .as_str()
+                .expect("request")
+                .to_owned(),
+            mode: arguments["runtimeMode"].as_str().expect("mode").to_owned(),
             answer: format!("{CANARY} answer"),
             run_seconds: None,
         });
@@ -323,11 +344,11 @@ impl World {
     }
 
     fn list(&self, arguments: &Value) -> Value {
-        let title = arguments["titleContains"].as_str().unwrap_or_default();
+        let request = arguments["clientRequestId"].as_str();
         let matching: Vec<_> = self
             .threads
             .iter()
-            .filter(|thread| thread.title.contains(title))
+            .filter(|thread| request.is_none_or(|request| thread.request == request))
             .filter(|thread| {
                 arguments["statuses"]
                     .as_array()
@@ -370,7 +391,8 @@ impl FakeThread {
         json!({
             "recentRuns": runs,
             "thread": {
-                "threadId": self.id, "title": self.title, "status": self.status, "runCount": 1,
+                "threadId": self.id, "projectId": "p-1", "runtimeMode": self.mode,
+                "title": self.title, "status": self.status, "runCount": 1,
                 "pendingRequestCount": u8::from(self.approval), "updatedAt": TIME,
             },
             "items": [

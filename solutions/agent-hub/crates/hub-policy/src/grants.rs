@@ -14,7 +14,7 @@ impl GrantTable {
     pub fn is_active(&self, key: &GrantKey, now: BootTime) -> bool {
         lock(&self.0)
             .get(key)
-            .is_some_and(|grant| grant.remaining(now).is_some())
+            .is_some_and(|grant| grant.is_active(now))
     }
 
     #[must_use]
@@ -32,7 +32,7 @@ impl GrantTable {
 
     #[must_use]
     pub fn take_expired(&self, now: BootTime) -> Vec<Grant> {
-        self.take_where(|grant| grant.remaining(now).is_none())
+        self.take_where(|grant| !grant.is_active(now))
     }
 }
 
@@ -44,14 +44,14 @@ impl GrantStore for GrantTable {
     fn active(&self, key: &GrantKey, now: BootTime) -> Option<Grant> {
         lock(&self.0)
             .get(key)
-            .filter(|grant| grant.remaining(now).is_some())
+            .filter(|grant| grant.is_active(now))
             .cloned()
     }
 
     fn list(&self, now: BootTime) -> Vec<Grant> {
         let mut grants: Vec<Grant> = lock(&self.0)
             .values()
-            .filter(|grant| grant.remaining(now).is_some())
+            .filter(|grant| grant.is_active(now))
             .cloned()
             .collect();
         grants.sort_by(|left, right| {
@@ -81,6 +81,7 @@ mod tests {
     use hub_protocol::key::AppId;
 
     use super::*;
+    use crate::End;
 
     const HOUR: Duration = Duration::from_secs(3600);
 
@@ -103,7 +104,7 @@ mod tests {
                 key: key(client, app),
                 role: Role::ROLE_OWNER,
                 opened_at: SystemTime::UNIX_EPOCH,
-                deadline: at(seconds),
+                end: End::At(at(seconds)),
             });
         }
         table

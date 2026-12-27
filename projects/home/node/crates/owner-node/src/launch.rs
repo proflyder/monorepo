@@ -7,11 +7,13 @@ use node_release::root::Root;
 use node_release::system::replace_file;
 use serde::{Deserialize, Serialize};
 
+use crate::assistant::targets::ensure_present;
 use crate::config::NodeConfig;
 use crate::environment::{self, Variables, neutral_folder};
 use crate::layout::{
     ADAPTER_PROGRAM, ADAPTER_STATE, ADAPTERS, CONTROL_SOCKET, GUARD_CONFIG, GUARD_PROGRAM,
-    GUARD_STATE, LOGS, PROGRAM, REVOCATIONS, T3_DATA, T3_PROGRAM, T3_SETTINGS, installed,
+    GUARD_STATE, LOGS, PROGRAM, REVOCATIONS, T3_DATA, T3_PROGRAM, T3_SETTINGS, TASKS_STATE,
+    installed,
 };
 use crate::process::clean;
 use crate::settings;
@@ -28,10 +30,14 @@ pub enum Part {
     Pairing,
     Adapter,
     Revocations,
+    TasksPairing,
+    Tasks,
 }
 
 impl Part {
-    pub const ALL: [Self; 5] = [
+    pub const ASSISTANT: [Self; 2] = [Self::TasksPairing, Self::Tasks];
+
+    pub const ALWAYS: [Self; 5] = [
         Self::Guard,
         Self::T3,
         Self::Pairing,
@@ -47,6 +53,8 @@ impl Part {
             Self::Pairing => "pairing",
             Self::Adapter => "adapter",
             Self::Revocations => "revocations",
+            Self::TasksPairing => "tasks-pairing",
+            Self::Tasks => "tasks",
         }
     }
 }
@@ -132,10 +140,17 @@ pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<La
         Part::Adapter => Launch {
             program: installed(root, ADAPTER_PROGRAM)?,
             arguments: vec!["signals".to_owned(), "--as-owner".to_owned()],
-            variables: environment::adapter(root, config)?,
+            variables: environment::signals(root, config)?,
+            folder: neutral_folder(),
+        },
+        Part::Tasks => Launch {
+            program: installed(root, ADAPTER_PROGRAM)?,
+            arguments: vec!["tasks".to_owned(), "--as-owner".to_owned()],
+            variables: environment::tasks(root, config)?,
             folder: neutral_folder(),
         },
         Part::Pairing => own_program(root, "serve-pairing")?,
+        Part::TasksPairing => own_program(root, "serve-tasks-pairing")?,
         Part::Revocations => own_program(root, "keep-revocations")?,
     })
 }
@@ -164,7 +179,11 @@ pub fn prepare(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<(
             write_settings(&root.path(T3_SETTINGS), config)
         }
         Part::Adapter => private_directory(&root.path(ADAPTER_STATE)),
-        Part::Guard | Part::Pairing | Part::Revocations => Ok(()),
+        Part::Tasks => {
+            private_directory(&root.path(TASKS_STATE))?;
+            ensure_present(root)
+        }
+        Part::Guard | Part::Pairing | Part::TasksPairing | Part::Revocations => Ok(()),
     }
 }
 
@@ -227,7 +246,7 @@ pub(crate) mod tests {
     #[test]
     fn every_program_and_every_path_is_in_the_own_folder() {
         let (_directory, root) = installed_root();
-        for part in Part::ALL {
+        for part in Part::ALWAYS.into_iter().chain(Part::ASSISTANT) {
             let launch = launch(part, &root, &example()).expect("launch");
             assert!(launch.program.starts_with(root.base()));
             for argument in launch.arguments.iter().map(Path::new) {

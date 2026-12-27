@@ -1050,9 +1050,12 @@ loopback connector and the screens.
   offline machine with the TLS alert `unrecognized_name`, which becomes `NODE_OFFLINE`.
   The VPN is mentioned only in an environment classified `Away`.
 - **App ids** follow the guard configuration of a node: `t3-owner` is the
-  instance the stock app opens, `t3-assistant` takes only assistant grants. The
-  owner's `NodeStatus` does not list the assistant app, so its id is fixed in
-  `StockApps.kt`.
+  instance the stock app opens, `t3-assistant` takes only assistant grants and
+  comes in `NodeStatus.assistant_apps`.
+- **Access of an assistant** has no duration: it is opened once and stays until it is
+  revoked. The app accepts `until_revoked` only for the role `assistant`; with any
+  other role such a grant counts as closed. A machine that does not offer it gets a hint to
+  update instead of the button.
 - **Closing.** *Close access* cuts all connections at once and then tells the
   machine. If the machine does not confirm, the page says so and the request is
   repeated on the next connection while the process lives; the grant also ends by

@@ -1,6 +1,6 @@
 mod frames;
 
-use buffa::Message as _;
+use buffa::{Enumeration as _, Message as _};
 use hub_identity::signer::Signer as _;
 use hub_protocol::channel::{
     ClientFrame, Denied, DenyCode, GrantAction, GuardFrame, OpenApp, Opened, Role, SignedEnvelope,
@@ -48,9 +48,21 @@ pub fn terms() -> GrantTerms {
         role: Role::ROLE_OWNER,
         action: GrantAction::GRANT_ACTION_OPEN,
         duration_s: 3600,
+        until_revoked: false,
         nonce: [0xa1; 32],
         tls_exporter: EXPORTER,
         policy_revision: 7,
+    }
+}
+
+#[must_use]
+pub fn lasting_terms() -> GrantTerms {
+    GrantTerms {
+        app: Some(AppId::parse("tasks").expect("application")),
+        role: Role::ROLE_ASSISTANT,
+        duration_s: 0,
+        until_revoked: true,
+        ..terms()
     }
 }
 
@@ -65,7 +77,8 @@ pub fn contract() -> Value {
         "constants": constants(),
         "keys": keys(),
         "enrolment": enrolment(),
-        "statement": statement_case(),
+        "statement": statement_case(&terms()),
+        "lasting_statement": statement_case(&lasting_terms()),
         "rejected_statements": rejected_statements(),
         "envelopes": envelopes(),
         "frames": frame_cases(),
@@ -144,22 +157,20 @@ fn enrolment() -> Value {
     })
 }
 
-fn statement_case() -> Value {
-    let terms = terms();
+fn statement_case(terms: &GrantTerms) -> Value {
+    let payload = terms.encode().expect("statement");
     json!({
         "node_id": terms.node.as_str(),
         "client_id": terms.client.as_str(),
         "target_client_id": terms.target().as_str(),
-        "app_id": "terminal",
-        "role": "ROLE_OWNER",
+        "app_id": terms.app.as_ref().map(AppId::as_str),
+        "role": terms.role.proto_name(),
         "action": "GRANT_ACTION_OPEN",
         "duration_s": terms.duration_s,
+        "until_revoked": terms.until_revoked,
         "tls_exporter": hex::encode(terms.tls_exporter),
-        "payload": hex::encode(statement()),
-        "signed_bytes": hex::encode(pre_authentication_encoding(
-            GRANT_PAYLOAD_TYPE,
-            &statement(),
-        )),
+        "payload": hex::encode(&payload),
+        "signed_bytes": hex::encode(pre_authentication_encoding(GRANT_PAYLOAD_TYPE, &payload)),
     })
 }
 
@@ -175,6 +186,7 @@ fn rejected_statements() -> Value {
         {"name": "unknown field", "payload": with(&[0x78, 1])},
         {"name": "repeated field", "payload": with(&[0x40, 1])},
         {"name": "zero duration", "payload": with(&[0x40, 0])},
+        {"name": "an owner until revoked", "payload": with(&[0x60, 1])},
         {"name": "truncated", "payload": hex::encode(&valid[..valid.len() - 1])},
         {"name": "missing fields", "payload": hex::encode(missing_target.encode_to_vec())},
         {"name": "empty", "payload": ""},

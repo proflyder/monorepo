@@ -3,15 +3,16 @@ use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_request::Request as TaskCall;
 use hub_protocol::channel::task_response::Response as TaskReply;
 use hub_protocol::channel::{
-    AppState, AppStatus, AuditAction, ClientFrame, ClockFault, EnrolmentPrepared, GetTaskResult,
-    GuardFrame, HistoryEntry, HistoryPage, ListTasks, NodeStatus, PrepareEnrolment, Role, TaskList,
-    TaskRequest, TaskResponse, TaskResult, TaskState, TaskStatus,
+    AgentChoice, AgentOption, AppState, AppStatus, AuditAction, ChallengeRequest, ClientFrame,
+    ClockFault, EnrolmentPrepared, GetTaskResult, Grant, GrantAction, GrantList, GuardFrame,
+    HistoryEntry, HistoryPage, ListTasks, NodeStatus, PrepareEnrolment, Role, StartTask, Target,
+    TargetList, TaskList, TaskRequest, TaskResponse, TaskResult, TaskState, TaskStatus,
 };
 use hub_protocol::contract::{CHANNEL_VERSIONS, ENROLMENT_NONCE_BYTES, KEY_COMMITMENT_BYTES};
 use hub_protocol::frame;
 use serde_json::{Value, json};
 
-use super::{CHANNEL_VERSION, terms};
+use super::{CHANNEL_VERSION, lasting_terms, terms};
 
 const AT_UNIX_MS: i64 = 1_767_225_600_000;
 
@@ -33,6 +34,14 @@ pub fn added() -> Vec<Value> {
         ),
         answered("node status of a first guard", node_status()),
         answered("node status", full_node_status()),
+        answered(
+            "node status with a lasting assistant",
+            lasting_node_status(),
+        ),
+        answered("grant until revoked", lasting_grants()),
+        requested("ask for a grant until revoked", lasting_request()),
+        answered("targets with agents", reply(targets())),
+        asked("start a task with a title and an agent", start()),
         answered("history of a first guard", history(String::new())),
         answered("history", history(terms().client.to_string())),
         answered("task status of a first guard", reply(task(0))),
@@ -114,6 +123,75 @@ fn full_node_status() -> NodeStatus {
         clock_fault: ClockFault::CLOCK_FAULT_WALL_TIME.into(),
         assistant_apps: vec![app("tasks", 2_592_000)],
         ..node_status()
+    }
+}
+
+fn lasting_node_status() -> NodeStatus {
+    NodeStatus {
+        assistant_apps: vec![AppStatus {
+            until_revoked: true,
+            ..app("tasks", 0)
+        }],
+        ..full_node_status()
+    }
+}
+
+fn lasting_grants() -> GrantList {
+    let terms = lasting_terms();
+    GrantList {
+        grants: vec![Grant {
+            client_id: terms.target().to_string(),
+            app_id: "tasks".to_owned(),
+            role: Role::ROLE_ASSISTANT.into(),
+            opened_at_unix_ms: AT_UNIX_MS,
+            until_revoked: true,
+            ..Grant::default()
+        }],
+        ..GrantList::default()
+    }
+}
+
+fn lasting_request() -> ChallengeRequest {
+    ChallengeRequest {
+        action: GrantAction::GRANT_ACTION_OPEN.into(),
+        target_client_id: lasting_terms().target().to_string(),
+        app_id: "tasks".to_owned(),
+        until_revoked: true,
+        ..ChallengeRequest::default()
+    }
+}
+
+fn targets() -> TargetList {
+    let agent = AgentOption {
+        provider: "agent-a".to_owned(),
+        model: "model-a".to_owned(),
+        efforts: vec!["low".to_owned(), "high".to_owned()],
+        ..AgentOption::default()
+    };
+    TargetList {
+        aliases: vec!["home".to_owned()],
+        targets: vec![Target {
+            alias: "home".to_owned(),
+            agents: vec![agent],
+            ..Target::default()
+        }],
+        ..TargetList::default()
+    }
+}
+
+fn start() -> StartTask {
+    let agent = AgentChoice {
+        provider: "agent-a".to_owned(),
+        effort: "high".to_owned(),
+        ..AgentChoice::default()
+    };
+    StartTask {
+        alias: "home".to_owned(),
+        text: "do it".to_owned(),
+        idempotency_key: "key-1".to_owned(),
+        title: "Fix the build".to_owned(),
+        agent: buffa::MessageField::some(agent),
+        ..StartTask::default()
     }
 }
 

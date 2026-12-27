@@ -24,6 +24,11 @@ pub fn read_owned_by(path: &Path, owner: Account, limit: u64) -> io::Result<Vec<
     read_limited(system::open_owned_by(path, folder_of(path)?, owner)?, limit)
 }
 
+pub fn read_private_of(path: &Path, owner: Account, limit: u64) -> io::Result<Vec<u8>> {
+    let file = system::open_private_of(path, folder_of(path)?, owner)?;
+    read_limited(file, limit)
+}
+
 pub fn replace_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let folder = folder_of(path)?;
     let temporary = folder.join(format!(".{}.tmp", hex::encode(crate::random::bytes::<8>())));

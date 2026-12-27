@@ -26,9 +26,13 @@ pub fn reply(reply: &Reply) {
         }
         Reply::Grants(grants) => {
             for grant in grants {
+                let term = grant.remaining_s.map_or_else(
+                    || "until revoked".to_owned(),
+                    |remaining| format!("{remaining} s left"),
+                );
                 println!(
-                    "{}  {}  {} s left  {} streams",
-                    grant.client, grant.app, grant.remaining_s, grant.open_streams
+                    "{}  {}  {term}  {} streams",
+                    grant.client, grant.app, grant.open_streams
                 );
             }
         }

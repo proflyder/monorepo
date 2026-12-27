@@ -1,5 +1,7 @@
 mod support;
 
+use std::path::PathBuf;
+
 use hub_protocol::channel::__buffa::oneof::task_response::Response;
 use hub_protocol::channel::{
     DenyCode, GetTaskResult, GetTaskStatus, ListTargets, SendToTask, StartTask, StopTask, TaskState,
@@ -7,16 +9,27 @@ use hub_protocol::channel::{
 use hub_protocol::contract::MAX_TASK_RESULT_CHARS;
 use support::guard::{GuardSide, response};
 use support::{Bench, CANARY};
+use t3_adapter::account::own_account;
 use t3_adapter::app;
-use t3_adapter::tasks::AllowList;
+use t3_adapter::private_file::replace_private;
+use t3_adapter::tasks::RulesFile;
 
 const CLIENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const LIST: &[u8] = br#"{"targets":{"home":{"project":"p-1","provider":"claude","model":"m",
-    "effort":{"option":"effort","value":"low"},"mode":"auto-accept-edits"}}}"#;
+const LIST: &str = r#"{"clients":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"targets":{
+    "home":{"project":"p-1","mode":"auto-accept-edits","workspace":"project",
+    "agents":[{"provider":"claudeAgent","model":"m",
+    "effort":{"option":"effort","values":["low"]}}]}}}}}"#;
+
+fn write_list(bench: &Bench, content: &str) -> PathBuf {
+    let path = bench.folder.path().join("targets.json");
+    replace_private(&path, content.as_bytes()).expect("list");
+    path
+}
 
 async fn started(bench: &Bench) -> GuardSide {
-    let allowed = AllowList::parse(LIST).expect("list");
-    app::tasks(&bench.supervisor, &bench.common(), bench.pairing(), allowed)
+    let owner = own_account().expect("account");
+    let rules = RulesFile::new(write_list(bench, LIST), owner);
+    app::tasks(&bench.supervisor, &bench.common(), bench.pairing(), rules)
         .await
         .expect("start");
     let guard = bench.guard.accept().await;
@@ -52,6 +65,7 @@ async fn a_task_goes_from_start_to_stop_and_leaves_no_text_behind() {
         alias: "home".to_owned(),
         text: format!("{CANARY} prompt"),
         idempotency_key: "k-1".to_owned(),
+        title: "Fix the build".to_owned(),
         ..StartTask::default()
     };
     let first = guard.ask(CLIENT, start.clone()).await;
@@ -63,6 +77,8 @@ async fn a_task_goes_from_start_to_stop_and_leaves_no_text_behind() {
     let launched = bench.t3.world().calls[0].1.clone();
     assert_eq!(launched["runtimeMode"], "auto-accept-edits");
     assert_eq!(launched["modelSelection"]["options"][0]["value"], "low");
+    assert_eq!(launched["workspaceStrategy"]["type"], "root");
+    assert_eq!(launched["title"], "Fix the build");
 
     bench.t3.world().threads[0].approval = true;
     let status = GetTaskStatus {
@@ -109,7 +125,7 @@ async fn a_task_goes_from_start_to_stop_and_leaves_no_text_behind() {
     let stopped = guard.ask(CLIENT, stop).await;
     assert_eq!(state(&stopped), TaskState::TASK_STATE_STOPPED);
     bench.stop().await;
-    assert_eq!(bench.t3.world().accesses, ["auto-accept-edits"]);
+    assert_eq!(bench.t3.world().accesses, ["auto"]);
     let mut tools = bench.t3.tools();
     tools.sort_unstable();
     tools.dedup();
@@ -193,4 +209,36 @@ async fn a_task_stops_when_the_adapter_learns_that_the_access_ended() {
             .any(|tool| tool == "t3_thread_interrupt")
     );
     bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_new_list_counts_without_a_restart() {
+    let bench = Bench::new().await;
+    let mut guard = started(&bench).await;
+    for (content, count) in [(r#"{"clients":{}}"#, 0), (LIST, 1)] {
+        write_list(&bench, content);
+        let targets = guard.ask(CLIENT, ListTargets::default()).await;
+        assert!(matches!(targets, Response::Targets(list) if list.targets.len() == count));
+    }
+    write_list(&bench, "{}");
+    let refused = guard.ask(CLIENT, ListTargets::default()).await;
+    assert_eq!(code(&refused), Some(DenyCode::DENY_CODE_APP_UNAVAILABLE));
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn projects_are_listed_with_a_token_that_only_reads_and_is_returned() {
+    let bench = Bench::new().await;
+    let projects = app::list_projects(&bench.common().t3_origin, bench.pairing())
+        .await
+        .expect("projects");
+    let folders: Vec<_> = projects
+        .iter()
+        .map(|project| (project.id.as_str(), project.folder.as_str()))
+        .collect();
+    assert_eq!(folders, [("p-1", "/work/1"), ("p-2", "/work/2")]);
+    let world = bench.t3.world();
+    assert_eq!(world.accesses, ["read-only"]);
+    assert!(world.tokens.is_empty());
+    drop(world);
 }

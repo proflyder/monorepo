@@ -1,9 +1,12 @@
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_request::Request;
 use hub_protocol::channel::task_response::Response as TaskReply;
-use hub_protocol::channel::{Denied, DenyCode, TaskRequest, TaskResponse};
+use hub_protocol::channel::{
+    AgentChoice, Denied, DenyCode, StartTask, TargetList, TaskRequest, TaskResponse,
+};
 use hub_protocol::contract::{
-    MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS, MAX_TASK_TEXT_BYTES,
+    MAX_AGENT_FIELD_CHARS, MAX_IDEMPOTENCY_KEY_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS,
+    MAX_TASK_TEXT_BYTES, MAX_TASK_TITLE_CHARS,
 };
 use hub_transport::ByteStream;
 
@@ -69,7 +72,9 @@ fn check_request(request: &TaskRequest) -> Result<(), DenyCode> {
         None => return Err(DenyCode::DENY_CODE_REQUEST_UNSUPPORTED),
         Some(Request::Targets(_) | Request::List(_)) => true,
         Some(Request::Start(start)) => {
-            !start.alias.is_empty() && fits(&start.text, &start.idempotency_key)
+            !start.alias.is_empty()
+                && fits(&start.text, &start.idempotency_key)
+                && fits_a_label(start)
         }
         Some(Request::Send(send)) => {
             !send.task_id.is_empty() && fits(&send.text, &send.idempotency_key)
@@ -83,6 +88,17 @@ fn check_request(request: &TaskRequest) -> Result<(), DenyCode> {
     } else {
         Err(DenyCode::DENY_CODE_PROTOCOL_VIOLATION)
     }
+}
+
+fn fits_a_label(start: &StartTask) -> bool {
+    let short = |text: &str| text.chars().count() <= MAX_AGENT_FIELD_CHARS;
+    let named =
+        |agent: &AgentChoice| short(&agent.provider) && short(&agent.model) && short(&agent.effort);
+    start.title.chars().count() <= MAX_TASK_TITLE_CHARS && start.agent.as_option().is_none_or(named)
+}
+
+fn is_short(list: &TargetList) -> bool {
+    list.aliases.len() <= MAX_LIST_ENTRIES && list.targets.len() <= MAX_LIST_ENTRIES
 }
 
 fn checked_response(response: TaskResponse) -> Result<TaskResponse, DenyCode> {
@@ -99,6 +115,7 @@ fn checked_response(response: TaskResponse) -> Result<TaskResponse, DenyCode> {
         Some(TaskReply::Result(result)) if result.text.chars().count() > MAX_TASK_RESULT_CHARS => {
             Err(DenyCode::DENY_CODE_INTERNAL)
         }
+        Some(TaskReply::Targets(list)) if !is_short(list) => Err(DenyCode::DENY_CODE_INTERNAL),
         Some(TaskReply::List(list)) if list.tasks.len() > MAX_LIST_ENTRIES => {
             Err(DenyCode::DENY_CODE_INTERNAL)
         }
@@ -115,6 +132,7 @@ fn task_code(denied: &Denied) -> DenyCode {
             matches!(
                 code,
                 DenyCode::DENY_CODE_TARGET_UNKNOWN
+                    | DenyCode::DENY_CODE_AGENT_NOT_ALLOWED
                     | DenyCode::DENY_CODE_TASK_UNKNOWN
                     | DenyCode::DENY_CODE_TASK_WAITS_FOR_OWNER
                     | DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT

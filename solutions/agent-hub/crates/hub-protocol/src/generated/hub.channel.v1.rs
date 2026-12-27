@@ -1411,6 +1411,7 @@ pub enum DenyCode {
     DENY_CODE_TASK_WAITS_FOR_OWNER = 20i32,
     DENY_CODE_IDEMPOTENCY_CONFLICT = 21i32,
     DENY_CODE_INTERNAL = 22i32,
+    DENY_CODE_AGENT_NOT_ALLOWED = 23i32,
 }
 impl DenyCode {
     ///Idiomatic alias for [`Self::DENY_CODE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -1482,6 +1483,9 @@ impl DenyCode {
     ///Idiomatic alias for [`Self::DENY_CODE_INTERNAL`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Internal: Self = Self::DENY_CODE_INTERNAL;
+    ///Idiomatic alias for [`Self::DENY_CODE_AGENT_NOT_ALLOWED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const AgentNotAllowed: Self = Self::DENY_CODE_AGENT_NOT_ALLOWED;
 }
 impl ::core::default::Default for DenyCode {
     fn default() -> Self {
@@ -1514,6 +1518,7 @@ impl ::buffa::Enumeration for DenyCode {
             20i32 => ::core::option::Option::Some(Self::DENY_CODE_TASK_WAITS_FOR_OWNER),
             21i32 => ::core::option::Option::Some(Self::DENY_CODE_IDEMPOTENCY_CONFLICT),
             22i32 => ::core::option::Option::Some(Self::DENY_CODE_INTERNAL),
+            23i32 => ::core::option::Option::Some(Self::DENY_CODE_AGENT_NOT_ALLOWED),
             _ => ::core::option::Option::None,
         }
     }
@@ -1545,6 +1550,7 @@ impl ::buffa::Enumeration for DenyCode {
             Self::DENY_CODE_TASK_WAITS_FOR_OWNER => "DENY_CODE_TASK_WAITS_FOR_OWNER",
             Self::DENY_CODE_IDEMPOTENCY_CONFLICT => "DENY_CODE_IDEMPOTENCY_CONFLICT",
             Self::DENY_CODE_INTERNAL => "DENY_CODE_INTERNAL",
+            Self::DENY_CODE_AGENT_NOT_ALLOWED => "DENY_CODE_AGENT_NOT_ALLOWED",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -1602,6 +1608,9 @@ impl ::buffa::Enumeration for DenyCode {
                 ::core::option::Option::Some(Self::DENY_CODE_IDEMPOTENCY_CONFLICT)
             }
             "DENY_CODE_INTERNAL" => ::core::option::Option::Some(Self::DENY_CODE_INTERNAL),
+            "DENY_CODE_AGENT_NOT_ALLOWED" => {
+                ::core::option::Option::Some(Self::DENY_CODE_AGENT_NOT_ALLOWED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -1630,6 +1639,7 @@ impl ::buffa::Enumeration for DenyCode {
             Self::DENY_CODE_TASK_WAITS_FOR_OWNER,
             Self::DENY_CODE_IDEMPOTENCY_CONFLICT,
             Self::DENY_CODE_INTERNAL,
+            Self::DENY_CODE_AGENT_NOT_ALLOWED,
         ]
     }
 }
@@ -3156,6 +3166,8 @@ pub struct ChallengeRequest {
     pub app_id: ::buffa::alloc::string::String,
     /// Field 4: `duration_s`
     pub duration_s: u32,
+    /// Field 5: `until_revoked`
+    pub until_revoked: bool,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -3166,6 +3178,7 @@ impl ::core::fmt::Debug for ChallengeRequest {
             .field("target_client_id", &self.target_client_id)
             .field("app_id", &self.app_id)
             .field("duration_s", &self.duration_s)
+            .field("until_revoked", &self.until_revoked)
             .finish()
     }
 }
@@ -3211,6 +3224,9 @@ impl ::buffa::Message for ChallengeRequest {
         if self.duration_s != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.duration_s) as u64;
         }
+        if self.until_revoked {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3231,6 +3247,9 @@ impl ::buffa::Message for ChallengeRequest {
         }
         if self.duration_s != 0u32 {
             ::buffa::types::put_uint32_field(4u32, self.duration_s, buf);
+        }
+        if self.until_revoked {
+            ::buffa::types::put_bool_field(5u32, self.until_revoked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3267,6 +3286,10 @@ impl ::buffa::Message for ChallengeRequest {
                 ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
                 self.duration_s = ::buffa::types::decode_uint32(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
+                self.until_revoked = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3279,6 +3302,7 @@ impl ::buffa::Message for ChallengeRequest {
         self.target_client_id.clear();
         self.app_id.clear();
         self.duration_s = 0u32;
+        self.until_revoked = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3423,6 +3447,8 @@ pub struct GrantStatement {
     pub tls_exporter: ::buffa::alloc::vec::Vec<u8>,
     /// Field 11: `policy_revision`
     pub policy_revision: u64,
+    /// Field 12: `until_revoked`
+    pub until_revoked: bool,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -3440,6 +3466,7 @@ impl ::core::fmt::Debug for GrantStatement {
             .field("nonce", &self.nonce)
             .field("tls_exporter", &self.tls_exporter)
             .field("policy_revision", &self.policy_revision)
+            .field("until_revoked", &self.until_revoked)
             .finish()
     }
 }
@@ -3509,6 +3536,9 @@ impl ::buffa::Message for GrantStatement {
         if self.policy_revision != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.policy_revision) as u64;
         }
+        if self.until_revoked {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3553,6 +3583,9 @@ impl ::buffa::Message for GrantStatement {
         }
         if self.policy_revision != 0u64 {
             ::buffa::types::put_uint64_field(11u32, self.policy_revision, buf);
+        }
+        if self.until_revoked {
+            ::buffa::types::put_bool_field(12u32, self.until_revoked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3632,6 +3665,10 @@ impl ::buffa::Message for GrantStatement {
                 ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
                 self.policy_revision = ::buffa::types::decode_uint64(buf)?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
+                self.until_revoked = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3651,6 +3688,7 @@ impl ::buffa::Message for GrantStatement {
         self.nonce.clear();
         self.tls_exporter.clear();
         self.policy_revision = 0u64;
+        self.until_revoked = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -4293,6 +4331,8 @@ pub struct Grant {
     pub opened_at_unix_ms: i64,
     /// Field 6: `open_streams`
     pub open_streams: u32,
+    /// Field 7: `until_revoked`
+    pub until_revoked: bool,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -4305,6 +4345,7 @@ impl ::core::fmt::Debug for Grant {
             .field("remaining_s", &self.remaining_s)
             .field("opened_at_unix_ms", &self.opened_at_unix_ms)
             .field("open_streams", &self.open_streams)
+            .field("until_revoked", &self.until_revoked)
             .finish()
     }
 }
@@ -4356,6 +4397,9 @@ impl ::buffa::Message for Grant {
         if self.open_streams != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.open_streams) as u64;
         }
+        if self.until_revoked {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4382,6 +4426,9 @@ impl ::buffa::Message for Grant {
         }
         if self.open_streams != 0u32 {
             ::buffa::types::put_uint32_field(6u32, self.open_streams, buf);
+        }
+        if self.until_revoked {
+            ::buffa::types::put_bool_field(7u32, self.until_revoked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4426,6 +4473,10 @@ impl ::buffa::Message for Grant {
                 ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
                 self.open_streams = ::buffa::types::decode_uint32(buf)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
+                self.until_revoked = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4440,6 +4491,7 @@ impl ::buffa::Message for Grant {
         self.remaining_s = 0u32;
         self.opened_at_unix_ms = 0i64;
         self.open_streams = 0u32;
+        self.until_revoked = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5146,6 +5198,8 @@ pub struct AppStatus {
     pub state: ::buffa::EnumValue<AppState>,
     /// Field 3: `max_duration_s`
     pub max_duration_s: u32,
+    /// Field 4: `until_revoked`
+    pub until_revoked: bool,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -5155,6 +5209,7 @@ impl ::core::fmt::Debug for AppStatus {
             .field("app_id", &self.app_id)
             .field("state", &self.state)
             .field("max_duration_s", &self.max_duration_s)
+            .field("until_revoked", &self.until_revoked)
             .finish()
     }
 }
@@ -5197,6 +5252,9 @@ impl ::buffa::Message for AppStatus {
         if self.max_duration_s != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.max_duration_s) as u64;
         }
+        if self.until_revoked {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5214,6 +5272,9 @@ impl ::buffa::Message for AppStatus {
         }
         if self.max_duration_s != 0u32 {
             ::buffa::types::put_uint32_field(3u32, self.max_duration_s, buf);
+        }
+        if self.until_revoked {
+            ::buffa::types::put_bool_field(4u32, self.until_revoked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5243,6 +5304,10 @@ impl ::buffa::Message for AppStatus {
                 ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
                 self.max_duration_s = ::buffa::types::decode_uint32(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(tag, ::buffa::encoding::WireType::Varint)?;
+                self.until_revoked = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5254,6 +5319,7 @@ impl ::buffa::Message for AppStatus {
         self.app_id.clear();
         self.state = ::buffa::EnumValue::from(0);
         self.max_duration_s = 0u32;
+        self.until_revoked = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -7090,6 +7156,8 @@ impl ::buffa::ExtensionSet for ListTargets {
 pub struct TargetList {
     /// Field 1: `aliases`
     pub aliases: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 2: `targets`
+    pub targets: ::buffa::alloc::vec::Vec<Target>,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -7097,6 +7165,7 @@ impl ::core::fmt::Debug for TargetList {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("TargetList")
             .field("aliases", &self.aliases)
+            .field("targets", &self.targets)
             .finish()
     }
 }
@@ -7123,21 +7192,32 @@ impl ::buffa::Message for TargetList {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         for v in &self.aliases {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        for v in &self.targets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size +=
+                1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64 + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
-    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+    fn write_to(&self, __cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         for v in &self.aliases {
             ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        for v in &self.targets {
+            ::buffa::types::put_len_delimited_header(2u32, u64::from(__cache.consume_next()), buf);
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7161,6 +7241,16 @@ impl ::buffa::Message for TargetList {
                 ctx.register_element_memory(::buffa::__private::element_footprint(&__elem))?;
                 self.aliases.push(__elem);
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(::buffa::__private::element_footprint(&elem))?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.targets.push(elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -7170,11 +7260,389 @@ impl ::buffa::Message for TargetList {
     }
     fn clear(&mut self) {
         self.aliases.clear();
+        self.targets.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
 impl ::buffa::ExtensionSet for TargetList {
     const PROTO_FQN: &'static str = "hub.channel.v1.TargetList";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+pub struct Target {
+    /// Field 1: `alias`
+    pub alias: ::buffa::alloc::string::String,
+    /// Field 2: `agents`
+    pub agents: ::buffa::alloc::vec::Vec<AgentOption>,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Target {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Target")
+            .field("alias", &self.alias)
+            .field("agents", &self.agents)
+            .finish()
+    }
+}
+impl Target {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.Target";
+}
+::buffa::impl_default_instance!(Target);
+impl ::buffa::MessageName for Target {
+    const PACKAGE: &'static str = "hub.channel.v1";
+    const NAME: &'static str = "Target";
+    const FULL_NAME: &'static str = "hub.channel.v1.Target";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.Target";
+}
+impl ::buffa::Message for Target {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.alias.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.alias) as u64;
+        }
+        for v in &self.agents {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size +=
+                1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64 + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, __cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.alias.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.alias, buf);
+        }
+        for v in &self.agents {
+            ::buffa::types::put_len_delimited_header(2u32, u64::from(__cache.consume_next()), buf);
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.alias, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(::buffa::__private::element_footprint(&elem))?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.agents.push(elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.alias.clear();
+        self.agents.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Target {
+    const PROTO_FQN: &'static str = "hub.channel.v1.Target";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+pub struct AgentOption {
+    /// Field 1: `provider`
+    pub provider: ::buffa::alloc::string::String,
+    /// Field 2: `model`
+    pub model: ::buffa::alloc::string::String,
+    /// Field 3: `efforts`
+    pub efforts: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for AgentOption {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("AgentOption")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("efforts", &self.efforts)
+            .finish()
+    }
+}
+impl AgentOption {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.AgentOption";
+}
+::buffa::impl_default_instance!(AgentOption);
+impl ::buffa::MessageName for AgentOption {
+    const PACKAGE: &'static str = "hub.channel.v1";
+    const NAME: &'static str = "AgentOption";
+    const FULL_NAME: &'static str = "hub.channel.v1.AgentOption";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.AgentOption";
+}
+impl ::buffa::Message for AgentOption {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.provider.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.provider) as u64;
+        }
+        if !self.model.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.model) as u64;
+        }
+        for v in &self.efforts {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.provider.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.provider, buf);
+        }
+        if !self.model.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.model, buf);
+        }
+        for v in &self.efforts {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.provider, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.model, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(::buffa::__private::element_footprint(&__elem))?;
+                self.efforts.push(__elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.provider.clear();
+        self.model.clear();
+        self.efforts.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for AgentOption {
+    const PROTO_FQN: &'static str = "hub.channel.v1.AgentOption";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+pub struct AgentChoice {
+    /// Field 1: `provider`
+    pub provider: ::buffa::alloc::string::String,
+    /// Field 2: `model`
+    pub model: ::buffa::alloc::string::String,
+    /// Field 3: `effort`
+    pub effort: ::buffa::alloc::string::String,
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for AgentChoice {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("AgentChoice")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("effort", &self.effort)
+            .finish()
+    }
+}
+impl AgentChoice {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.AgentChoice";
+}
+::buffa::impl_default_instance!(AgentChoice);
+impl ::buffa::MessageName for AgentChoice {
+    const PACKAGE: &'static str = "hub.channel.v1";
+    const NAME: &'static str = "AgentChoice";
+    const FULL_NAME: &'static str = "hub.channel.v1.AgentChoice";
+    const TYPE_URL: &'static str = "type.googleapis.com/hub.channel.v1.AgentChoice";
+}
+impl ::buffa::Message for AgentChoice {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.provider.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.provider) as u64;
+        }
+        if !self.model.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.model) as u64;
+        }
+        if !self.effort.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.effort) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.provider.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.provider, buf);
+        }
+        if !self.model.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.model, buf);
+        }
+        if !self.effort.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.effort, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.provider, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.model, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.effort, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.provider.clear();
+        self.model.clear();
+        self.effort.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for AgentChoice {
+    const PROTO_FQN: &'static str = "hub.channel.v1.AgentChoice";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -7190,6 +7658,10 @@ pub struct StartTask {
     pub text: ::buffa::alloc::string::String,
     /// Field 3: `idempotency_key`
     pub idempotency_key: ::buffa::alloc::string::String,
+    /// Field 4: `title`
+    pub title: ::buffa::alloc::string::String,
+    /// Field 5: `agent`
+    pub agent: ::buffa::MessageField<AgentChoice, ::buffa::Inline<AgentChoice>>,
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
@@ -7199,6 +7671,8 @@ impl ::core::fmt::Debug for StartTask {
             .field("alias", &self.alias)
             .field("text", &self.text)
             .field("idempotency_key", &self.idempotency_key)
+            .field("title", &self.title)
+            .field("agent", &self.agent)
             .finish()
     }
 }
@@ -7225,7 +7699,7 @@ impl ::buffa::Message for StartTask {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -7238,10 +7712,20 @@ impl ::buffa::Message for StartTask {
         if !self.idempotency_key.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.idempotency_key) as u64;
         }
+        if !self.title.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.title) as u64;
+        }
+        if self.agent.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.agent.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size +=
+                1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64 + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
-    fn write_to(&self, _cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
+    fn write_to(&self, __cache: &mut ::buffa::SizeCache, buf: &mut impl ::buffa::EncodeSink) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         if !self.alias.is_empty() {
@@ -7252,6 +7736,13 @@ impl ::buffa::Message for StartTask {
         }
         if !self.idempotency_key.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.idempotency_key, buf);
+        }
+        if !self.title.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.title, buf);
+        }
+        if self.agent.is_set() {
+            ::buffa::types::put_len_delimited_header(5u32, u64::from(__cache.consume_next()), buf);
+            self.agent.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7287,6 +7778,24 @@ impl ::buffa::Message for StartTask {
                 )?;
                 ::buffa::types::merge_string(&mut self.idempotency_key, buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.title, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.agent.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -7298,6 +7807,8 @@ impl ::buffa::Message for StartTask {
         self.alias.clear();
         self.text.clear();
         self.idempotency_key.clear();
+        self.title.clear();
+        self.agent = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }

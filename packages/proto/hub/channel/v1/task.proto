@@ -33,12 +33,32 @@ message ListTargets {}
 
 message TargetList {
   repeated string aliases = 1;
+  repeated Target targets = 2;
+}
+
+message Target {
+  string alias = 1;
+  repeated AgentOption agents = 2;
+}
+
+message AgentOption {
+  string provider = 1;
+  string model = 2;
+  repeated string efforts = 3;
+}
+
+message AgentChoice {
+  string provider = 1;
+  string model = 2;
+  string effort = 3;
 }
 
 message StartTask {
   string alias = 1;
   string text = 2;
   string idempotency_key = 3;
+  string title = 4;
+  AgentChoice agent = 5;
 }
 
 message GetTaskStatus {

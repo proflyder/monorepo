@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Duration;
 
 use hub_policy::rules::Rules;
-use hub_policy::{Policy, PolicyQuery};
+use hub_policy::{Policy, PolicyQuery, Term};
 use hub_protocol::channel::{DenyCode, Role};
 use hub_protocol::key::AppId;
 
@@ -78,8 +77,8 @@ impl Policy for LiveConfig {
         self.current().rules.revision()
     }
 
-    fn max_duration(&self, role: Role, app: &AppId) -> Option<Duration> {
-        self.current().rules.max_duration(role, app)
+    fn longest_term(&self, role: Role, app: &AppId) -> Option<Term> {
+        self.current().rules.longest_term(role, app)
     }
 
     fn check(&self, query: &PolicyQuery) -> Result<(), DenyCode> {

@@ -24,7 +24,6 @@ pub struct AppView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssistantView {
     pub app: AppId,
-    pub max_duration_s: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,11 +55,9 @@ pub async fn view<S: ByteStream>(
 
 fn assistant(apps: &[AppStatus]) -> Result<Vec<AssistantView>, CallError> {
     let ids = parse_apps(apps.iter().map(|app| app.app_id.as_str()))?;
-    let view = |(app, status): (AppId, &AppStatus)| AssistantView {
-        app,
-        max_duration_s: status.max_duration_s,
-    };
-    Ok(ids.into_iter().zip(apps).map(view).collect())
+    let offered = ids.into_iter().zip(apps);
+    let lasting = offered.filter(|(_, status)| status.until_revoked);
+    Ok(lasting.map(|(app, _)| AssistantView { app }).collect())
 }
 
 fn merged(status: NodeStatus, grants: &GrantList, own: &ClientId) -> Result<NodeView, CallError> {

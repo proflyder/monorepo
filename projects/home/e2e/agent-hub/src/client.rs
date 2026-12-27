@@ -117,6 +117,14 @@ impl Device {
     }
 
     #[must_use]
+    pub fn lasting(&self, app: &str) -> ChallengeRequest {
+        ChallengeRequest {
+            until_revoked: true,
+            ..self.wish(GrantAction::GRANT_ACTION_OPEN, app, 0)
+        }
+    }
+
+    #[must_use]
     pub fn revoking(&self) -> ChallengeRequest {
         self.wish(GrantAction::GRANT_ACTION_REVOKE_CLIENT, "", 0)
     }
@@ -130,6 +138,11 @@ impl Device {
     pub async fn dial(&self, relay: SocketAddr, node: KeyDigest) -> Channel<TcpStream> {
         let stream = TcpStream::connect(relay).await.expect("relay");
         self.secure(stream, node).await.expect("handshake")
+    }
+
+    pub async fn try_dial(&self, relay: SocketAddr, node: KeyDigest) -> Option<Channel<TcpStream>> {
+        let stream = TcpStream::connect(relay).await.ok()?;
+        self.secure(stream, node).await.ok()
     }
 
     pub async fn secure<S: ByteStream>(

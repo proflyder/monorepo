@@ -171,6 +171,7 @@ export const config = {
           "//solutions/agent-hub/crates/hub-guard:enrolment_tests",
           "//solutions/agent-hub/crates/hub-guard:grants_tests",
           "//solutions/agent-hub/crates/hub-guard:protocol_tests",
+          "//solutions/agent-hub/crates/hub-guard:standing_tests",
           "//solutions/agent-hub/crates/hub-guard:streams_tests",
           "//solutions/agent-hub/crates/hub-guard:rustfmt",
           "//solutions/agent-hub/crates/hub-guard:clippy",

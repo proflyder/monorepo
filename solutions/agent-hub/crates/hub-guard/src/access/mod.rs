@@ -24,7 +24,7 @@ use hub_identity::entropy::Entropy;
 use hub_policy::challenge::ChallengeBook;
 use hub_policy::grants::GrantTable;
 use hub_policy::limits::{Lockout, RateLimit};
-use hub_policy::{AuditEvent, GrantStore as _};
+use hub_policy::{AuditEvent, Grant, GrantKey, GrantStore as _};
 use hub_protocol::channel::{AuditAction, DenyCode};
 use hub_protocol::key::{ClientId, NodeId, PublicKey};
 use hub_protocol::port::Clock;
@@ -33,7 +33,7 @@ use tokio::sync::watch;
 use crate::audit::Recorder;
 use crate::config::LiveConfig;
 use crate::metrics::{Levels, Metrics};
-use crate::state::{Client, ClientRegistry, NodeLock, RegistryError};
+use crate::state::{Client, ClientRegistry, Judge, NodeLock, RegistryError, StandingGrants};
 use crate::whole_seconds;
 
 use desk::Desk;
@@ -92,6 +92,7 @@ pub struct Access {
     clients: ClientRegistry,
     node_lock: NodeLock,
     grants: GrantTable,
+    standing: StandingGrants,
     challenges: ChallengeBook,
     lockout: Lockout<ClientId>,
     requests: RateLimit<ClientId>,
@@ -105,8 +106,16 @@ pub struct Access {
 
 impl Access {
     pub fn load(parts: Parts, state: &Path) -> Result<Self, RegistryError> {
-        Ok(Self {
-            node_id: NodeId::from(parts.node.digest()),
+        let node_id = NodeId::from(parts.node.digest());
+        let clients = ClientRegistry::load(state.join("clients.json"))?;
+        let judge = Judge {
+            node: &node_id,
+            clients: &clients,
+            config: &parts.config,
+        };
+        let (standing, kept) = StandingGrants::load(state.join("grants.json"), judge);
+        let access = Self {
+            node_id,
             node: parts.node,
             clock: parts.clock,
             entropy: parts.entropy,
@@ -114,9 +123,10 @@ impl Access {
             config: parts.config,
             recorder: parts.recorder,
             metrics: parts.metrics,
-            clients: ClientRegistry::load(state.join("clients.json"))?,
+            clients,
             node_lock: NodeLock::load(state.join("locked")),
             grants: GrantTable::default(),
+            standing,
             challenges: ChallengeBook::default(),
             lockout: Lockout::default(),
             requests: RateLimit::new(REQUEST_BURST, REQUESTS_PER_SECOND),
@@ -126,7 +136,25 @@ impl Access {
             task_grants: watch::Sender::default(),
             enrolment_nonces: RateLimit::new(NONCE_BURST, NONCES_PER_SECOND),
             transition: Mutex::default(),
-        })
+        };
+        access.reopen(kept);
+        Ok(access)
+    }
+
+    fn reopen(&self, kept: Vec<Grant>) {
+        let open = !self.node_lock.is_locked();
+        for grant in kept.iter().filter(|_| open) {
+            self.grants.put(grant.clone());
+        }
+        let dropped: Vec<GrantKey> = kept
+            .into_iter()
+            .filter(|_| !open)
+            .map(|grant| grant.key)
+            .collect();
+        if let Err(error) = self.standing.forget(&dropped) {
+            tracing::error!(%error, "the stored grants are not up to date yet");
+        }
+        self.announce_task_grants();
     }
 
     #[must_use]
@@ -168,11 +196,14 @@ impl Access {
     pub fn enforce(&self) {
         let now = self.clock.boot_time();
         let expired = self.grants.take_expired(now);
-        self.end_grants(expired, AuditAction::AUDIT_ACTION_EXPIRE_GRANT);
+        let _pending = self.end_grants(expired, AuditAction::AUDIT_ACTION_EXPIRE_GRANT);
         self.desk.expire(now);
         self.recorder.flush();
         if let Err(error) = self.node_lock.store_pending() {
             tracing::error!(%error, "the lock is not stored yet");
+        }
+        if let Err(error) = self.standing.store_pending() {
+            tracing::error!(%error, "the stored grants are not up to date yet");
         }
         if let Err(error) = self.clients.store_pending() {
             tracing::error!(%error, "the client list is not stored yet");

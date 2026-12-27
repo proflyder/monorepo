@@ -27,7 +27,13 @@ pub enum RunMode {
     Tasks {
         #[command(flatten)]
         common: Common,
-        #[arg(long, env = "TARGETS_FILE", help = "Allow list, owned by root")]
+        #[command(flatten)]
+        issuer: Issuer,
+        #[arg(
+            long,
+            env = "TARGETS_FILE",
+            help = "Allow list, owned by root or by the user of --as-owner"
+        )]
         targets: PathBuf,
     },
 }
@@ -37,7 +43,7 @@ pub struct Issuer {
     #[cfg(any(target_os = "macos", windows))]
     #[arg(
         long,
-        help = "Take pairing codes from the user of this process, not from root"
+        help = "Trust the user of this process where root is expected otherwise"
     )]
     as_owner: bool,
 }
@@ -89,23 +95,24 @@ mod tests {
             mode,
             "--t3-origin=http://127.0.0.1:3773",
             "--pairing-socket=/p",
-            "--guard-socket=/g",
-            &format!("--guard-uid={ADMINISTRATOR}"),
-            "--state-dir=/s",
         ];
-        match Config::try_parse_from(line.iter().chain(extra)).ok()?.mode {
-            RunMode::Signals { issuer, .. } => issuer.user().ok(),
-            RunMode::Tasks { .. } => Some(ADMINISTRATOR),
-        }
+        let (RunMode::Signals { issuer, .. } | RunMode::Tasks { issuer, .. }) =
+            Config::try_parse_from(line.iter().chain(extra)).ok()?.mode;
+        issuer.user().ok()
     }
 
     #[test]
-    fn codes_come_from_root_unless_the_owner_says_otherwise() {
-        assert_eq!(issuer("signals", &[]), Some(ADMINISTRATOR));
-        assert_eq!(issuer("tasks", &["--targets=/t"]), Some(ADMINISTRATOR));
-        assert_eq!(issuer("tasks", &["--targets=/t", "--as-owner"]), None);
+    fn root_is_expected_unless_the_owner_says_otherwise() {
         let owner = cfg!(any(target_os = "macos", windows))
             .then(|| crate::account::own_account().expect("account"));
-        assert_eq!(issuer("signals", &["--as-owner"]), owner);
+        let guard = format!("--guard-uid={ADMINISTRATOR}");
+        let link = ["--guard-socket=/g", &guard, "--state-dir=/s"];
+        let with_targets = [&link[..], &["--targets=/t"]].concat();
+        for (mode, options) in [("signals", &link[..]), ("tasks", &with_targets)] {
+            assert_eq!(issuer(mode, options), Some(ADMINISTRATOR), "{mode}");
+            let as_owner = [options, &["--as-owner"]].concat();
+            assert_eq!(issuer(mode, &as_owner), owner, "{mode}");
+        }
+        assert_eq!(issuer("tasks", &link), None);
     }
 }

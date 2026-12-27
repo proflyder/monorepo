@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use hub_policy::{AuditEvent, Grant, GrantKey, GrantStore as _, Policy as _};
+use hub_policy::{AuditEvent, Grant, GrantKey, GrantStore as _, Policy as _, Term};
 use hub_protocol::channel::{
     AuditAction, CloseGrant, CloseGrantResult, DenyCode, LockResult, Role,
 };
@@ -137,24 +137,26 @@ impl Access {
             app,
         });
         let was_open = closed.is_some();
-        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+        let ended = self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         drop(transition);
+        ended?;
         Ok(CloseGrantResult {
             was_open,
             ..CloseGrantResult::default()
         })
     }
 
-    pub fn close_locally(&self, client: &ClientId, app: &AppId) -> bool {
+    pub fn close_locally(&self, client: &ClientId, app: &AppId) -> Result<bool, Refusal> {
         let transition = lock(&self.transition);
         let closed = self.grants.take(&GrantKey {
             client: client.clone(),
             app: app.clone(),
         });
         let was_open = closed.is_some();
-        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+        let ended = self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         drop(transition);
-        was_open
+        ended?;
+        Ok(was_open)
     }
 
     pub fn lock(&self, by: Option<&Client>) -> Result<LockResult, Refusal> {
@@ -165,7 +167,7 @@ impl Access {
         self.desk.cancel();
         let closed = self.grants.take_where(|_| true);
         let closed_grants = u32::try_from(closed.len()).unwrap_or(u32::MAX);
-        self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+        let ended = self.end_grants(closed, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         let mut event = self.event(AuditAction::AUDIT_ACTION_LOCK, by);
         if let Err(error) = &stored {
             tracing::error!(%error, "the node is locked, but only until a restart");
@@ -179,6 +181,7 @@ impl Access {
         }
         drop(transition);
         stored.map_err(|_| DenyCode::DENY_CODE_INTERNAL)?;
+        ended?;
         Ok(LockResult {
             closed_grants,
             ..LockResult::default()
@@ -187,6 +190,10 @@ impl Access {
 
     pub fn unlock(&self) -> Result<(), Refusal> {
         let transition = lock(&self.transition);
+        self.standing.store_pending().map_err(|error| {
+            tracing::error!(%error, "closed grants are not removed from the disk, the node stays locked");
+            DenyCode::DENY_CODE_INTERNAL
+        })?;
         self.recorder
             .require(self.event(AuditAction::AUDIT_ACTION_UNLOCK, None))?;
         let released = self.node_lock.release();
@@ -212,27 +219,31 @@ impl Access {
         };
         if changed {
             let after = self.config.current();
+            let valid = self.config.is_valid();
             let now = self.clock.boot_time();
             let ended = self.grants.take_where(|grant| {
                 let app = &grant.key.app;
+                let longest = after.rules.longest_term(grant.role, app);
+                if grant.lasts_until_revoked() {
+                    return valid && longest != Some(Term::UntilRevoked);
+                }
                 let same_app = match (before.apps.get(app), after.apps.get(app)) {
                     (Some(before), Some(after)) => {
                         before.endpoint == after.endpoint && before.adapter == after.adapter
                     }
                     _ => false,
                 };
-                let within = after
-                    .rules
-                    .max_duration(grant.role, app)
-                    .is_some_and(|limit| grant.deadline.saturating_since(now) <= limit);
+                let within = grant.remaining(now).is_some_and(
+                    |left| matches!(longest, Some(Term::Timed(longest)) if left <= longest),
+                );
                 !(same_app && within)
             });
             tracing::info!(
                 closed_grants = ended.len(),
-                valid = self.config.is_valid(),
+                valid,
                 "the configuration changed"
             );
-            self.end_grants(ended, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
+            let _pending = self.end_grants(ended, AuditAction::AUDIT_ACTION_CLOSE_GRANT);
         }
         drop(transition);
     }
@@ -248,7 +259,7 @@ impl Access {
         client
             .apps
             .iter()
-            .filter(|app| self.config.max_duration(client.role, app).is_some())
+            .filter(|app| self.config.longest_term(client.role, app).is_some())
             .find(|app| {
                 let key = GrantKey {
                     client: client.id(),
@@ -281,11 +292,19 @@ impl Access {
     }
 
     pub(super) fn may_use(&self, client: &Client, app: &AppId) -> bool {
-        client.apps.contains(app) && self.config.max_duration(client.role, app).is_some()
+        client.apps.contains(app) && self.config.longest_term(client.role, app).is_some()
     }
 
-    pub(super) fn end_grants(&self, grants: impl IntoIterator<Item = Grant>, action: AuditAction) {
+    pub(super) fn end_grants(
+        &self,
+        grants: impl IntoIterator<Item = Grant>,
+        action: AuditAction,
+    ) -> Result<(), DenyCode> {
+        let mut standing = Vec::new();
         for grant in grants {
+            if grant.lasts_until_revoked() {
+                standing.push(grant.key.clone());
+            }
             let usage = self.connections.end_grant(&grant.key);
             self.recorder.note(AuditEvent {
                 client_name: self.name_of(&grant.key.client),
@@ -296,6 +315,10 @@ impl Access {
             });
         }
         self.announce_task_grants();
+        self.standing.forget(&standing).map_err(|error| {
+            tracing::error!(%error, "a grant is closed, but not removed from the disk yet");
+            DenyCode::DENY_CODE_INTERNAL
+        })
     }
 
     pub(super) fn announce_task_grants(&self) {

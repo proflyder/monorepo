@@ -30,9 +30,7 @@
           "tasks"
         ]
       },
-      "max_duration_s": {
-        "assistant": 2592000
-      }
+      "assistant": "until_revoked"
     }
   }
 }

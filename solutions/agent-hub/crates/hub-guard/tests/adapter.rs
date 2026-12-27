@@ -9,11 +9,14 @@ use hub_protocol::adapter::{AdapterSignal, AdapterToGuard, GuardToAdapter, TaskC
 use hub_protocol::channel::guard_frame::Response;
 use hub_protocol::channel::task_response::Response as TaskReply;
 use hub_protocol::channel::{
-    Denied, DenyCode, ListTargets, ListTasks, StartTask, TargetList, TaskList, TaskRequest,
-    TaskResponse, TaskResult, TaskStatus,
+    AgentChoice, Denied, DenyCode, ListTargets, ListTasks, StartTask, Target, TargetList, TaskList,
+    TaskRequest, TaskResponse, TaskResult, TaskStatus,
 };
 use hub_protocol::common::{SignalKind, VersionRange};
-use hub_protocol::contract::{ADAPTER_VERSIONS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS};
+use hub_protocol::contract::{
+    ADAPTER_VERSIONS, MAX_AGENT_FIELD_CHARS, MAX_LIST_ENTRIES, MAX_TASK_RESULT_CHARS,
+    MAX_TASK_TITLE_CHARS,
+};
 use hub_protocol::frame;
 use hub_transport::ByteStream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -158,7 +161,9 @@ async fn with_task_grant() -> (TestNode, TestChannel) {
     let node = TestNode::start().await;
     let mut owner = node.enrol(&phone()).await;
     let tasks = node.enrol(&assistant()).await;
-    owner.approve(&phone(), assistant().open(HOUR)).await;
+    owner
+        .approve(&phone(), assistant().open_until_revoked())
+        .await;
     (node, tasks)
 }
 
@@ -302,6 +307,10 @@ async fn only_task_refusals_of_the_adapter_pass() {
             DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT,
             DenyCode::DENY_CODE_IDEMPOTENCY_CONFLICT,
         ),
+        (
+            DenyCode::DENY_CODE_AGENT_NOT_ALLOWED,
+            DenyCode::DENY_CODE_AGENT_NOT_ALLOWED,
+        ),
         (DenyCode::DENY_CODE_LOCKED, DenyCode::DENY_CODE_INTERNAL),
         (DenyCode::DENY_CODE_NO_GRANT, DenyCode::DENY_CODE_INTERNAL),
     ] {
@@ -323,7 +332,11 @@ async fn only_task_refusals_of_the_adapter_pass() {
         tasks: vec![TaskStatus::default(); MAX_LIST_ENTRIES + 1],
         ..TaskList::default()
     };
-    for response in [None, long.into(), many.into()] {
+    let targets_without_end = TargetList {
+        targets: vec![Target::default(); MAX_LIST_ENTRIES + 1],
+        ..TargetList::default()
+    };
+    for response in [None, long.into(), many.into(), targets_without_end.into()] {
         tasks.send(targets()).await;
         adapter.answer(response).await;
         assert_eq!(denied(&tasks.receive().await), DenyCode::DENY_CODE_INTERNAL);
@@ -377,7 +390,9 @@ async fn a_task_needs_a_role_a_grant_a_form_and_an_adapter() {
         DenyCode::DENY_CODE_ROLE_FORBIDDEN
     );
     assert_eq!(tasks.refused(targets()).await, DenyCode::DENY_CODE_NO_GRANT);
-    owner.approve(&phone(), assistant().open(HOUR)).await;
+    owner
+        .approve(&phone(), assistant().open_until_revoked())
+        .await;
     assert_eq!(
         tasks.refused(targets()).await,
         DenyCode::DENY_CODE_APP_UNAVAILABLE
@@ -386,6 +401,29 @@ async fn a_task_needs_a_role_a_grant_a_form_and_an_adapter() {
         tasks.refused(start("")).await,
         DenyCode::DENY_CODE_PROTOCOL_VIOLATION
     );
+    let title = "t".repeat(MAX_TASK_TITLE_CHARS + 1);
+    let model = "m".repeat(MAX_AGENT_FIELD_CHARS + 1);
+    for (title, model) in [(title, String::new()), (String::new(), model)] {
+        let named = StartTask {
+            alias: "lab".to_owned(),
+            text: "text".to_owned(),
+            idempotency_key: "key".to_owned(),
+            title,
+            agent: buffa::MessageField::some(AgentChoice {
+                model,
+                ..AgentChoice::default()
+            }),
+            ..StartTask::default()
+        };
+        let request = TaskRequest {
+            request: named.into(),
+            ..TaskRequest::default()
+        };
+        assert_eq!(
+            tasks.refused(request).await,
+            DenyCode::DENY_CODE_PROTOCOL_VIOLATION
+        );
+    }
     assert_eq!(
         tasks.refused(TaskRequest::default()).await,
         DenyCode::DENY_CODE_REQUEST_UNSUPPORTED
@@ -409,14 +447,13 @@ async fn a_task_needs_a_role_a_grant_a_form_and_an_adapter() {
 async fn the_adapter_learns_every_end_of_access() {
     let client = assistant().id().to_string();
     let mut endings = tokio::task::JoinSet::new();
-    for ending in ["expiry", "close", "revoke", "approver", "lock", "damage"] {
+    for ending in ["close", "revoke", "approver", "lock", "damage"] {
         let client = client.clone();
         endings.spawn(async move {
             let (node, _tasks) = with_task_grant().await;
             let (mut adapter, clients) = TestAdapter::tasks_with_access(&node).await;
             assert_eq!(clients, std::slice::from_ref(&client), "{ending}");
             match ending {
-                "expiry" => node.clock.advance(Duration::from_secs(u64::from(HOUR))),
                 "close" => {
                     let app = TASKS.to_owned();
                     node.command(Command::CloseGrant { client, app }).await;
@@ -485,8 +522,20 @@ async fn an_adapter_that_was_away_learns_the_state_first() {
 
     node.command(Command::Unlock).await;
     let mut owner = node.connect(phone().seed, 9).await;
-    owner.approve(&phone(), assistant().open(HOUR)).await;
+    owner
+        .approve(&phone(), assistant().open_until_revoked())
+        .await;
     tasks.send(targets()).await;
     assert_eq!(adapter.access().await, [assistant().id().to_string()]);
     adapter.call().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_adapter_hears_of_no_end_when_the_guard_restarts() {
+    let (node, _tasks) = with_task_grant().await;
+    let (adapter, _) = TestAdapter::tasks_with_access(&node).await;
+    let node = node.restart().await.expect("restarted");
+    adapter.expect_refusal().await;
+    let (_adapter, clients) = TestAdapter::tasks_with_access(&node).await;
+    assert_eq!(clients, [assistant().id().to_string()]);
 }

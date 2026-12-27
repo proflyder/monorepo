@@ -14,6 +14,8 @@ use node_release::finding::failed;
 use node_release::provenance::{RELEASE, SignedRelease};
 use node_release::root::Root;
 use node_release::version::linked;
+use owner_node::assistant::commands::{self, AssistantCommand, invitation};
+use owner_node::assistant::switch::Switch;
 use owner_node::check::Check;
 use owner_node::config::{NodeConfig, T3_PORT};
 use owner_node::control::Background;
@@ -24,6 +26,7 @@ use owner_node::layout::{
     APP, CONFIG, CONTROL_SOCKET, CURRENT, FOLDER, GUARD_PROGRAM, MACHINE, NAME, PRODUCT, installed,
 };
 use owner_node::lifecycle::{Lifecycle, UpdateOptions};
+use owner_node::pairing::Door;
 use owner_node::plan::{describe, has_t3_policy};
 use owner_node::process::{Local, clean, hand_over, refuse_administrator, wait};
 use owner_node::product::product_for;
@@ -120,6 +123,8 @@ enum Command {
     },
     #[command(about = format!("Show a code that pairs the T3 app with this {MACHINE}"))]
     Pair,
+    #[command(subcommand, about = "Let assistants work in projects of this node")]
+    Assistant(AssistantCommand),
     #[command(about = "Close every grant and refuse new ones")]
     Lock,
     #[command(about = "Allow grants again")]
@@ -210,6 +215,8 @@ enum Command {
     #[command(hide = true)]
     ServePairing,
     #[command(hide = true)]
+    ServeTasksPairing,
+    #[command(hide = true)]
     KeepRevocations,
 }
 
@@ -297,6 +304,14 @@ fn enrol(root: &Root, name: &str) -> anyhow::Result<bool> {
     )
 }
 
+fn invite(root: &Root, name: &str) -> anyhow::Result<bool> {
+    ensure!(
+        Switch::read(root)? == Switch::On,
+        "the assistant is off: use `assistant on` first"
+    );
+    guard(root, &[&["enrol"], &invitation(name)[..]].concat())
+}
+
 fn status(root: &Root) -> anyhow::Result<bool> {
     let current = linked(&root.path(CURRENT))?.context("nothing is installed")?;
     let config = NodeConfig::load(&root.path(CONFIG))?;
@@ -306,6 +321,7 @@ fn status(root: &Root) -> anyhow::Result<bool> {
         println!("previous  {previous}");
     }
     println!("joined    {}", state.joined);
+    println!("assistant {}", Switch::read(root)?.name());
     println!("t3        {}", config.origin());
     for (agent, program) in &config.agents {
         println!("agent     {agent} {}", program.display());
@@ -371,6 +387,10 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
         Command::SelfCheck => self_check(root),
         Command::Enrol { name } => enrol(root, &name),
         Command::Pair => pairing::show(root),
+        Command::Assistant(AssistantCommand::Invite { name }) => invite(root, &name),
+        Command::Assistant(AssistantCommand::Change(command)) => {
+            change(root, |node| commands::run(node, command))
+        }
         Command::Lock => guard(root, &["lock"]),
         Command::Unlock => guard(root, &["unlock"]),
         Command::Update {
@@ -471,7 +491,8 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
             windows_owner::console::leave_own_and_interrupt(process)?;
             Ok(true)
         }
-        Command::ServePairing => wait(pairing::serve(root)).map(|()| true),
+        Command::ServePairing => wait(pairing::serve(root, Door::Signals)).map(|()| true),
+        Command::ServeTasksPairing => wait(pairing::serve(root, Door::Tasks)).map(|()| true),
         Command::KeepRevocations => wait(revocation::keep(root)).map(|()| true),
     }
 }

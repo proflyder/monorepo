@@ -44,7 +44,7 @@ rust_library(
     testonly = True,
     srcs = glob(
         ["src/**/*.rs"],
-        exclude = ["src/fake_t3.rs"],
+        exclude = ["src/fake_t3/**"],
     ),
     edition = "2024",
     lint_config = ":workspace_lints",
@@ -54,10 +54,11 @@ rust_library(
 rust_binary(
     name = "fake-t3",
     testonly = True,
-    srcs = ["src/fake_t3.rs"],
+    srcs = glob(["src/fake_t3/**/*.rs"]),
+    crate_root = "src/fake_t3/main.rs",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = select({
+    deps = ["@crates//:serde_json"] + select({
         "@platforms//os:windows": [],
         "//conditions:default": ["@crates//:rustix"],
     }),
@@ -66,14 +67,18 @@ rust_binary(
 rust_test(
     name = "owner_node_tests",
     size = "medium",
-    srcs = ["tests/mac.rs"],
+    srcs = glob(["tests/mac/**/*.rs"]),
+    crate_root = "tests/mac/main.rs",
     data = PROGRAMS.values(),
     edition = "2024",
     env = {name: "$(rootpath {})".format(target) for name, target in PROGRAMS.items()},
     lint_config = ":workspace_lints",
     tags = ["no-sandbox"],
     target_compatible_with = MAC,
-    deps = DEPS + [":owner_node_e2e"],
+    deps = DEPS + [
+        ":owner_node_e2e",
+        "//solutions/agent-hub/crates/hub-protocol:hub_protocol",
+    ],
 )
 
 rust_test(

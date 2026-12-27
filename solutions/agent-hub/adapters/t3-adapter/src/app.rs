@@ -7,13 +7,15 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
 use home_runtime::{Supervisor, shutdown_signal};
+use home_secret::Token;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
-use crate::account::{ADMINISTRATOR, Account};
+use crate::account::Account;
 use crate::auth::{
-    Access, FileTokenStore, OAuthSignIn, PairingCodes, PairingSocket, TokenHandle, TokenKeeper,
+    Access, FileTokenStore, OAuthSignIn, PairingCodes, PairingSocket, SignIn as _, TokenHandle,
+    TokenKeeper,
 };
 use crate::clock::SystemClock;
 use crate::config::{Common, Config, RunMode};
@@ -21,8 +23,8 @@ use crate::guard::{GuardSocket, SignalUplink, TaskLink};
 use crate::metrics::Metrics;
 use crate::private_file::private_folder;
 use crate::signals::{Feed, Quiet, SignalStore, ThreadCheck};
-use crate::t3::{T3Client, Topic};
-use crate::tasks::{AllowList, TaskStore, Tasks};
+use crate::t3::{AccessToken, Credentials, Mode, Origin, Project, T3Client, Topic};
+use crate::tasks::{Rules, RulesFile, TaskStore, Tasks};
 
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
@@ -37,13 +39,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             let pairing = pairing(&common, issuer.user()?);
             signals(&supervisor, &common, pairing, Quiet::default()).await?;
         }
-        RunMode::Tasks { common, targets } => {
-            let allowed = AllowList::read(&targets, ADMINISTRATOR)?;
+        RunMode::Tasks {
+            common,
+            issuer,
+            targets,
+        } => {
+            let owner = issuer.user()?;
+            let pairing = pairing(&common, owner);
             tasks(
                 &supervisor,
                 &common,
-                pairing(&common, ADMINISTRATOR),
-                allowed,
+                pairing,
+                RulesFile::new(targets, owner),
             )
             .await?;
         }
@@ -119,14 +126,15 @@ pub async fn tasks(
     supervisor: &Supervisor,
     common: &Common,
     pairing: impl PairingCodes,
-    allowed: AllowList,
+    rules: impl Rules,
 ) -> anyhow::Result<()> {
+    rules.read()?;
     let metrics = Metrics::new();
-    let access = Access::UpTo(allowed.widest_mode());
+    let access = Access::UpTo(Mode::Auto);
     let (t3, _) = base(supervisor, common, pairing, access, &metrics).await?;
-    let store = TaskStore::open(&common.state_dir.join("tasks.db"))?;
+    let store = TaskStore::in_folder(&common.state_dir)?;
     let clock = Arc::new(SystemClock);
-    let tasks = Arc::new(Tasks::new(t3, store, allowed, clock, metrics.clone()));
+    let tasks = Arc::new(Tasks::new(t3, store, rules, clock, metrics.clone()));
     let watched = Arc::clone(&tasks);
     keep(
         supervisor,
@@ -141,6 +149,31 @@ pub async fn tasks(
     keep(supervisor, "task link", link.run());
     info!("accepting tasks");
     Ok(())
+}
+
+struct OneToken(Token);
+
+impl Credentials for OneToken {
+    fn current(&self) -> Option<AccessToken> {
+        Some(AccessToken {
+            secret: self.0.clone(),
+            session: 0,
+        })
+    }
+
+    fn reject(&self, _session: i64) {}
+}
+
+pub async fn list_projects(
+    origin: &Origin,
+    pairing: impl PairingCodes,
+) -> anyhow::Result<Vec<Project>> {
+    let sign_in = OAuthSignIn::new(origin.clone(), Access::ReadOnly, pairing)?;
+    let token = sign_in.sign_in().await?.token;
+    let client = T3Client::new(origin.clone(), OneToken(token.clone()))?;
+    let projects = client.projects().await;
+    sign_in.revoke(&token).await?;
+    Ok(projects?)
 }
 
 async fn base(

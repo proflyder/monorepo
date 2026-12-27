@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use hub_guard::{AppDialer as _, DialError};
 use hub_identity::signer::{KeyStore as _, SignerError};
-use hub_policy::{Grant, GrantKey, GrantStore as _, Policy as _, PolicyQuery};
+use hub_policy::{End, Grant, GrantKey, GrantStore as _, Policy as _, PolicyQuery, Term};
 use hub_protocol::channel::{DenyCode, GrantAction, Role};
 use hub_protocol::key::{AppId, ClientId, NodeId};
 use hub_protocol::port::Clock as _;
@@ -36,7 +36,7 @@ fn a_wall_clock_change_does_not_extend_a_grant() {
         key: key.clone(),
         role: Role::ROLE_OWNER,
         opened_at: clock.wall_time(),
-        deadline: clock.boot_time().saturating_add(HOUR),
+        end: End::At(clock.boot_time().saturating_add(HOUR)),
         approved_by: client("a"),
     });
     assert!(grants.active(&key, clock.boot_time()).is_some());
@@ -58,7 +58,7 @@ fn closing_a_client_leaves_the_others() {
             },
             role: Role::ROLE_OWNER,
             opened_at: clock.wall_time(),
-            deadline: clock.boot_time().saturating_add(HOUR),
+            end: End::At(clock.boot_time().saturating_add(HOUR)),
             approved_by: client(letter),
         });
     }
@@ -78,7 +78,7 @@ fn the_static_policy_refuses_what_it_does_not_list() {
         target,
         action: GrantAction::GRANT_ACTION_OPEN,
         app: Some(app()),
-        duration,
+        term: Term::Timed(duration),
     };
     let check = |approver, target, duration| policy.check(&query(approver, target, duration));
     let (owner, viewer) = (Role::ROLE_OWNER, Role::ROLE_VIEWER);

@@ -148,8 +148,7 @@ class NodeRowsTest {
     fun aClientOpensItsActionsAndThisPhoneIsMarked() {
         val shown = keys(ScreenStates.clients)
         val assistant = NodeFixtures.ASSISTANT_ID
-        assertTrue(shown.containsAll(listOf("assistant-time", "assistant-open", "close:$assistant:t3-assistant", "revoke:$assistant")))
-        assertEquals("up to 30 d", entry(ScreenStates.clients, "assistant-app").value)
+        assertTrue(shown.containsAll(listOf("assistant-note", "close:$assistant:t3-assistant", "revoke:$assistant")))
         val missing = keys(ScreenStates.noAssistantApp)
         assertTrue("assistant-missing" in missing && "assistant-open" !in missing)
         assertEquals("phone, this phone", entry(ScreenStates.clients, "client:${NodeFixtures.clientId}").title)
@@ -162,8 +161,26 @@ class NodeRowsTest {
     }
 
     @Test
-    fun theOwnerSeesTheAppOfTheAssistantAndItsLimit() =
-        assertEquals("t3-assistant · up to 30 d", entry(ScreenStates.closed, "assistant").subtitle)
+    fun theAccessOfAnAssistantIsOpenedOnceAndRevoked() {
+        val assistant = NodeFixtures.ASSISTANT_ID
+        assertEquals("Until revoked", entry(ScreenStates.clients, "client:$assistant").value)
+        assertEquals("Revoke access", button(ScreenStates.clients, "close:$assistant:t3-assistant").text)
+        assertFalse("assistant-open" in keys(ScreenStates.clients))
+        val closed = keys(ScreenStates.closedAssistant)
+        assertTrue("assistant-open" in closed && closed.none { it.startsWith("close:") })
+        val old = keys(ScreenStates.oldAssistant)
+        assertTrue("assistant-old" in old && "assistant-open" !in old)
+        listOf(ScreenStates.clients, ScreenStates.closedAssistant).forEach { state ->
+            assertTrue(rows.of(state).none { it is NodeRow.Choice })
+        }
+    }
+
+    @Test
+    fun theOwnerSeesTheAppAndTheAccessOfTheAssistant() {
+        assertEquals("t3-assistant", entry(ScreenStates.closed, "assistant").subtitle)
+        assertEquals("Off", entry(ScreenStates.closed, "assistant").value)
+        assertEquals("Until revoked", entry(ScreenStates.open, "assistant").value)
+    }
 
     @Test
     fun aClockProblemNamesItsSource() {
@@ -199,6 +216,7 @@ class NodeRowsTest {
             DenyCode.DENY_CODE_PROTOCOL_VIOLATION,
             DenyCode.DENY_CODE_INTERNAL,
             DenyCode.DENY_CODE_TARGET_UNKNOWN,
+            DenyCode.DENY_CODE_AGENT_NOT_ALLOWED,
             DenyCode.DENY_CODE_TASK_UNKNOWN,
             DenyCode.DENY_CODE_TASK_WAITS_FOR_OWNER,
             DenyCode.DENY_CODE_IDEMPOTENCY_CONFLICT,

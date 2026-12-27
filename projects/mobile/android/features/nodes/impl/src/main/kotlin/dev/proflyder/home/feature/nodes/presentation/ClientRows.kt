@@ -7,7 +7,6 @@ import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.impl.R
 import dev.proflyder.home.feature.nodes.model.NodeClient
 import dev.proflyder.home.feature.nodes.model.NodeGrant
-import kotlin.time.Duration.Companion.seconds
 
 internal class ClientRows(private val texts: NodeTexts) {
     fun of(state: NodeUiState): List<Row> {
@@ -37,13 +36,12 @@ internal class ClientRows(private val texts: NodeTexts) {
 
     private fun entry(client: NodeClient, node: NodeSnapshot, grants: List<NodeGrant>, state: NodeUiState): Row {
         val seen = client.seenAtMillis.takeIf { it > 0 }?.let { texts.text(R.string.nodes_seen, texts.moment(it, state.nowMillis)) }
-        val longest = grants.maxByOrNull { it.deadlineNanos }
         val isSelf = client.id == node.record.clientId
         return NodeRow.Entry(
             key = "client:${client.id}",
             title = if (isSelf) texts.text(R.string.nodes_this_phone, client.name) else client.name,
             subtitle = texts.context.joinMeta(listOfNotNull(texts.role(client.role), seen)),
-            value = longest?.let { texts.duration(it.left(state.nowNanos)) },
+            value = texts.term(grants, state.nowNanos),
             valueTone = Tone.SUCCESS,
             intent = NodeIntent.ToggleClient(client.id),
         )
@@ -51,37 +49,36 @@ internal class ClientRows(private val texts: NodeTexts) {
 
     private fun actions(client: NodeClient, node: NodeSnapshot, grants: List<NodeGrant>, state: NodeUiState): List<Row> {
         val isSelf = client.id == node.record.clientId
-        val open = if (client.role == Role.ROLE_ASSISTANT) assistantRows(client, state) else emptyList()
+        val open = if (client.role == Role.ROLE_ASSISTANT) assistantRows(client, grants, state) else emptyList()
         val close = if (isSelf) emptyList() else grants.map { closeButton(client, it, state) }
         return open + close + revokeButton(client, state)
     }
 
-    private fun assistantRows(client: NodeClient, state: NodeUiState): List<Row> {
-        val app = state.assistantApp ?: return listOf(missingApp())
-        val timeOptions = state.assistantTimes.map { ChoiceOption(texts.duration(it.seconds), NodeIntent.ChooseAssistantTime(it)) }
-        return listOf(
-            NodeRow.Note("assistant-note", texts.text(R.string.nodes_assistant_note)),
-            NodeRow.Entry("assistant-app", app.id, value = texts.limit(app)),
-            NodeRow.Choice("assistant-time", timeOptions, state.assistantTimes.indexOf(state.chosenAssistantTime)),
-            NodeRow.Button(
-                key = "assistant-open",
-                text = texts.text(R.string.nodes_open_tasks),
-                kind = ButtonKind.SIDE,
-                intent = NodeIntent.OpenForClient(client.id),
-                isBusy = state.work == NodeWork.FOR_CLIENT,
-            ),
-        )
+    private fun assistantRows(client: NodeClient, grants: List<NodeGrant>, state: NodeUiState): List<Row> {
+        val app = state.assistantApp ?: return listOf(NodeRow.Note("assistant-missing", texts.text(R.string.nodes_assistant_missing)))
+        if (!app.isUntilRevoked) return listOf(NodeRow.Note("assistant-old", texts.text(R.string.nodes_refused_version), Tone.WARNING))
+        val note = NodeRow.Note("assistant-note", texts.text(R.string.nodes_assistant_note))
+        return listOfNotNull(note, openButton(client, state).takeIf { grants.none { it.isUntilRevoked } })
     }
 
-    private fun missingApp(): Row = NodeRow.Note("assistant-missing", texts.text(R.string.nodes_assistant_missing))
+    private fun openButton(client: NodeClient, state: NodeUiState): Row = NodeRow.Button(
+        key = "assistant-open",
+        text = texts.text(R.string.nodes_open_tasks),
+        kind = ButtonKind.SIDE,
+        intent = NodeIntent.OpenForClient(client.id),
+        isBusy = state.work == NodeWork.FOR_CLIENT,
+    )
 
     private fun closeButton(client: NodeClient, grant: NodeGrant, state: NodeUiState): Row = NodeRow.Button(
         key = "close:${client.id}:${grant.appId}",
-        text = texts.text(R.string.nodes_close_for, texts.app(grant.appId)),
+        text = closeText(grant),
         kind = ButtonKind.REMOVE,
         intent = NodeIntent.CloseForClient(client.id, grant.appId),
         isBusy = state.work == NodeWork.CLOSING_CLIENT,
     )
+
+    private fun closeText(grant: NodeGrant): String =
+        if (grant.isUntilRevoked) texts.text(R.string.nodes_revoke_access) else texts.text(R.string.nodes_close_for, texts.app(grant.appId))
 
     private fun revokeButton(client: NodeClient, state: NodeUiState): Row = NodeRow.Button(
         key = "revoke:${client.id}",

@@ -25,6 +25,7 @@ message ChallengeRequest {
   string target_client_id = 2;
   string app_id = 3;
   uint32 duration_s = 4;
+  bool until_revoked = 5;
 }
 
 message Challenge {
@@ -44,6 +45,7 @@ message GrantStatement {
   bytes nonce = 9;
   bytes tls_exporter = 10;
   uint64 policy_revision = 11;
+  bool until_revoked = 12;
 }
 
 message SignedEnvelope {
@@ -81,6 +83,7 @@ message Grant {
   uint32 remaining_s = 4;
   int64 opened_at_unix_ms = 5;
   uint32 open_streams = 6;
+  bool until_revoked = 7;
 }
 
 message ListGrants {}

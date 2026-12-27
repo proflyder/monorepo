@@ -6,6 +6,7 @@ use node_release::root::Root;
 use node_release::system::remove_if_present;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
+use crate::assistant::switch::Switch;
 use crate::config::NodeConfig;
 use crate::launch::{Part, launch, open_log, prepare, private_directory};
 use crate::layout::{CONFIG, SUPERVISOR_LOCK, TEMPORARY};
@@ -124,6 +125,27 @@ impl Supervisor<'_> {
         Ok(())
     }
 
+    async fn follow_the_switch(&mut self) -> anyhow::Result<()> {
+        let wanted = Switch::read(self.root)? != Switch::Off;
+        let of_the_assistant = |kept: &Kept| Part::ASSISTANT.contains(&kept.part);
+        if wanted == self.parts.iter().any(of_the_assistant) {
+            return Ok(());
+        }
+        if wanted {
+            self.parts.extend(Part::ASSISTANT.map(Kept::new));
+            return Ok(());
+        }
+        let (ended, kept) = std::mem::take(&mut self.parts)
+            .into_iter()
+            .partition(of_the_assistant);
+        self.parts = kept;
+        for (mut child, group) in ended.into_iter().filter_map(|part| part.running) {
+            group.end(self.root, Part::Tasks).await?;
+            child.wait()?;
+        }
+        self.save()
+    }
+
     fn look(&mut self) -> anyhow::Result<()> {
         let running = self.parts.iter_mut();
         look(running.filter_map(|kept| Some(&mut kept.running.as_mut()?.1)))
@@ -138,6 +160,7 @@ impl Supervisor<'_> {
                 () = self.host.asked_to_stop() => return Ok(()),
                 _ = ticks.tick() => {}
             }
+            self.follow_the_switch().await?;
             for index in 0..self.parts.len() {
                 if self.parts[index].tend(self.root, &self.config).await? {
                     self.save()?;
@@ -178,7 +201,7 @@ pub async fn supervise(root: &Root) -> anyhow::Result<()> {
         root,
         config,
         host: Host::new(root)?,
-        parts: Part::ALL.into_iter().map(Kept::new).collect(),
+        parts: Part::ALWAYS.into_iter().map(Kept::new).collect(),
         saved: Record::default(),
     };
     println!("the supervisor runs as process {}", std::process::id());

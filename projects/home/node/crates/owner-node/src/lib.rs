@@ -1,3 +1,4 @@
+pub mod assistant;
 pub mod check;
 pub mod config;
 pub mod control;

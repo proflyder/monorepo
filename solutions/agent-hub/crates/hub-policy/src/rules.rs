@@ -5,29 +5,29 @@ use hub_protocol::channel::{DenyCode, GrantAction, Role};
 use hub_protocol::contract::MAX_GRANT_SECONDS;
 use hub_protocol::key::AppId;
 
-use crate::{Policy, PolicyQuery};
+use crate::{Policy, PolicyQuery, Term};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AppLimits {
     pub owner: Option<Duration>,
     pub viewer: Option<Duration>,
-    pub assistant: Option<Duration>,
+    pub assistant_until_revoked: bool,
 }
 
 impl AppLimits {
     #[must_use]
-    pub const fn for_role(&self, role: Role) -> Option<Duration> {
+    pub fn for_role(&self, role: Role) -> Option<Term> {
         match role {
-            Role::ROLE_OWNER => self.owner,
-            Role::ROLE_VIEWER => self.viewer,
-            Role::ROLE_ASSISTANT => self.assistant,
+            Role::ROLE_OWNER => self.owner.map(Term::Timed),
+            Role::ROLE_VIEWER => self.viewer.map(Term::Timed),
+            Role::ROLE_ASSISTANT => self.assistant_until_revoked.then_some(Term::UntilRevoked),
             Role::ROLE_UNSPECIFIED => None,
         }
     }
 
     fn valid(&self) -> bool {
         let longest = Duration::from_secs(u64::from(MAX_GRANT_SECONDS));
-        [self.owner, self.viewer, self.assistant]
+        [self.owner, self.viewer]
             .into_iter()
             .flatten()
             .all(|limit| limit >= Duration::from_secs(1) && limit <= longest)
@@ -59,7 +59,7 @@ impl Policy for Rules {
         self.revision
     }
 
-    fn max_duration(&self, role: Role, app: &AppId) -> Option<Duration> {
+    fn longest_term(&self, role: Role, app: &AppId) -> Option<Term> {
         self.apps.get(app).and_then(|limits| limits.for_role(role))
     }
 
@@ -73,13 +73,21 @@ impl Policy for Rules {
             (GrantAction::GRANT_ACTION_OPEN | GrantAction::GRANT_ACTION_RENEW, Some(app)) => app,
             _ => return Err(DenyCode::DENY_CODE_PROTOCOL_VIOLATION),
         };
-        let limit = self
-            .max_duration(query.target, app)
+        let longest = self
+            .longest_term(query.target, app)
             .ok_or(DenyCode::DENY_CODE_APP_UNKNOWN)?;
-        if query.duration.is_zero() || query.duration > limit {
-            return Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED);
+        let allowed = match (longest, query.term) {
+            (Term::Timed(longest), Term::Timed(wanted)) => !wanted.is_zero() && wanted <= longest,
+            (Term::UntilRevoked, Term::UntilRevoked) => {
+                query.action == GrantAction::GRANT_ACTION_OPEN
+            }
+            _ => false,
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED)
         }
-        Ok(())
     }
 }
 
@@ -97,9 +105,14 @@ mod tests {
         let limits = AppLimits {
             owner: Some(HOUR * 8),
             viewer: Some(HOUR),
-            assistant: None,
+            assistant_until_revoked: false,
         };
-        Rules::new(7, BTreeMap::from([(app("terminal"), limits)])).expect("rules")
+        let tasks = AppLimits {
+            assistant_until_revoked: true,
+            ..AppLimits::default()
+        };
+        let apps = BTreeMap::from([(app("terminal"), limits), (app("tasks"), tasks)]);
+        Rules::new(7, apps).expect("rules")
     }
 
     fn query() -> PolicyQuery {
@@ -108,7 +121,7 @@ mod tests {
             target: Role::ROLE_OWNER,
             action: GrantAction::GRANT_ACTION_OPEN,
             app: Some(app("terminal")),
-            duration: HOUR,
+            term: Term::Timed(HOUR),
         }
     }
 
@@ -148,14 +161,14 @@ mod tests {
             (
                 PolicyQuery {
                     target: Role::ROLE_VIEWER,
-                    duration: HOUR * 2,
+                    term: Term::Timed(HOUR * 2),
                     ..query()
                 },
                 DenyCode::DENY_CODE_DURATION_NOT_ALLOWED,
             ),
             (
                 PolicyQuery {
-                    duration: Duration::ZERO,
+                    term: Term::Timed(Duration::ZERO),
                     ..query()
                 },
                 DenyCode::DENY_CODE_DURATION_NOT_ALLOWED,
@@ -180,11 +193,44 @@ mod tests {
     }
 
     #[test]
+    fn only_an_assistant_has_access_until_it_is_revoked_and_only_that() {
+        let tasks = PolicyQuery {
+            target: Role::ROLE_ASSISTANT,
+            app: Some(app("tasks")),
+            term: Term::UntilRevoked,
+            ..query()
+        };
+        assert_eq!(rules().check(&tasks), Ok(()));
+        for wrong in [
+            PolicyQuery {
+                term: Term::Timed(HOUR),
+                ..tasks.clone()
+            },
+            PolicyQuery {
+                action: GrantAction::GRANT_ACTION_RENEW,
+                ..tasks
+            },
+            PolicyQuery {
+                term: Term::UntilRevoked,
+                ..query()
+            },
+            PolicyQuery {
+                target: Role::ROLE_VIEWER,
+                term: Term::UntilRevoked,
+                ..query()
+            },
+        ] {
+            let refused = Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED);
+            assert_eq!(rules().check(&wrong), refused, "{wrong:?}");
+        }
+    }
+
+    #[test]
     fn taking_access_away_works_for_an_app_that_left_the_policy() {
         let close = PolicyQuery {
             action: GrantAction::GRANT_ACTION_CLOSE,
             app: Some(app("gone")),
-            duration: Duration::ZERO,
+            term: Term::Timed(Duration::ZERO),
             ..query()
         };
         let revoke = PolicyQuery {

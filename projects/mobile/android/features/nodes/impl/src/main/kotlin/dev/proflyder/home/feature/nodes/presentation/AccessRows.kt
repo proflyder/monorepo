@@ -2,7 +2,6 @@ package dev.proflyder.home.feature.nodes.presentation
 
 import agenthub.proto.channel.v1.Role
 import dev.proflyder.home.core.designsystem.Tone
-import dev.proflyder.home.core.designsystem.joinMeta
 import dev.proflyder.home.feature.nodes.access.NodeSnapshot
 import dev.proflyder.home.feature.nodes.connector.RelayRoute
 import dev.proflyder.home.feature.nodes.connector.StockAppState
@@ -144,20 +143,17 @@ internal class AccessRows(private val texts: NodeTexts) {
     )
 
     private fun assistant(node: NodeSnapshot, state: NodeUiState): Row {
-        val grant = node.live.reading?.grants.orEmpty()
+        val grants = node.live.reading?.grants.orEmpty()
             .filter { it.role == Role.ROLE_ASSISTANT && it.isOpen(state.nowNanos) }
-            .maxByOrNull { it.deadlineNanos }
         return NodeRow.Entry(
             key = "assistant",
             title = texts.text(R.string.nodes_role_assistant),
-            subtitle = state.assistantApp?.let(::assistantLimit) ?: texts.text(R.string.nodes_assistant_missing),
-            value = grant?.let { texts.duration(it.left(state.nowNanos)) } ?: texts.text(R.string.nodes_off),
+            subtitle = state.assistantApp?.id ?: texts.text(R.string.nodes_assistant_missing),
+            value = texts.term(grants, state.nowNanos) ?: texts.text(R.string.nodes_off),
             intent = NodeIntent.ShowTab(NodeTab.CLIENTS),
             hasChevron = true,
         )
     }
-
-    private fun assistantLimit(app: NodeApp): String = texts.context.joinMeta(listOf(app.id, texts.limit(app)))
 
     private fun forget(): Row = NodeRow.Entry(
         key = "forget",

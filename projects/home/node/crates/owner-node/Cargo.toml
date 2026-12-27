@@ -21,6 +21,7 @@ clap = { workspace = true }
 node-release = { path = "../node-release" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+t3-adapter = { path = "../../../../../solutions/agent-hub/adapters/t3-adapter" }
 tokio = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

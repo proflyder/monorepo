@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hub_policy::{
-    AuditEvent, AuditSink, AuditUnavailable, Grant, GrantKey, GrantStore, Policy, PolicyQuery,
+    AuditEvent, AuditSink, AuditUnavailable, Grant, GrantKey, GrantStore, Policy, PolicyQuery, Term,
 };
 use hub_protocol::channel::{DenyCode, GrantAction, Role};
 use hub_protocol::key::{AppId, ClientId};
@@ -32,14 +32,14 @@ impl GrantStore for MemoryGrants {
     fn active(&self, key: &GrantKey, now: BootTime) -> Option<Grant> {
         lock(&self.0)
             .get(key)
-            .filter(|grant| grant.remaining(now).is_some())
+            .filter(|grant| grant.is_active(now))
             .cloned()
     }
 
     fn list(&self, now: BootTime) -> Vec<Grant> {
         lock(&self.0)
             .values()
-            .filter(|grant| grant.remaining(now).is_some())
+            .filter(|grant| grant.is_active(now))
             .cloned()
             .collect()
     }
@@ -68,8 +68,9 @@ impl Policy for StaticPolicy {
         self.revision
     }
 
-    fn max_duration(&self, role: Role, app: &AppId) -> Option<Duration> {
-        self.limits.get(&(role, app.clone())).copied()
+    fn longest_term(&self, role: Role, app: &AppId) -> Option<Term> {
+        let limit = self.limits.get(&(role, app.clone())).copied();
+        limit.map(Term::Timed)
     }
 
     fn check(&self, query: &PolicyQuery) -> Result<(), DenyCode> {
@@ -83,12 +84,13 @@ impl Policy for StaticPolicy {
             _ => return Err(DenyCode::DENY_CODE_PROTOCOL_VIOLATION),
         };
         let limit = self
-            .max_duration(query.target, app)
+            .limits
+            .get(&(query.target, app.clone()))
             .ok_or(DenyCode::DENY_CODE_APP_UNKNOWN)?;
-        if query.duration.is_zero() || query.duration > limit {
-            return Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED);
+        match query.term {
+            Term::Timed(wanted) if !wanted.is_zero() && wanted <= *limit => Ok(()),
+            _ => Err(DenyCode::DENY_CODE_DURATION_NOT_ALLOWED),
         }
-        Ok(())
     }
 }
 

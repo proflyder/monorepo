@@ -153,7 +153,7 @@ apps:
     max_duration_s: {{owner: 28800, viewer: 3600}}
   tasks:
     adapter: {{{account}modes: [signals, tasks]}}
-    max_duration_s: {{assistant: 2592000}}
+    assistant: until_revoked
 "
     )
 }
@@ -482,6 +482,13 @@ impl Device {
 
     pub fn open(&self, duration_s: u32) -> ChallengeRequest {
         self.wish(GrantAction::GRANT_ACTION_OPEN, duration_s)
+    }
+
+    pub fn open_until_revoked(&self) -> ChallengeRequest {
+        ChallengeRequest {
+            until_revoked: true,
+            ..self.open(0)
+        }
     }
 
     pub fn sign(&self, challenge: &Challenge) -> SignedEnvelope {

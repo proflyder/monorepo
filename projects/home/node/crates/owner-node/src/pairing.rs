@@ -8,7 +8,7 @@ use tokio::time::timeout;
 
 use crate::config::NodeConfig;
 use crate::launch::pairing_code;
-use crate::layout::{CONFIG, PAIRING_SOCKET};
+use crate::layout::{CONFIG, PAIRING_SOCKET, TASKS_PAIRING_SOCKET};
 use crate::process::wait;
 use crate::system::channel::{Listener, connect};
 
@@ -21,18 +21,51 @@ const FOR_THE_ADAPTER: &[&str] = &[
     "--scope",
     "orchestration:read",
 ];
+const FOR_ASSISTANTS: &[&str] = &[
+    "--json",
+    "--ttl",
+    "2m",
+    "--label",
+    "hub-assistant",
+    "--scope",
+    "orchestration:read",
+    "--scope",
+    "orchestration:operate",
+];
 const FOR_THE_PHONE: &[&str] = &["--ttl", "10m", "--label", "phone"];
 const ISSUE: Duration = Duration::from_secs(25);
 const ANSWER: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: u64 = 64 * 1024;
 
-pub async fn serve(root: &Root) -> anyhow::Result<()> {
+#[derive(Clone, Copy, Debug)]
+pub enum Door {
+    Signals,
+    Tasks,
+}
+
+impl Door {
+    const fn socket(self) -> &'static str {
+        match self {
+            Self::Signals => PAIRING_SOCKET,
+            Self::Tasks => TASKS_PAIRING_SOCKET,
+        }
+    }
+
+    const fn request(self) -> &'static [&'static str] {
+        match self {
+            Self::Signals => FOR_THE_ADAPTER,
+            Self::Tasks => FOR_ASSISTANTS,
+        }
+    }
+}
+
+pub async fn serve(root: &Root, door: Door) -> anyhow::Result<()> {
     let config = NodeConfig::load(&root.path(CONFIG))?;
     let listener =
-        Listener::bind(&root.path(PAIRING_SOCKET)).context("cannot open the pairing socket")?;
+        Listener::bind(&root.path(door.socket())).context("cannot open the pairing socket")?;
     loop {
         let mut stream = listener.accept().await?;
-        match issue(root, &config).await {
+        match issue(root, &config, door).await {
             Ok(answer) => {
                 let _caller_left = stream.write_all(&answer).await;
             }
@@ -41,8 +74,8 @@ pub async fn serve(root: &Root) -> anyhow::Result<()> {
     }
 }
 
-async fn issue(root: &Root, config: &NodeConfig) -> anyhow::Result<Vec<u8>> {
-    let launch = pairing_code(root, config, FOR_THE_ADAPTER)?;
+async fn issue(root: &Root, config: &NodeConfig, door: Door) -> anyhow::Result<Vec<u8>> {
+    let launch = pairing_code(root, config, door.request())?;
     let mut command = Command::from(launch.command());
     let output = timeout(ISSUE, command.kill_on_drop(true).output())
         .await
@@ -66,9 +99,9 @@ pub fn show(root: &Root) -> anyhow::Result<bool> {
     Ok(status.success())
 }
 
-pub fn probe(root: &Root) -> anyhow::Result<()> {
+pub fn probe(root: &Root, door: Door) -> anyhow::Result<()> {
     let answer = wait(async {
-        let stream = connect(&root.path(PAIRING_SOCKET))
+        let stream = connect(&root.path(door.socket()))
             .await
             .context("cannot open the pairing socket")?;
         let mut answer = Vec::new();
@@ -91,5 +124,7 @@ mod tests {
     fn a_code_for_the_adapter_can_only_read() {
         assert!(FOR_THE_ADAPTER.ends_with(&["orchestration:read"]));
         assert!(!FOR_THE_ADAPTER.concat().contains("operate"));
+        let scopes = FOR_ASSISTANTS.iter().filter(|word| word.contains(':'));
+        assert_eq!(scopes.count(), 2);
     }
 }

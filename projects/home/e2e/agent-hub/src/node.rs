@@ -174,7 +174,7 @@ apps:
     max_duration_s: {{owner: 600}}
   tasks:
     adapter: {{uid: {}, gid: {}, modes: [signals, tasks]}}
-    max_duration_s: {{assistant: 2592000}}
+    assistant: until_revoked
 ",
             setup.relay.nodes,
             hex::encode(relay_key().as_bytes()),
@@ -326,6 +326,10 @@ apps:
 
     pub async fn dial(&self, device: &Device) -> Channel<TcpStream> {
         device.dial(self.relay.clients, self.key).await
+    }
+
+    pub async fn try_dial(&self, device: &Device) -> Option<Channel<TcpStream>> {
+        device.try_dial(self.relay.clients, self.key).await
     }
 
     pub async fn enrol(&self, device: &Device) -> Channel<TcpStream> {

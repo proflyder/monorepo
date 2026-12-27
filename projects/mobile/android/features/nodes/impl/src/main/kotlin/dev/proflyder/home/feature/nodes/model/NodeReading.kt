@@ -9,17 +9,23 @@ import dev.proflyder.home.core.hub.HubResult
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 
-internal data class NodeApp(val id: String, val isRunning: Boolean, val maxSeconds: Int)
+internal data class NodeApp(
+    val id: String,
+    val isRunning: Boolean,
+    val maxSeconds: Int,
+    val isUntilRevoked: Boolean = false,
+)
 
 internal data class NodeGrant(
     val clientId: String,
     val appId: String,
     val role: Role,
     val deadlineNanos: Long,
+    val isUntilRevoked: Boolean = false,
 ) {
     fun left(nowNanos: Long): Duration = (deadlineNanos - nowNanos).coerceAtLeast(0).nanoseconds
 
-    fun isOpen(nowNanos: Long): Boolean = deadlineNanos > nowNanos
+    fun isOpen(nowNanos: Long): Boolean = isUntilRevoked || deadlineNanos > nowNanos
 }
 
 internal data class NodeReading(
@@ -61,6 +67,7 @@ internal data class GrantOrder(
     val targetRole: Role,
     val appId: String = "",
     val seconds: Int = 0,
+    val isUntilRevoked: Boolean = false,
 )
 
 internal sealed interface NodeProblem {
