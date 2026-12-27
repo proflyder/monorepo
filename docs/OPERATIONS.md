@@ -144,6 +144,7 @@ interactive CLI in the pod with the same environment as turns. Details:
 | BLE gateway | `projects/station/ble-gateway/README.md` |
 | wake events and the model | `projects/station/tools/wakeword-personalize/README.md`, `WAKE-WORD.md` |
 | offsite backup | `projects/home/backup/offsite/README.md` |
+| copies of T3 threads | `projects/home/backup/t3/README.md` |
 | code-index | `solutions/code-index/README.md` |
 | tests | `TESTING.md` |
 

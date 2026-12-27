@@ -1,0 +1,33 @@
+[Unit]
+Description=Keep, rotate and mirror the copies of T3 threads
+Documentation=file:///usr/local/lib/t3-backup/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I /usr/local/lib/t3-backup/keep.py
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=
+InaccessiblePaths=-/srv/k3s -/etc/rancher
+ReadWritePaths=/var/lib/t3-backup /var/lib/node-exporter-textfile

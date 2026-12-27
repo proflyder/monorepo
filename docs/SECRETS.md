@@ -32,6 +32,7 @@ row here.
 | `ci/test` | smoke probe, not secret | owner (negative-path check) |
 | `infra/backup/ha` | HA backup encryption key | owner (restore) |
 | `infra/backup/offsite` | restic offsite: env, password, rclone/GDrive OAuth, HA token | owner (offsite install/restore) |
+| `infra/backup/t3-threads` | receiver of T3 thread copies: `sender_public_key` (SSH, from `hub backup init`), `allowed_from` (sshd `from=` list); no secret | owner (T3 backup install) |
 | `infra/certs/station-tls` | station TLS: eMudhra CA, quasar leaf and legacy MITM keys | owner |
 | `infra/cloudflare/currency-bot-tunnel` | Cloudflare tunnel API token and tunnel metadata | owner |
 | `infra/cloudflare/vpn-dns` | Cloudflare DNS token (home records, OpenBao/Vaultwarden deploy) | owner deploy scripts |
