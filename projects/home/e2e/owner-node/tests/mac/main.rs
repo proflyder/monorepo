@@ -5,9 +5,10 @@ mod assistant;
 use std::process::Command;
 
 use agent_hub_e2e::relay::RelayProcess;
-use owner_node::layout::{T3_DATA, T3_WORKTREES};
+use owner_node::launch::own_program;
+use owner_node::layout::{ASSISTANT_DIRECTORY, T3_DATA, T3_WORKTREES};
 use owner_node::record::Record;
-use owner_node_e2e::{Lab, contained, end, eventually, processes};
+use owner_node_e2e::{Lab, contained, contained_without_accounts, end, eventually, processes};
 
 fn numbers(record: &Record) -> Vec<Option<u32>> {
     let parts = record.parts.values();
@@ -70,6 +71,40 @@ fn the_parts_live_and_die_with_the_supervisor() {
         lab.hub(&["stop"]).expect("stopped");
         lab.hub(&["remove"]).expect("removed");
     });
+}
+
+#[test]
+fn a_node_from_an_ended_session_says_so() {
+    contained_without_accounts("a_node_from_an_ended_session_says_so", |lab| {
+        let (address, key) = Lab::unreachable_relay();
+        lab.install("0.1.0", &lab.config(address, key));
+        lab.hub(&["start"]).expect("started");
+        lab.hub(&["status"]).expect("has ended");
+        let findings = lab.hub(&["self-check"]).text;
+        let of_the_account = |line: &&str| line.contains("account of its owner");
+        let finding = findings.lines().find(of_the_account).expect("finding");
+        assert!(finding.contains("FAIL"), "{finding}");
+        lab.hub(&["remove"]).expect("removed");
+    });
+}
+
+#[test]
+fn a_supervisor_creates_the_folders_an_older_version_did_not_know() {
+    contained(
+        "a_supervisor_creates_the_folders_an_older_version_did_not_know",
+        |lab| {
+            let (address, key) = Lab::unreachable_relay();
+            lab.install("0.1.0", &lab.config(address, key));
+            std::fs::remove_dir_all(lab.root.path(ASSISTANT_DIRECTORY)).expect("remove");
+            let supervise = own_program(&lab.root, "supervise").expect("program");
+            let mut supervisor = supervise.command().spawn().expect("start");
+            assert!(eventually(|| lab.record().session_ended == Some(false)));
+            assert!(lab.root.path(ASSISTANT_DIRECTORY).is_dir());
+            lab.hub(&["stop"]).expect("stopped");
+            supervisor.wait().expect("ended");
+            lab.hub(&["remove"]).expect("removed");
+        },
+    );
 }
 
 #[test]
