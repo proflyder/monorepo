@@ -1,0 +1,8 @@
+[Unit]
+Description=Take a new copy of T3 threads as soon as it has arrived
+
+[Path]
+PathChanged=/var/lib/t3-backup/incoming/new.age
+
+[Install]
+WantedBy=multi-user.target
