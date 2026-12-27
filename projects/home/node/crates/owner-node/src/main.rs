@@ -16,7 +16,7 @@ use node_release::root::Root;
 use node_release::version::linked;
 use owner_node::assistant::commands::{self, AssistantCommand, invitation};
 use owner_node::assistant::switch::Switch;
-use owner_node::check::Check;
+use owner_node::check::{Check, SESSION_ENDED};
 use owner_node::config::{NodeConfig, T3_PORT};
 use owner_node::control::Background;
 use owner_node::draft::{Draft, Relay};
@@ -331,7 +331,11 @@ fn status(root: &Root) -> anyhow::Result<bool> {
         return Ok(true);
     };
     println!("running   true, process {process}");
-    for (part, state) in Record::load(root)?.parts {
+    let record = Record::load(root)?;
+    if record.session_ended == Some(true) {
+        println!("attention {SESSION_ENDED}");
+    }
+    for (part, state) in record.parts {
         let process = state.process.map_or_else(
             || "waits for its next start".to_owned(),
             |process| format!("process {}", process.id),

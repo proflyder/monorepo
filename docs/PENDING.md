@@ -320,9 +320,6 @@ Each stage is its own PR with its own checks; software facts are in
       node; start, result, a second message and stop work there. Next: delete the bb code of
       both services. Also give the model the list of projects: it
       sees them only in the refusal of an unknown name.
-- [ ] **Update of an owner-run node misses new folders.** After an update from a version
-      without the assistant part, `self-check` fails and the installer ends with an error
-      until `assistant on` creates `assistant/`. The update must create the planned folders.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

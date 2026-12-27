@@ -28,6 +28,8 @@ pub struct Record {
     pub supervisor: Option<Process>,
     pub parts: BTreeMap<Part, PartRecord>,
     pub family: Vec<Process>,
+    #[serde(default)]
+    pub session_ended: Option<bool>,
 }
 
 impl Record {

@@ -164,6 +164,13 @@ gets a permission error.
   process with both values unchanged gets a signal.
 - An agent that started within the last second is found by the `T3CODE_HOME` it inherited.
   macOS hides the variables of its own programs, which leaves the gap named above.
+- The supervisor creates missing folders itself, because an update is run by the old
+  program, which does not know the folders of the new version.
+- A supervisor can outlive the login session it was started in. macOS then no longer
+  answers it who the owner is: `ssh` ends with "No user exists for uid …" and the agents
+  lose their logins. Once a minute the supervisor asks `/usr/bin/id` for the name of its
+  account; a bare number instead of a name means the session is gone. `status` and
+  `self-check` show it. Nothing restarts by itself, since that would end running agents.
 - `watch` waits on a pipe from the supervisor. When the supervisor is killed the pipe
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
