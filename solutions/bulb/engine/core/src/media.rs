@@ -270,10 +270,12 @@ impl Gate {
         }
     }
 
-    fn pass(&self) {
-        if let Ok(now) = self.idle.lock() {
+    fn pass(&self) -> bool {
+        self.idle.lock().is_ok_and(|now| {
+            let waits = *now;
             drop(self.changed.wait_while(now, |idle| *idle));
-        }
+            waits
+        })
     }
 }
 
@@ -297,7 +299,11 @@ impl Shared {
 
     pub fn rest(&self, wait: Duration) {
         std::thread::sleep(wait);
-        self.gate.pass();
+        self.wait_until_drawn();
+    }
+
+    pub fn wait_until_drawn(&self) -> bool {
+        self.gate.pass()
     }
 }
 
@@ -457,6 +463,18 @@ mod tests {
         assert!(polled.recv_timeout(Duration::from_millis(100)).is_err());
         sources.set_idle(false);
         assert!(polled.recv_timeout(Duration::from_secs(10)).is_ok());
+    }
+
+    #[test]
+    fn a_poll_learns_whether_it_waited_for_drawing() {
+        let mut sources = Sources::default();
+        let shared = sources.add();
+        assert!(!shared.wait_until_drawn());
+        sources.set_idle(true);
+        let waiting = std::thread::spawn(move || shared.wait_until_drawn());
+        std::thread::sleep(Duration::from_millis(100));
+        sources.set_idle(false);
+        assert!(waiting.join().unwrap());
     }
 
     #[test]

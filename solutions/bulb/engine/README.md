@@ -172,7 +172,23 @@ logon_provider = false
 
 Same: shaders, palettes and reflections from the core, drop geometry, spill, breathing background, vignette, wave strip; HUD tags, lines, bars, status, warning/critical pulse, "link lost" after 65 s; ellipsis instead of overflow, PENDING separate from DEGRADED, memory and disk as `used/totalG`; clock, date, weather with `HH:00` hours and three days, mirrored corner. The HUD has its own contrast-safe palette instead of the scene accent.
 
-Track title sits at 68% of the height and the artist in caps at 75%, hidden when stopped. Sources: on Windows GSMTC (`Windows.Media.Control`), then the station; on macOS Spotify and Music, then the station (`GET {server.url}/v1/player` on ha-bridge with the motion token). macOS has no public now-playing API (MediaRemote is closed to third-party processes since 15.4), so local players are read through AppleScript. Missing: artwork palette, HUD glitch, diagnostics overlay. A station with spectrum support sends 64 bands per 10 ms and the wave is built from them; older firmware sends only features, which move the drop while the wave stays flat. Blur differs slightly from CSS, fonts come from the system, spill renders at full resolution.
+Track title sits at 68% of the height and the artist in caps at 75%, hidden when stopped. Sources: on Windows GSMTC (`Windows.Media.Control`), then the station; on macOS Spotify and Music, then the station (`GET {server.url}/v1/player` on ha-bridge with the motion token). macOS has no public now-playing API (MediaRemote is closed to third-party processes since 15.4), so local players are read as described in [macOS players](#macos-players). Missing: artwork palette, HUD glitch, diagnostics overlay. A station with spectrum support sends 64 bands per 10 ms and the wave is built from them; older firmware sends only features, which move the drop while the wave stays flat. Blur differs slightly from CSS, fonts come from the system, spill renders at full resolution.
+
+## macOS players
+
+Spotify and Music are read inside the engine process. Never start a process to poll them: every `osascript` run registers with LaunchServices and WindowServer as a new application, and a two-second poll adds tens of thousands of registrations a day. A unit test rejects process launches in `media::apple`.
+
+- Track changes, play, pause and stop come from the distributed notifications `com.spotify.client.PlaybackStateChanged` and `com.apple.Music.playerInfo`. They are observed with "deliver immediately", because AppKit may hold them back for an app that is not active, and Bulb never is. They arrive through the main run loop; the callback only parses the dictionary and hands it to the `bulb-apple-media` thread.
+- Spotify sends position and duration (ms). Music sends `Total Time` (ms) and no position, so its notification triggers a read at once.
+- Reads are Apple Events built with `NSAppleEventDescriptor`: no AppleScript to compile, no locale decimal comma, and unlike `NSAppleScript` they do not need the main thread, which draws. Each has a 2 s timeout. They are addressed to the pid that `NSRunningApplication` has just returned, not to the bundle id, so they cannot launch a closed player.
+- A read happens at start, when drawing resumes, every 5 s while the player plays and every 30 s otherwise. It exists for seeks, which may come without a notification: the progress bar is wrong for at most about 5 s while playing. Between reads the position runs from the last sample. Whether the player is still open is checked every 5 s.
+- A failed or timed out read keeps the last state. Error `-1743` (no Automation access, `NSAppleEventsUsageDescription`) hides that player, its notifications included, for 10 minutes and is logged once.
+
+Two tests need a desktop session and are ignored by default. They only read; `running_players_answer` needs Automation access for the terminal:
+
+```bash
+cargo test -p wallpaper-engine --lib media::apple::events -- --ignored
+```
 
 ## Code notes
 
@@ -200,7 +216,7 @@ Track title sits at 68% of the height and the artist in caps at 75%, hidden when
 - `lockscreen --once` does not touch the lock screen while the session is locked: it logs `lock screen refresh skipped: session locked` and exits 0. Replacing the image while the lock screen is shown wakes the display and restarts the console-lock display timeout, so with the 5-minute task the display never slept. The image set during the last unlocked run is what the lock screen shows; `--out` and `lockscreen.path` still write while locked, they do not change the lock screen.
 - A lock screen snapshot (`--no-clock`) hides only the large time and date; weather stays, Windows draws the time.
 - Progress bar: port of `drawWave`/`timelinePosition` from `wallpaper.js`. On Windows `GetTimelineProperties` once a second, projected from `LastUpdatedTime` while playing. `media::Timeline` interpolates on monotonic time, smooths drift within −1.4…+0.6 s, freezes on pause and hides on track change or stop. `media::pick` takes the first playing source, else the first with a track (paused).
-- macOS players (`media::apple`): every 2 s `NSRunningApplication` tells which players run, and only those get an `osascript`; a player is never launched. The script stays in a child process because `NSAppleScript` works only on the main thread, which draws. All media polls stop while nothing is drawn (session locked, display asleep, every screen covered). Needs Automation access (`NSAppleEventsUsageDescription`); on `-1743` that player is skipped for 10 minutes. A locale decimal comma is accepted.
+- macOS players (`media::apple`): see [macOS players](#macos-players). All media polls stop while nothing is drawn (session locked, display asleep, every screen covered).
 - `install.rs`, `migrate.rs`: Task Scheduler XML (UTF-16 with BOM for `schtasks /XML`), LaunchAgent plist, Wallpaper Engine `config.json` lookup via Steam `libraryfolders.vdf`. The task uses the current user's SID from the process token; `USERDOMAIN`/`USERNAME` under OpenSSH give `WORKGROUP\user`, which schtasks does not map to a SID.
 - Linking: `windows-targets 0.52` builds with `--cfg windows_raw_dylib` (annotation in `MODULE.bazel`), so the `windows_x86_64_gnu` import library is not needed.
 - `pacing.rs`: each screen has its own `Cadence`; the next frame is due from the previous deadline, not from wake-up, so a timer late by a few ms does not eat frames. Pause, occlusion and rebuild reset it. Once a minute the log gets `wallpaper frames over 60s: [i] N fps, acquire avg/max, stalls` (a stall is `get_current_texture` over 20 ms).
