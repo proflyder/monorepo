@@ -69,8 +69,8 @@ The date is the UTC day of the server. The server chooses the name of the file.
 It can add one file per day, and nothing else: no reading, listing, deleting or
 overwriting, no shell, no forwarding. Pushing out all good copies takes more than 21 days
 of uploads, because the weekly copy is the oldest one of its week and a week counts only when it
-has a copy. The metrics show it earlier: a second upload on one day
-(`second_upload_timestamp_seconds`) and a size far below the largest kept copy. The server
+has a copy. Two alerts show it earlier: `T3BackupSecondUpload`, a second upload on one day, and
+`T3BackupShrunk`, less than half the size of the largest copy of the last three days. The server
 cannot recognise junk of the usual size, because it cannot decrypt; the Mac notices that its
 day was taken by somebody else and reports it.
 

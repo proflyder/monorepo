@@ -18,6 +18,7 @@ FLUX_RULE_FILE = RULE_DIR / "prometheusrule-flux.yaml"
 STATION_RULE_FILE = RULE_DIR / "prometheusrule-station.yaml"
 PODS_RULE_FILE = RULE_DIR / "prometheusrule-pods.yaml"
 STATION_DASHBOARDS = ROOT / "projects/station/observability/chart/dashboards"
+T3_BACKUP_KEEPER = ROOT / "projects/home/backup/t3/keep.py"
 HA_RUNTIME_MONITORS = (
     ROOT / "projects/home-assistant/observability/chart/templates/monitors.yaml"
 )
@@ -32,6 +33,10 @@ REQUIRED_ALERTS = {
     "OffsiteBackupStale",
     "HaBackupStale",
     "PveNodeExporterDown",
+    "T3BackupStale",
+    "T3BackupFailed",
+    "T3BackupShrunk",
+    "T3BackupSecondUpload",
 }
 REQUIRED_ALERTMANAGER_ALERTS = {
     "AlertmanagerFailedToSendAlerts",
@@ -88,6 +93,15 @@ class BackupRuleTests(unittest.TestCase):
                 self.assertTrue(rule["annotations"]["description"].strip())
                 self.assertTrue(rule["expr"].strip())
                 self.assertNotIn("\t", rule["expr"])
+
+    def test_the_t3_rules_use_only_metrics_the_keeper_writes(self) -> None:
+        keeper = T3_BACKUP_KEEPER.read_text(encoding="utf-8")
+        self.assertIn('PREFIX = "home_t3_backup"', keeper)
+        expressions = " ".join(rule["expr"] for rule in self.rules)
+        used = set(re.findall(r"home_t3_backup_(\w+)", expressions))
+        self.assertEqual(len(used), 5)
+        for name in used:
+            self.assertIn(f'"{name}"', keeper)
 
     def test_vzdump_absent_covers_every_expected_guest(self) -> None:
         absent = [

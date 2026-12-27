@@ -307,7 +307,7 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Copies of T3 threads.** Receiver (`projects/home/backup/t3`) and sender
       (`hub backup`, `projects/home/node/THREAD-BACKUP.md`) are not installed. Next: update the
       Mac node, make the keys, the OpenBao path, `admin:t3-backup-install`, a first copy, a
-      restore with the real key by the owner, then the alerts. The copy of
+      restore with the real key by the owner. Merge the alerts after the first copy. The copy of
       the bb server stays until that restore has worked. The Windows node has no copy.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop

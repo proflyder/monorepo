@@ -213,7 +213,7 @@ class KeeperTest(Server):
         self.assertNotIn("new.age", self.incoming())
         metrics = self.metrics()
         self.assertEqual(metrics["last_copy_timestamp_seconds"], (START + DAY).timestamp())
-        self.assertEqual((metrics["last_copy_bytes"], metrics["largest_copy_bytes"]), (4, 10))
+        self.assertEqual(metrics["last_copy_bytes"], 4)
         self.assertEqual(metrics["mirror_last_success_timestamp_seconds"], (START + DAY).timestamp())
         self.assertEqual((metrics["copies"], metrics["last_run_success"]), (2, 1))
         self.assertEqual(self.places.metrics.stat().st_mode & 0o777, 0o644)

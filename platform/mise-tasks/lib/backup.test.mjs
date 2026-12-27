@@ -64,6 +64,7 @@ test("backup: documented targets are present", () => {
     "pve-vzdump",
     "ha-supervisor",
     "offsite-restic",
+    "t3-threads",
     "bb-db",
     "scheduler-db",
     "openbao-raft",
@@ -247,6 +248,13 @@ test("backup: status reports ok/fail/manual and exits non-zero on failure", () =
   assert.equal(probe("offsite-restic", prom(1, 31)).code, 1);
   assert.match(probe("offsite-restic", prom(0, 7)).text, /the last run failed/);
   assert.match(probe("offsite-restic", "").text, /\[fail\] offsite-restic: metric .* is missing/);
+
+  const threads = (success, age) =>
+    `home_t3_backup_last_run_success ${success}\n` +
+    `home_t3_backup_last_copy_timestamp_seconds ${hoursAgo(age)}\n`;
+  assert.equal(probe("t3-threads", threads(1, 71)).code, 0);
+  assert.equal(probe("t3-threads", threads(1, 73)).code, 1);
+  assert.match(probe("t3-threads", threads(0, 1)).text, /the last run failed/);
 
   const files = (db, tgz) =>
     `/var/backups/bb/bb.db ${hoursAgo(db)}\n/var/backups/bb/bb-server-export.tgz ${hoursAgo(tgz)}\n`;

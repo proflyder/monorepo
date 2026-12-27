@@ -203,7 +203,6 @@ class Keeper:
         if found:
             values["last_copy_timestamp_seconds"] = found[-1].st_mtime
             values["last_copy_bytes"] = found[-1].st_size
-            values["largest_copy_bytes"] = max(copy.st_size for copy in found)
         lines = []
         for name, value in values.items():
             lines += [f"# TYPE {PREFIX}_{name} gauge", f"{PREFIX}_{name} {value}"]
