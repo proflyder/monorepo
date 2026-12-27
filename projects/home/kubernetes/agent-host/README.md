@@ -186,11 +186,11 @@ active (container restart; PVC and CLI login stay). State:
 ## Agent hub
 
 Off by default: `agents.backend: bb` in both `agent.yaml`. The channel key and the
-address of the node go to `/data/hub` on the PVC. Both instances may already
-reach the client port of the relay: `${NODE_LAN_IP}:${HUB_CLIENT_NODE_PORT}`, the
-address in the invite, and the relay pods on 7444, because the policy may see the
-address after the Service translated it. The ingress policy
-of the relay admits exactly these two pods to 7444.
+address of the node go to `/data/hub` on the PVC. Both instances reach
+the relay by its Service (`agents.relay`), and the egress policy opens only the
+relay pods on 7444. The NodePort in the invite does not work from a pod: the host
+rule `home_agent_hub` drops every source outside the LAN. The ingress policy of
+the relay admits exactly these two pods to 7444.
 Steps:
 [switch to the hub and back](../../../../solutions/agent-host/README.md#switch-to-the-hub-and-back).
 

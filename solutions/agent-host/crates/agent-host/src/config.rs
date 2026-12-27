@@ -204,6 +204,8 @@ pub struct AgentsConfig {
     #[serde(default)]
     pub hub_state_dir: Option<PathBuf>,
     #[serde(default)]
+    pub relay: Option<String>,
+    #[serde(default)]
     pub target: Option<String>,
 }
 
@@ -277,7 +279,18 @@ const fn default_monitor_interval() -> u64 {
 
 pub const AGENTS_SERVER: &str = "agents";
 pub const AGENTS_TOKEN_ENV: &str = "AGENT_HOST_AGENTS_MCP_TOKEN";
+const MAX_RELAY_ADDRESS_CHARS: usize = 255;
 pub const WORKSPACE_DIR: &str = "workspace";
+
+fn is_host_and_port(address: &str) -> bool {
+    address.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty()
+            && address.len() <= MAX_RELAY_ADDRESS_CHARS
+            && host.bytes().all(|byte| byte.is_ascii_graphic())
+            && !host.contains('/')
+            && port.parse::<u16>().is_ok_and(|port| port > 0)
+    })
+}
 
 fn default_workspace_branch() -> String {
     "main".to_owned()
@@ -879,6 +892,14 @@ impl InstanceConfig {
             && (self.agents.hub_state_dir.is_none() || self.bb.is_none())
         {
             return invalid("agents.backend hub needs agents.hub_state_dir and a bb block".into());
+        }
+        if self
+            .agents
+            .relay
+            .as_deref()
+            .is_some_and(|relay| !is_host_and_port(relay))
+        {
+            return invalid("agents.relay must be host:port".into());
         }
         if self
             .agents

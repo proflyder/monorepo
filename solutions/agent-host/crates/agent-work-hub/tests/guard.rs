@@ -75,6 +75,7 @@ impl AttestationVerifier for NoAttestation {
 struct Node {
     directory: TempDir,
     state: TempDir,
+    relay: Option<String>,
     _relay: Relay<MemorySignals>,
     _stop: oneshot::Sender<()>,
     _running: JoinHandle<Result<(), StartError>>,
@@ -114,8 +115,15 @@ async fn start_relay(token: &JoinToken) -> (Relay<MemorySignals>, String, String
 
 impl Node {
     async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    async fn start_with(advertised: Option<String>) -> Self {
         let token = JoinToken::generate();
         let (relay, node_address, client_address) = start_relay(&token).await;
+        let relay_name = client_address.replace("127.0.0.1", "localhost");
+        let override_address = advertised.is_some().then_some(relay_name);
+        let client_address = advertised.unwrap_or(client_address);
         let directory = directory();
         let state = directory.path().to_owned();
         let owner = std::fs::metadata(&state).expect("metadata");
@@ -167,6 +175,7 @@ apps:
         Self {
             directory,
             state: self::directory(),
+            relay: override_address,
             _relay: relay,
             _stop: stop,
             _running: running,
@@ -174,7 +183,7 @@ apps:
     }
 
     fn hub(&self) -> HubState {
-        HubState::open(self.state.path()).expect("state")
+        HubState::open(self.state.path(), self.relay.as_deref()).expect("state")
     }
 
     async fn control(&self) -> ControlClient {
@@ -630,4 +639,56 @@ async fn nothing_enrols_when_the_code_cannot_be_shown() {
         node.hub().endpoint(),
         Err(StateError::NotEnrolled)
     ));
+}
+
+async fn closed_address() -> String {
+    listener().await.1
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_configured_relay_name_wins_over_the_invite_and_the_registry() {
+    let node = Node::start_with(Some(closed_address().await)).await;
+    let enrolled = node.enrol_hub().await;
+    assert!(enrolled.contains("enrolled at lab"), "{enrolled}");
+
+    let moved = HubState::open(node.state.path(), Some("relay.example:7444")).expect("state");
+    let address = moved.endpoint().expect("endpoint");
+    assert_eq!(address.relay_address, "relay.example:7444");
+    let same_node = node.hub().endpoint().expect("endpoint");
+    assert_eq!(address.node_key, same_node.node_key);
+
+    let work = HubWork::open(&node.hub()).expect("work");
+    let closed = work.targets().await.expect_err("no grant");
+    assert_eq!(closed.code, Failure::NoGrant.code());
+}
+
+const PATIENCE: Duration = Duration::from_secs(15);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_is_away_is_named_within_seconds() {
+    let away = closed_address().await;
+    let node = Node::start().await;
+    let (_control, invite) = node.invite(RoleName::Assistant).await;
+    let new = HubState::open(node.state.path(), Some(&away)).expect("state");
+    let enrolled = Node::start().await;
+    enrolled.enrol_hub().await;
+    let hub = HubState::open(enrolled.state.path(), Some(&away)).expect("state");
+    let work = HubWork::open(&hub).expect("work");
+    let both = async { tokio::join!(enrol_with(&new, &invite), work.targets()) };
+    let (enrolment, call) = tokio::time::timeout(PATIENCE, both).await.expect("in time");
+    let error = enrolment.expect_err("away").to_string();
+    assert!(error.contains(&away), "{error}");
+    assert_eq!(call.expect_err("away").code, Failure::RelayAway.code());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_accepts_and_stays_silent_does_not_hold_a_call() {
+    let node = Node::start().await;
+    node.enrol_hub().await;
+    let (_silent, address) = listener().await;
+    let hub = HubState::open(node.state.path(), Some(&address)).expect("state");
+    let work = HubWork::open(&hub).expect("work");
+    let refused = tokio::time::timeout(PATIENCE, work.targets()).await;
+    let error = refused.expect("in time").expect_err("silent");
+    assert_eq!(error.code, Failure::NodeAway.code());
 }

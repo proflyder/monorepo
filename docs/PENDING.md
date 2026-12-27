@@ -316,8 +316,7 @@ Each stage is its own PR with its own checks; software facts are in
       in a lab, check sign-in, a restart with an open approval, a launch in a
       new worktree and the lookup of a launch by `clientRequestId`.
 - [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
-      off and has run only in tests. Next: egress from the personal agent-host and
-      mcp-gateway to the client port of the relay, enrolment in the pods, a check
+      off and has run only in tests. Next: enrolment in the pods, a check
       that the volume keeps the key at mode 0600 after a restart, then the options
       from `solutions/agent-host/README.md`.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and

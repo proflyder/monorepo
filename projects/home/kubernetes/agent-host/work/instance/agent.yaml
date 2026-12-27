@@ -17,6 +17,7 @@ bb:
 agents:
   backend: bb
   hub_state_dir: /data/hub
+  relay: hub-relay.agent-hub.svc.cluster.local:7444
 toolsets:
   bb-threads: ["mcp__agents__*", "mcp__bb__*"]
 channels:

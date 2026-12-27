@@ -528,6 +528,21 @@ fn the_backend_is_one_line_and_a_locked_instance_needs_its_target() {
     assert!(error.contains("agents.hub_state_dir"), "{error}");
     config.agents.hub_state_dir = Some(state.path().join("hub"));
     config.validate().unwrap();
+    for relay in [
+        "",
+        "relay",
+        ":7444",
+        "relay:0",
+        "relay:x",
+        "http://relay:7444",
+        "a b:1",
+    ] {
+        config.agents.relay = Some(relay.into());
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("agents.relay"), "{relay}: {error}");
+    }
+    config.agents.relay = Some("hub-relay.agent-hub.svc.cluster.local:7444".into());
+    config.validate().unwrap();
     let bb = config.bb.as_mut().unwrap();
     bb.locked = true;
     bb.defaults.project = Some("ws-project".into());
@@ -538,18 +553,21 @@ fn the_backend_is_one_line_and_a_locked_instance_needs_its_target() {
 }
 
 #[test]
-fn the_overlay_names_the_target_and_cannot_choose_the_backend() {
+fn the_overlay_names_the_target_and_cannot_choose_the_backend_or_the_relay() {
     let overlay = format!("{VALID_OVERLAY}\nagents:\n  target: lab\n");
     let (_, outcome) = apply_locked_overlay(&overlay);
     assert_eq!(outcome.state, OverlayState::Applied);
     assert_eq!(outcome.config.agents.target.as_deref(), Some("lab"));
     assert_eq!(outcome.config.agents.backend, Backend::Bb);
-    let (_, outcome) = apply_locked_overlay(&format!("{overlay}  backend: hub\n"));
-    assert!(
-        matches!(&outcome.state, OverlayState::Invalid(error) if error.contains("agents.backend")),
-        "{:?}",
-        outcome.state
-    );
+    for (field, value) in [("backend", "hub"), ("relay", "relay.example:7444")] {
+        let (_, outcome) = apply_locked_overlay(&format!("{overlay}  {field}: {value}\n"));
+        let refused = format!("agents.{field}");
+        assert!(
+            matches!(&outcome.state, OverlayState::Invalid(error) if error.contains(&refused)),
+            "{:?}",
+            outcome.state
+        );
+    }
 }
 
 #[test]

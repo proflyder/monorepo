@@ -23,13 +23,15 @@ pub enum StateError {
 
 pub struct HubState {
     directory: PathBuf,
+    relay: Option<String>,
     pub(crate) registry: RegistryStore,
 }
 
 impl HubState {
-    pub fn open(directory: &Path) -> Result<Self, StateError> {
+    pub fn open(directory: &Path, relay: Option<&str>) -> Result<Self, StateError> {
         Ok(Self {
             directory: directory.to_owned(),
+            relay: relay.map(str::to_owned),
             registry: RegistryStore::open(directory)?,
         })
     }
@@ -41,9 +43,16 @@ impl HubState {
 
     pub fn endpoint(&self) -> Result<Endpoint, StateError> {
         match self.registry.load()?.nodes() {
-            [node] => Ok(node.endpoint.clone()),
+            [node] => Ok(Endpoint {
+                relay_address: self.relay_address(&node.endpoint.relay_address),
+                ..node.endpoint
+            }),
             _ => Err(StateError::NotEnrolled),
         }
+    }
+
+    pub(crate) fn relay_address(&self, enrolled: &str) -> String {
+        self.relay.as_deref().unwrap_or(enrolled).to_owned()
     }
 
     pub(crate) fn create_key(&self) -> Result<(), StateError> {

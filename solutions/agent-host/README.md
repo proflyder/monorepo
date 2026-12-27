@@ -730,6 +730,7 @@ changes no prompt.
 agents:
   backend: bb
   hub_state_dir: /data/hub
+  relay: relay.example:7444
   target: null
 ```
 
@@ -745,10 +746,15 @@ and serves the MCP tools, `POST /api/agents/call` and track workers.
   Without an enrolled node the process still starts and logs
   `agent_hub_not_ready`. With `backend: hub` every call is then refused; nothing
   falls back to bb.
+- `relay` (`host:port`, a DNS name is fine) is where the instance reaches the relay.
+  It wins over the address in the invite and the enrolled one, in `hub-enrol` and
+  at work, so a new address needs a restart and no new enrolment. The keys pinned
+  at enrolment do not depend on it. An unreachable relay fails a call with
+  `relay_away` after at most 10 seconds.
 - `target` is the project used when none is named. `locked` covers both
   backends: on the hub a locked instance needs `target` and refuses any other
   project, agent, model or effort. The workspace overlay may set `target` but
-  not `backend`.
+  not `backend` or `relay`.
 - The `bb` block stays required, because workers started in bb are followed
   there after the switch.
 - The list, titles and results cover only the tasks of this client. `after_seq`
@@ -787,8 +793,11 @@ Do this per instance. `<i>` is `personal` or `work`.
 
    ```bash
    mise run kubectl -- -n agent-host-<i> exec -it deploy/agent-host-<i> -- \
-     agent-host hub-enrol --state-dir /data/hub
+     agent-host hub-enrol --config /etc/agent-host/agent.yaml
    ```
+
+   The address in the invite is for the LAN; the pod uses `agents.relay` instead.
+   `the relay at … cannot be reached` means that the invite is still unused.
 
 4. Give this client its own targets with `hub assistant target add --client <i>`. Put the default agent first in
    each one and name the personal targets like `hub_target` in `bb-targets.yaml`.

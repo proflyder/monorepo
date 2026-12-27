@@ -12,6 +12,7 @@ ROOT = CHART.parent
 WORK = ROOT / "work"
 PERSONAL = ROOT / "personal"
 BASE = ROOT / "flux" / "base"
+RELAY_SERVICES = ROOT.parent / "agent-hub" / "manifests" / "services.yaml"
 IMAGE = "ghcr.io/proflyder/agent-host@sha256:" + "a" * 64
 
 
@@ -63,13 +64,11 @@ def load_all(path):
     return [doc for doc in yaml.safe_load_all(path.read_text()) if doc]
 
 
-HUB_EGRESS = [
-    {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
-     "ports": [{"protocol": "TCP", "port": "${HUB_CLIENT_NODE_PORT}"}]},
-    {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "agent-hub"}},
-             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-relay"}}}],
-     "ports": [{"protocol": "TCP", "port": 7444}]},
-]
+HUB_EGRESS = {
+    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "agent-hub"}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-relay"}}}],
+    "ports": [{"protocol": "TCP", "port": 7444}],
+}
 
 
 @unittest.skipUnless(shutil.which("helm"), "Helm is required for chart contracts")
@@ -133,18 +132,18 @@ class AgentHostChart(unittest.TestCase):
         self.assertEqual({port["port"] for port in dns["spec"]["egress"][0]["ports"]}, {53})
         main = one(docs, "NetworkPolicy", "agent-host-work")
         egress = main["spec"]["egress"]
-        self.assertEqual(len(egress), 5)
+        self.assertEqual(len(egress), 4)
         self.assertEqual(egress[0], {"to": [{"ipBlock": {"cidr": "${BB_CT_IP}/32"}}],
                                      "ports": [{"protocol": "TCP", "port": 22}]})
         self.assertEqual(egress[1], {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
                                      "ports": [{"protocol": "TCP", "port": 10300},
                                                {"protocol": "TCP", "port": 10305}]})
-        self.assertEqual(egress[2:4], HUB_EGRESS)
-        block = egress[4]["to"][0]["ipBlock"]
+        self.assertEqual(egress[2], HUB_EGRESS)
+        block = egress[3]["to"][0]["ipBlock"]
         self.assertEqual(block["cidr"], "0.0.0.0/0")
         self.assertIn("10.0.0.0/8", block["except"])
         self.assertIn("192.168.0.0/16", block["except"])
-        self.assertEqual(egress[4]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(egress[3]["ports"], [{"protocol": "TCP", "port": 443}])
         ingress = main["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]
         self.assertEqual(ingress["app.kubernetes.io/name"], "agent-host-smoke")
 
@@ -275,8 +274,16 @@ class PersonalInstance(unittest.TestCase):
         self.assertIn((None, 8080), ports)
         self.assertIn(("0.0.0.0/0", 443), ports)
         self.assertIn(("${BB_CT_IP}/32", 22), ports)
-        for rule in HUB_EGRESS:
-            self.assertIn(rule, egress)
+        self.assertIn(HUB_EGRESS, egress)
+
+    def test_assistants_reach_the_relay_by_its_service_and_not_by_the_node_port(self):
+        service = next(doc for doc in load_all(RELAY_SERVICES) if doc["metadata"]["name"] == "hub-relay")
+        clients = next(port for port in service["spec"]["ports"] if port["targetPort"] == "clients")
+        address = f"hub-relay.{service['metadata']['namespace']}.svc.cluster.local:{clients['port']}"
+        for overlay in (PERSONAL, WORK):
+            config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
+            self.assertEqual(config["agents"]["relay"], address)
+            self.assertNotIn("HUB_CLIENT_NODE_PORT", (overlay / "values.yaml").read_text())
 
     def test_an_image_of_either_version_finds_its_agent_tools(self):
         for overlay, toolset in ((PERSONAL, "agent-threads"), (WORK, "bb-threads")):
@@ -290,7 +297,8 @@ class PersonalInstance(unittest.TestCase):
     def test_new_agents_start_in_bb_until_the_owner_switches(self):
         for overlay in (PERSONAL, WORK):
             config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
-            self.assertEqual(config["agents"], {"backend": "bb", "hub_state_dir": "/data/hub"})
+            self.assertEqual(config["agents"]["backend"], "bb")
+            self.assertEqual(config["agents"]["hub_state_dir"], "/data/hub")
 
     def test_overlay_ships_every_projected_file(self):
         kustomization = yaml.safe_load((PERSONAL / "kustomization.yaml").read_text())
