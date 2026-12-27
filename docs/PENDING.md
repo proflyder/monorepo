@@ -315,10 +315,12 @@ Each stage is its own PR with its own checks; software facts are in
       tested only with a fake built from the v0.1.17 source. Next: run `tasks`
       in a lab, check sign-in, a restart with an open approval, a launch in a
       new worktree and the lookup of a launch by `clientRequestId`.
-- [ ] **Assistant over the agent hub.** The hub implementation of `AgentWork` is
-      off and has run only in tests. Next: enrolment in the pods, a check
-      that the volume keeps the key at mode 0600 after a restart, then the options
-      from `solutions/agent-host/README.md`.
+- [ ] **Assistant over the agent hub.** `personal` is enrolled on the Mac node and its key
+      survived a restart of the pod. Next: enrol and switch `work`, set
+      `MCP_AGENT_WORK=assistant` in the gateway, then delete the bb code of both services.
+- [ ] **Update of an owner-run node misses new folders.** After an update from a version
+      without the assistant part, `self-check` fails and the installer ends with an error
+      until `assistant on` creates `assistant/`. The update must create the planned folders.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

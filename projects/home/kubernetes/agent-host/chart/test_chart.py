@@ -294,10 +294,10 @@ class PersonalInstance(unittest.TestCase):
             self.assertLessEqual({f"mcp__infra__{prefix}_{name}" for name in
                                   ("status", "prepare_spawn", "confirm", "cancel")}, set(cards))
 
-    def test_new_agents_start_in_bb_until_the_owner_switches(self):
-        for overlay in (PERSONAL, WORK):
+    def test_personal_starts_agents_on_the_hub_and_work_in_bb(self):
+        for overlay, backend in ((PERSONAL, "hub"), (WORK, "bb")):
             config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
-            self.assertEqual(config["agents"]["backend"], "bb")
+            self.assertEqual(config["agents"]["backend"], backend)
             self.assertEqual(config["agents"]["hub_state_dir"], "/data/hub")
 
     def test_overlay_ships_every_projected_file(self):
