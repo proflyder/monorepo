@@ -13,8 +13,7 @@ keep() {
     env -i HOME="$(cd "$state/../../home" && pwd)" USER=other PATH=/usr/bin:/bin SSH_AUTH_SOCK=/none TMPDIR=/none \
       "$(value ProgramArguments.0)" >> "$log" 2>&1 < /dev/null &
     echo $! > "$state/pid"
-    wait $!
-    if [ $? -eq 0 ] || [ -e "$state/ending" ]; then
+    if wait $! || [ -e "$state/ending" ]; then
       break
     fi
     sleep 1

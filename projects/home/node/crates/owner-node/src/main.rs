@@ -367,7 +367,11 @@ fn status(root: &Root) -> anyhow::Result<bool> {
     #[cfg(unix)]
     println!(
         "autostart {}",
-        if control(root).launchd.is_on()? { "on" } else { "off" }
+        if control(root).launchd.is_on()? {
+            "on"
+        } else {
+            "off"
+        }
     );
     println!("assistant {}", Switch::read(root)?.name());
     println!("t3        {}", config.origin());

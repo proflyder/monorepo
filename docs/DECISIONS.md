@@ -669,14 +669,18 @@ decision changes, update this file and `STATE.md`.
     the same VPN access as the owner's phone. Rejected: firewall rules on CT 102
     that let a new peer reach only the two hub ports.
 94. **A Mac node is an ordinary program of the owner (2026-12).** `mac-node` in
-    `projects/home/node` keeps guard, T3 Code and adapter in `~/AgentHub`, runs them as
-    the owner with the agent programs and logins the owner has, and runs only when the
-    owner starts it. Assistants work in the same T3 Code, so the owner sees their
-    threads in the T3 app; before that bb started such agents as the owner too. The
-    guard and the adapter limit an assistant to its targets, but an agent it starts
-    has the rights of the owner. Accepted: a process of the owner can read the node key and change
-    the rules of the guard. Rejected: an own account and system services for the guard
-    (`sudo` and changes to the system of a working machine), an own account for the
-    agents (no keychain, no access to the projects), autostart, downloading the agent
-    programs (a second copy to update and sign in) and a T3 policy file (it also limits a
-    desktop T3).
+    `projects/home/node` keeps guard, T3 Code and adapter in `~/AgentHub`, runs them
+    as the owner with the agent programs and logins the owner has. The owner starts
+    it, or switches on autostart: a LaunchAgent of the owner, off after an
+    installation. launchd starts a small launcher whose bytes do not change with the
+    version, because macOS ties the access to Desktop and Documents to the exact
+    program that launchd started. Assistants work in the same T3 Code, so the owner
+    sees their threads in the T3 app; before that bb started such agents as the owner
+    too. The guard and the adapter limit an assistant to its targets, but an agent it
+    starts has the rights of the owner. Accepted: a process of the owner can read the
+    node key and change the rules of the guard. Rejected: an own account and system
+    services for the guard (`sudo` and changes to the system of a working machine), an
+    own account for the agents (no keychain, no access to the projects), launchd
+    starting `mac-node` itself (macOS would ask for the folders after every update),
+    downloading the agent programs (a second copy to update and sign in) and a T3
+    policy file (it also limits a desktop T3).

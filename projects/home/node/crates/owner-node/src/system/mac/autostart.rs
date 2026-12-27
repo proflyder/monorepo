@@ -52,7 +52,10 @@ fn element(text: &str) -> String {
 fn planned(root: &Root) -> String {
     TEMPLATE
         .replace("<string>{label}</string>", &element(LABEL))
-        .replace("<string>{launcher}</string>", &element(&text(root, LAUNCHER)))
+        .replace(
+            "<string>{launcher}</string>",
+            &element(&text(root, LAUNCHER)),
+        )
         .replace(
             "<string>{log}</string>",
             &element(&text(root, &format!("{LOGS}/supervisor.log"))),
@@ -150,7 +153,10 @@ impl<'a> Launchd<'a> {
         if replace_launcher || !launcher.try_exists()? {
             let shipped = std::fs::read(installed(self.root, LAUNCHER_PROGRAM)?)
                 .context("this version has no launcher")?;
-            ensure!(is_released(&shipped)?, "the launcher of this version is damaged");
+            ensure!(
+                is_released(&shipped)?,
+                "the launcher of this version is damaged"
+            );
             replace_file(&launcher, &shipped, 0o700, |_| Ok(()))
                 .context("cannot place the launcher")?;
         }
@@ -183,22 +189,24 @@ impl<'a> Launchd<'a> {
         if !self.is_on()? {
             return Ok(Vec::new());
         }
-        let planned = found(&self.home)? == Some(planned(self.root)) && is_closed(&file(&self.home));
+        let planned =
+            found(&self.home)? == Some(planned(self.root)) && is_closed(&file(&self.home));
         let launcher = self.known_launcher();
         let loaded = self.is_loaded()?;
         Ok(vec![
             Finding::new(
                 planned,
                 "the autostart file is as planned",
-                file(&self.home).display().to_string(),
+                if planned {
+                    file(&self.home).display().to_string()
+                } else {
+                    "it is not: use stop, then start".to_owned()
+                },
             ),
             Finding::new(
                 launcher.is_ok(),
                 "the launcher is a released one",
-                launcher.map_or_else(
-                    |error| format!("{error:#}"),
-                    |()| text(self.root, LAUNCHER),
-                ),
+                launcher.map_or_else(|error| format!("{error:#}"), |()| text(self.root, LAUNCHER)),
             ),
             Finding::new(
                 loaded,

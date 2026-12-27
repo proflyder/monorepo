@@ -1577,6 +1577,8 @@ export const config = {
           "//projects/home/node/crates/node-gitcred:unit_tests",
           "//projects/home/node/crates/node-gitcred:clippy",
           "//projects/home/node/crates/node-gitcred:rustfmt",
+          "//projects/home/node/crates/node-launcher:clippy",
+          "//projects/home/node/crates/node-launcher:rustfmt",
           "//projects/home/node/crates/node-release:unit_tests",
           "//projects/home/node/crates/node-release:archive_test",
           "//projects/home/node/crates/node-release:pack_test",

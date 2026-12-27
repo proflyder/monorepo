@@ -15,8 +15,7 @@ use crate::process::find;
 use crate::record::{PartRecord, Record, hold_supervisor_lock};
 use crate::system::process::end_leftovers;
 use crate::system::supervision::{
-    Group, Host, end_all, explain, launched, leave_the_terminal, look, session_ended,
-    still_wanted,
+    Group, Host, end_all, explain, launched, leave_the_terminal, look, session_ended, still_wanted,
 };
 
 const TICK: Duration = Duration::from_millis(500);

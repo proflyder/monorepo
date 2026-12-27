@@ -178,12 +178,12 @@ impl Lab {
             files.push(("t3-1/broken", b""));
         }
         workshop.replace(0, &machine::packed(&files));
-        for (name, variable) in
-            PRODUCT
-                .programs
-                .iter()
-                .zip(["OWNER_NODE_BIN", "HUB_GUARD_BIN", "T3_ADAPTER_BIN", "NODE_LAUNCHER_BIN"])
-        {
+        for (name, variable) in PRODUCT.programs.iter().zip([
+            "OWNER_NODE_BIN",
+            "HUB_GUARD_BIN",
+            "T3_ADAPTER_BIN",
+            "NODE_LAUNCHER_BIN",
+        ]) {
             let target = workshop.directory.path().join("programs").join(name);
             std::fs::copy(program(variable), target).expect("program");
         }
