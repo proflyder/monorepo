@@ -15,7 +15,7 @@ bb:
   known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
   locked: true
 agents:
-  backend: bb
+  backend: hub
   hub_state_dir: /data/hub
   relay: hub-relay.agent-hub.svc.cluster.local:7444
 toolsets:

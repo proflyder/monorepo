@@ -315,9 +315,9 @@ Each stage is its own PR with its own checks; software facts are in
       tested only with a fake built from the v0.1.17 source. Next: run `tasks`
       in a lab, check sign-in, a restart with an open approval, a launch in a
       new worktree and the lookup of a launch by `clientRequestId`.
-- [ ] **Assistant over the agent hub.** `personal` and the gateway use the Mac node; start,
-      result, a second message and stop work there. Next: enrol and switch `work`, then
-      delete the bb code of both services. Also give the model the list of projects: it
+- [ ] **Assistant over the agent hub.** Both assistants and the gateway use the Mac
+      node; start, result, a second message and stop work there. Next: delete the bb code of
+      both services. Also give the model the list of projects: it
       sees them only in the refusal of an unknown name.
 - [ ] **Update of an owner-run node misses new folders.** After an update from a version
       without the assistant part, `self-check` fails and the installer ends with an error
