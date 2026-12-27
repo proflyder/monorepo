@@ -185,7 +185,7 @@ active (container restart; PVC and CLI login stay). State:
 
 ## Agent hub
 
-`personal` starts agents on the hub (`agents.backend: hub`), `work` still in bb. The channel key and the
+Both instances start agents on the hub (`agents.backend: hub`). The channel key and the
 address of the node go to `/data/hub` on the PVC. Both instances reach
 the relay by its Service (`agents.relay`), and the egress policy opens only the
 relay pods on 7444. The NodePort in the invite does not work from a pod: the host
