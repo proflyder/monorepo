@@ -780,8 +780,8 @@ and skipped the spoken question. App and Telegram keep the card tools.
 
 Do this per instance. `<i>` is `personal` or `work`.
 
-1. Update the node on the Mac first: it must know the assistant role.
-2. Create an invite for the role `assistant` on the node.
+1. Update the node on the Mac first, then run `~/AgentHub/hub assistant on`.
+2. Run `~/AgentHub/hub assistant invite --name <i>` on the node.
 3. Enrol the instance and paste the invite on standard input. Compare the code
    and confirm it on the node:
 
@@ -790,7 +790,7 @@ Do this per instance. `<i>` is `personal` or `work`.
      agent-host hub-enrol --state-dir /data/hub
    ```
 
-4. On the node, give this client its own targets. Put the default agent first in
+4. Give this client its own targets with `hub assistant target add --client <i>`. Put the default agent first in
    each one and name the personal targets like `hub_target` in `bb-targets.yaml`.
    Never give a work project to `personal`.
 5. Open tasks for this client in Home, Machines. The access lasts until it is

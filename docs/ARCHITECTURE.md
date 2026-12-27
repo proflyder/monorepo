@@ -57,7 +57,9 @@ router/DNS 192.0.2.1
   the personal assistant when `MCP_AGENT_WORK=assistant`.
 - Agents start in bb or, after the switch, in T3 Code on an agent hub node
   (`agents.backend` of each agent-host instance). Each instance is its own hub
-  client with the role `assistant`; the gateway is not one.
+  client with the role `assistant`; the gateway is not one. On a Mac or Windows
+  node, which the owner runs, assistants share the T3 Code of the owner, and
+  their threads are in the owner's T3 app. A Linux node gives them a separate one.
 - The bb server (CT 103) holds bb and its SQLite and publishes no inbound
   ports. Home services touch bb only through the `profiles` plugin (work/personal
   isolation, provider and machine allowlist) and `home-dispatcher` (eight

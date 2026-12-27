@@ -637,7 +637,9 @@ decision changes, update this file and `STATE.md`.
     counts suspend. Rejected: a public or private CA (whoever controls DNS or the
     CA key becomes every node), bearer tokens (the relay could replay them) and
     parsing the protocol of the app in the core. The app stays unmodified and only
-    its adapter knows its name. The signed statements are frozen; other messages
+    its adapter knows its name. On a Linux node the assistants get a T3 Code of their
+    own; on a node the owner runs (94) they share the T3 Code of the owner. The
+    signed statements are frozen; other messages
     change by addition. Kotlin gets the messages from `java_lite_proto_library`,
     the first generated protobuf code for Android here; `home.v1` keeps its JSON
     DTOs.
@@ -648,9 +650,13 @@ decision changes, update this file and `STATE.md`.
     large parser where one method on one port is enough). T3 Code and the agent
     programs come in one attested bundle, pinned by SHA-256, and only a person on
     the node starts an update.
-92. **Agent hub guard: grants in memory, one owner role that approves (2026-12).**
-    `hub-guard` runs as its own account and keeps grants only in memory, so a
-    restart closes access and there is no grant file to protect. Only an owner
+92. **Agent hub guard: timed grants in memory, one owner role that approves (2026-12).**
+    `hub-guard` keeps the grants of owners and viewers only in memory, so a restart
+    closes them. It runs as its own account, except on a node the owner runs (94).
+    The access of an assistant lasts until it is revoked, because a voice or chat
+    service has nobody at hand to renew it. That grant is stored as the approval the
+    owner signed and is checked again at each start. Accepted: whoever can write as the
+    guard account can put back an older file with a revoked grant. Only an owner
     approves, also for viewers and the assistant. Actions that take access away
     work even when the log or the disk fails; actions that give access need a
     written record first. The guard listens and an adapter connects, one socket
@@ -665,7 +671,10 @@ decision changes, update this file and `STATE.md`.
 94. **A Mac node is an ordinary program of the owner (2026-12).** `mac-node` in
     `projects/home/node` keeps guard, T3 Code and adapter in `~/AgentHub`, runs them as
     the owner with the agent programs and logins the owner has, and runs only when the
-    owner starts it. Accepted: a process of the owner can read the node key and change
+    owner starts it. Assistants work in the same T3 Code, so the owner sees their
+    threads in the T3 app; before that bb started such agents as the owner too. The
+    guard and the adapter limit an assistant to its targets, but an agent it starts
+    has the rights of the owner. Accepted: a process of the owner can read the node key and change
     the rules of the guard. Rejected: an own account and system services for the guard
     (`sudo` and changes to the system of a working machine), an own account for the
     agents (no keychain, no access to the projects), autostart, downloading the agent
