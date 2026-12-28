@@ -371,10 +371,18 @@ impl<H: ScenarioHa> Executor<H> {
         }
     }
 
+    async fn refreshed(&self, current: Option<Arc<Catalog>>) -> Option<Arc<Catalog>> {
+        let current = current?;
+        match self.catalog.get().await {
+            Ok(snapshot) if snapshot.states_ok => Some(snapshot.catalog),
+            _ => Some(current),
+        }
+    }
+
     async fn execute_steps(
         &self,
         scenario: &Definition,
-        catalog: Option<Arc<Catalog>>,
+        mut catalog: Option<Arc<Catalog>>,
         cancel: &CancellationToken,
     ) -> Outcome {
         let mut first_error: Option<String> = None;
@@ -396,9 +404,11 @@ impl<H: ScenarioHa> Executor<H> {
                     tokio::select! {
                         () = tokio::time::sleep(Duration::from_secs(
                             u64::try_from(*seconds).unwrap_or(0),
-                        )) => Ok(()),
+                        )) => {}
                         () = cancel.cancelled() => return Outcome::Skipped("stopped".to_owned()),
                     }
+                    catalog = self.refreshed(catalog).await;
+                    Ok(())
                 }
             };
             if let Err(reason) = result {
@@ -437,6 +447,12 @@ impl<H: ScenarioHa> Executor<H> {
                 ha_call::sanitize(entry_id)
             )
         })?;
+        if !entry.available {
+            return Err(format!(
+                "entry {:?} is unavailable in home assistant",
+                ha_call::sanitize(entry_id)
+            ));
+        }
         let params = parse_params(params_json)?;
         let call = entry
             .resolve(action, &params)
@@ -654,6 +670,42 @@ mod tests {
         snapshot: Result<Snapshot, DiscoveryError>,
     }
 
+    struct SequenceCatalog {
+        snapshots: Mutex<Vec<Snapshot>>,
+    }
+
+    impl CatalogSource for SequenceCatalog {
+        fn get(
+            &self,
+        ) -> std::pin::Pin<Box<dyn Future<Output = Result<Snapshot, DiscoveryError>> + Send + '_>>
+        {
+            let snapshot = self.snapshots.lock().expect("lock").remove(0);
+            Box::pin(async move { Ok(snapshot) })
+        }
+    }
+
+    fn snapshot_with(states: &[(&str, &str)], states_ok: bool) -> Snapshot {
+        let raws: Vec<Raw> = states
+            .iter()
+            .map(|(entity, state)| Raw {
+                entity: (*entity).to_owned(),
+                state: (*state).to_owned(),
+                scenario: true,
+                ..Raw::default()
+            })
+            .collect();
+        let rules = Rules {
+            scenario_label: "scenario".to_owned(),
+            profile_label: "voice_profile".to_owned(),
+            exclude: Vec::new(),
+            station: crate::catalog::test_station(),
+        };
+        Snapshot {
+            catalog: Arc::new(Catalog::new(build(&raws, &rules))),
+            states_ok,
+        }
+    }
+
     impl CatalogSource for FakeCatalog {
         fn get(
             &self,
@@ -768,6 +820,15 @@ mod tests {
             action: home_worker::Action::Stop,
             ..fire(id, payload)
         }
+    }
+
+    fn called_entities(ha: &FakeHa) -> Vec<String> {
+        ha.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|call| call.2.clone())
+            .collect()
     }
 
     fn manual(scenario: &str) -> String {
@@ -914,6 +975,89 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(ha.calls.lock().expect("lock").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_entry_is_a_failed_step_and_the_rest_still_runs() {
+        for state in ["unavailable", "unknown"] {
+            for (continue_on_error, expected) in [(true, vec!["light.lamp"]), (false, vec![])] {
+                let ha = Arc::new(FakeHa::default());
+                let executor = make_executor(
+                    Ok(Some(Definition {
+                        continue_on_error,
+                        ..base(vec![
+                            catalog_step("light.strip", "turn_off", ""),
+                            catalog_step("light.lamp", "turn_off", ""),
+                        ])
+                    })),
+                    Ok(snapshot_with(
+                        &[("light.strip", state), ("light.lamp", "on")],
+                        true,
+                    )),
+                    Arc::clone(&ha),
+                );
+                assert_eq!(
+                    executor.handle(&fire("ev_1", &timed("sc_1"))).await,
+                    Outcome::Failed(
+                        r#"step 1: entry "light.strip" is unavailable in home assistant"#
+                            .to_owned()
+                    )
+                );
+                assert_eq!(called_entities(&ha), expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_button_and_a_scene_without_a_recorded_use_still_run() {
+        let ha = Arc::new(FakeHa::default());
+        let executor = make_executor(
+            Ok(Some(base(vec![
+                catalog_step("button.komp_lock", "press", ""),
+                catalog_step("scene.movie", "run", ""),
+            ]))),
+            Ok(snapshot_with(
+                &[
+                    ("switch.komp", "on"),
+                    ("button.komp_lock", "unknown"),
+                    ("scene.movie", "unknown"),
+                ],
+                true,
+            )),
+            Arc::clone(&ha),
+        );
+        assert_eq!(
+            executor.handle(&fire("ev_1", &timed("sc_1"))).await,
+            Outcome::Delivered("scenario completed".to_owned())
+        );
+        assert_eq!(called_entities(&ha), ["button.komp_lock", "scene.movie"]);
+    }
+
+    #[tokio::test]
+    async fn a_delay_rereads_availability_and_an_outage_keeps_the_last_snapshot() {
+        for (states_ok, delivered) in [(true, true), (false, false)] {
+            let ha = Arc::new(FakeHa::default());
+            let executor = Executor::new(
+                Arc::new(config()),
+                Arc::new(FakeScenarios {
+                    definition: Ok(Some(base(vec![
+                        Step::Delay { seconds: 0 },
+                        catalog_step("light.lamp", "turn_on", ""),
+                    ]))),
+                }),
+                Arc::new(SequenceCatalog {
+                    snapshots: Mutex::new(vec![
+                        snapshot_with(&[("light.lamp", "unavailable")], true),
+                        snapshot_with(&[("light.lamp", "off")], states_ok),
+                    ]),
+                }),
+                Arc::clone(&ha),
+                Arc::new(ScenarioLedger::memory()),
+            );
+            let outcome = executor.handle(&fire("ev_1", &timed("sc_1"))).await;
+            assert_eq!(matches!(outcome, Outcome::Delivered(_)), delivered);
+            assert_eq!(called_entities(&ha).len(), usize::from(delivered));
+        }
     }
 
     #[tokio::test]

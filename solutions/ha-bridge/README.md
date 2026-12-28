@@ -179,7 +179,7 @@ Rules, not lists:
 | `light`, `switch` | all, except hidden in HA and `CONTROL_EXCLUDE` matches |
 | `button` | kind `button`, one action `press`; for one-off commands (lock/unlock the PC) |
 | `switch` with the profile label | kind `profile`: the assistant profile selector, always first |
-| `scene` | all (a scene is a user preset by definition); hidden/exclude apply |
+| `scene` | all (a scene is a user preset by definition); hidden/exclude apply; `unknown` (never activated) still counts as available |
 | `script` | **only with the scenario role label**: HA label id `scenario` (`CONTROL_SCENARIO_LABEL`) |
 | `speak` action | synthetic entry `action.station_speak` (`kind: "action"`), present only while HA has the script from `HA_SPEAK_SCRIPT`; device and room from the `assist_satellite` entity |
 | icon, area, name | display only; never decide what is shown |
@@ -406,13 +406,17 @@ for `delay`.
    a window across midnight the day is the one the window started on). Not met
    → SKIPPED "condition not met".
 3. Steps in order: `catalog` resolves entry/action/`params_json` against the
-   **live** catalog (same discovery as `ha-control`) and calls the service;
+   **live** catalog (same discovery as `ha-control`) and calls the service. HA
+   answers 200 for an `unavailable` entity, so an entry that is missing from the
+   catalog or has `available: false` there is a failed step without a call. The
+   catalog is read again after each `delay`, for devices that an earlier step
+   powered on; if that read fails, the last snapshot stays;
    `speak` uses the `action.station_speak` path and never logs the text;
    `delay` is a cancellable `tokio::sleep`.
 4. `continue_on_error=false` stops at the first error; `true` logs and
    continues. All steps OK → DELIVERED; any error → FAILED with detail
    `step N: <short reason>` (no speak text). Once steps start there is no
-   retry.
+   retry, so a light that comes back later does not switch by surprise.
 
 Retries (the event is released) happen only before the first step: scheduler,
 HA, catalog or conditions unavailable, up to the scheduler's attempt limit.
@@ -438,7 +442,7 @@ bazel test //solutions/ha-bridge/...
 
 The tests never touch a live scheduler, HA or device; fakes run on loopback.
 `ha-scenario` coverage includes conditions (midnight windows, weekdays), steps
-(catalog OK and unknown entry, speak without text leaks, delay cancelled by
+(catalog OK, unknown and unavailable entry, speak without text leaks, delay cancelled by
 STOP), `continue_on_error`, "already running", `interrupted` via the ledger,
 disabled + time → SKIPPED and manual for disabled. The process E2E with real
 binaries, a fake HA, temp SQLite and ledger is

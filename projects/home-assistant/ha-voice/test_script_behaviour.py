@@ -62,6 +62,108 @@ class ScenarioRunResultTests(unittest.TestCase):
                 self.assertEqual(methods, expected)
 
 
+class ScenarioOfflineDeviceTests(unittest.TestCase):
+    NAMES = {
+        "light.strip": "Лента",
+        "light.lamp": "Лампа  Light",
+        "switch.fan": "Вентилятор",
+        "script.evening": "Вечер",
+        "scene.movie": "Кино",
+        "button.komp_lock": "Блокировка",
+    }
+
+    def play(self, states, entries=("light.strip", "light.lamp"), ran="default", label="Блэкаут"):
+        steps = [{"catalog": {"entryId": entry, "action": "turn_off", "paramsJson": "{}"}} for entry in entries]
+        other = {"id": "scn-other", "label": "Другой", "steps": [{"catalog": {"entryId": "light.other"}}]}
+        rows = [other, {"id": "scn-1", "label": label, "steps": [*steps, {"delay": {"seconds": 1}}]}]
+        home = Home(
+            SCRIPTS,
+            {"input_text.scheduler_endpoint": "http://192.0.2.1:8080", "light.other": "unavailable", **states},
+            {entity: {"friendly_name": name} for entity, name in self.NAMES.items()},
+        )
+        home.responses["rest_command.scenario_rpc"] = {"status": 200, "content": {"scenarios": rows}}
+
+        def next_answer(data: dict) -> None:
+            if data["method"] == "ListScenarios":
+                home.responses["rest_command.scenario_rpc"] = {"status": 200} if ran == "default" else ran
+
+        home.effects["rest_command.scenario_rpc"] = next_answer
+        return home
+
+    def result(self, *args, **kwargs):
+        home = self.play(*args, **kwargs)
+        result = home.run_script("scenario_run", {"label": "Блэкаут"})
+        self.assertEqual([data["method"] for _, data in home.calls if "method" in data], ["ListScenarios", "RunScenario"])
+        return result
+
+    def test_reachable_devices_add_nothing_to_the_result(self):
+        self.assertEqual(
+            self.result({"light.strip": "on", "light.lamp": "off"}),
+            {"status": "ok", "code": "", "label": "Блэкаут"},
+        )
+
+    def test_some_offline_devices_are_named_once_and_the_run_is_still_queued(self):
+        for state in ("unavailable", "unknown"):
+            with self.subTest(state=state):
+                self.assertEqual(
+                    self.result(
+                        {"light.strip": state, "light.lamp": "on"},
+                        entries=("light.strip", "light.lamp", "light.strip"),
+                    ),
+                    {"status": "ok", "code": "", "label": "Блэкаут", "offline": ["Лента"]},
+                )
+
+    def test_all_devices_offline_is_not_a_success(self):
+        self.assertEqual(
+            self.result({"light.strip": "unavailable", "light.lamp": "unavailable"}),
+            {"status": "error", "code": "all_offline", "label": "Блэкаут", "offline": ["Лента", "Лампа"]},
+        )
+
+    def test_a_refused_run_keeps_its_code_when_devices_are_offline(self):
+        states = {"light.strip": "unavailable", "light.lamp": "unavailable"}
+        self.assertEqual(self.result(states, ran={"status": 500})["code"], "run_failed")
+        self.assertEqual(self.result(states, ran=None)["code"], "run_unconfirmed")
+
+    def test_unknown_is_offline_only_where_the_catalog_says_so(self):
+        for entry, offline in (
+            ("switch.fan", True),
+            ("script.evening", True),
+            ("scene.movie", False),
+            ("button.komp_lock", False),
+            ("toggle.komp_lock", False),
+            ("volume.station", False),
+            ("action.station_speak", False),
+        ):
+            with self.subTest(entry=entry):
+                result = self.result({entry: "unknown"}, entries=(entry,))
+                self.assertEqual(result["code"], "all_offline" if offline else "")
+        for entry in ("scene.movie", "button.komp_lock"):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.result({entry: "unavailable"}, entries=(entry,))["code"], "all_offline")
+
+    def test_an_entry_that_cannot_be_checked_prevents_the_all_offline_claim(self):
+        result = self.result({"light.strip": "unavailable"}, entries=("light.strip", "toggle.komp_light"))
+        self.assertEqual((result["status"], result["offline"]), ("ok", ["Лента"]))
+
+    def test_a_device_without_a_name_falls_back_to_its_id(self):
+        result = self.result({"light.lamp": "on"}, entries=("light.lamp", "light.removed"))
+        self.assertEqual(result["offline"], ["light.removed"])
+
+    def test_speech_names_what_is_unreachable(self):
+        for intent, label, verb in (
+            ("StationWorkMode", "Сел работать", "Включаю"),
+            ("StationBlackout", "Блэкаут", "Выключаю"),
+        ):
+            for strip, lamp, text in (
+                ("on", "on", f"{verb} всё освещение в спальне."),
+                ("unavailable", "on", f"{verb} остальной свет. Недоступно: Лента."),
+                ("unavailable", "unavailable", "Свет недоступен, проверь питание."),
+            ):
+                with self.subTest(intent=intent, text=text):
+                    home = self.play({"light.strip": strip, "light.lamp": lamp}, label=label)
+                    self.assertEqual(home.intent(INTENTS[intent]), text)
+
+
 class ScenarioIntentSpeechTests(unittest.TestCase):
     ROWS = [{"id": "scn-1", "label": "Сел работать"}, {"id": "scn-2", "label": "Блэкаут"}]
 

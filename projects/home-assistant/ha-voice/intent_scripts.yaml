@@ -3,8 +3,14 @@ StationWorkMode:
     text: >-
       {% set result = action_response if action_response is mapping else {} %}
       {% set code = result.get('code', '') %}
-      {% if result.get('status') == 'ok' %}
-      {{ 'Включаю' if result.get('label') == 'Сел работать' else 'Выключаю' }} всё освещение в спальне.
+      {% set offline = result.get('offline', []) %}
+      {% set verb = 'Включаю' if result.get('label') == 'Сел работать' else 'Выключаю' %}
+      {% if result.get('status') == 'ok' and offline %}
+      {{ verb }} остальной свет. Недоступно: {{ offline | join(', ') }}.
+      {% elif result.get('status') == 'ok' %}
+      {{ verb }} всё освещение в спальне.
+      {% elif code == 'all_offline' %}
+      Свет недоступен, проверь питание.
       {% elif code == 'not_found' %}
       Сценарий «{{ result.get('label') }}» не найден.
       {% elif code == 'run_unconfirmed' %}
