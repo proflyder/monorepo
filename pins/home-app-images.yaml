@@ -17,7 +17,7 @@ data:
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync:1.0.776@sha256:35a618216ea3c0d0f03fe994d66b60d5457a9aec1c3439290ef94d3071d5df11" # {"$imagepolicy": "flux-system:ha-config-sync"}
   HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control:1.0.776@sha256:961158e96faf279b024aec7fc6ff2ff1043bd296934faa548ee7a51b06b17eca" # {"$imagepolicy": "flux-system:ha-control"}
   HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario:1.0.776@sha256:0220133aeb60f24cf4c20a962306f90eb6a0cdf4aef15dd36d01ba3906dc0747" # {"$imagepolicy": "flux-system:ha-scenario"}
-  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.776@sha256:6a337a61cd1ef50847cb006d3363621bb719f4d42fd95761b3ea1ec59c7f33a3" # {"$imagepolicy": "flux-system:health-exporter"}
+  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.779@sha256:6a337a61cd1ef50847cb006d3363621bb719f4d42fd95761b3ea1ec59c7f33a3" # {"$imagepolicy": "flux-system:health-exporter"}
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
   HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy:1.0.776@sha256:bc44274eb1226463ce94e15511cb6f93285c1c6ddec3b8fccc8d9ecf5154aa11" # {"$imagepolicy": "flux-system:home-deploy"}
