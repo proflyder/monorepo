@@ -1,8 +1,9 @@
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use node_release::bundle::archive::Hashing;
 use node_release::finding::Finding;
 use node_release::root::Root;
@@ -25,6 +26,10 @@ const FOLDER: &str = "Library/LaunchAgents";
 const UNLOADED_WITHIN: Duration = Duration::from_secs(75);
 const LOADED_WITHIN: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(250);
+const WINDOW_AHEAD: &str = "macOS may ask in a window whether Agent Hub may access a folder, at this or a later start. Answer it on the screen of this Mac: T3 does not work until then.";
+const WINDOW_NOW: &str =
+    "The node restarts now. Without an answer within a minute autostart goes off again.";
+const WINDOW_LIKELY: &str = "autostart is on, so macOS is probably asking in a window whether Agent Hub may access a folder: answer it on the screen of this Mac";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AutostartOptions {
@@ -65,7 +70,7 @@ fn planned(root: &Root) -> String {
 fn found(home: &Path) -> anyhow::Result<Option<String>> {
     match std::fs::read_to_string(file(home)) {
         Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).context("cannot read the autostart file"),
     }
 }
@@ -73,6 +78,16 @@ fn found(home: &Path) -> anyhow::Result<Option<String>> {
 pub fn is_on(root: &Root, home: &Path) -> anyhow::Result<bool> {
     let own = element(&text(root, LAUNCHER));
     Ok(found(home)?.is_some_and(|text| text.contains(&own)))
+}
+
+pub fn explain(root: &Root, home: &Path, error: anyhow::Error) -> anyhow::Error {
+    let is_silent = error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|cause| matches!(cause.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
+    if is_silent && is_on(root, home).unwrap_or_default() {
+        return anyhow!("{error:#}; {WINDOW_LIKELY}");
+    }
+    error
 }
 
 fn is_released(launcher: &[u8]) -> anyhow::Result<bool> {
@@ -290,6 +305,10 @@ pub fn on(
         launchd.known_launcher()?;
     }
     node.refuse_running_agents(options.force)?;
+    println!("{WINDOW_AHEAD}");
+    if running {
+        println!("{WINDOW_NOW}");
+    }
     launchd
         .run(&["enable", &format!("{}/{LABEL}", domain()?)])
         .context("launchd does not answer")?;
@@ -330,7 +349,10 @@ pub fn off(kept: &Kept<'_>) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{Ipv4Addr, TcpListener};
+
     use super::*;
+    use crate::control::answers;
 
     #[test]
     fn the_file_names_the_launcher_and_nothing_stays_open() {
@@ -352,6 +374,28 @@ mod tests {
         assert!(!is_on(&own, home.path()).expect("foreign"));
         std::fs::write(file(home.path()), planned(&own)).expect("write");
         assert!(is_on(&own, home.path()).expect("own"));
+    }
+
+    #[test]
+    fn a_silent_t3_points_to_the_window_only_with_autostart() {
+        let home = tempfile::tempdir().expect("home");
+        let root = Root::at(&home.path().join("AgentHub"));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let explained = || {
+            let error = answers(port).expect_err("no answer");
+            format!("{:#}", explain(&root, home.path(), error))
+        };
+        assert!(!explained().contains(WINDOW_LIKELY));
+        std::fs::create_dir_all(home.path().join(FOLDER)).expect("create");
+        std::fs::write(file(home.path()), planned(&root)).expect("write");
+        let silent = explained();
+        assert!(
+            silent.starts_with("T3 does not answer: ") && silent.ends_with(WINDOW_LIKELY),
+            "{silent}"
+        );
+        drop(listener);
+        assert!(!explained().contains(WINDOW_LIKELY));
     }
 
     #[test]

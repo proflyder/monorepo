@@ -100,10 +100,15 @@ autostart is off again and the node runs as before. A stopped node stays stopped
 1. A notification says that `Agent Hub` can run in the background. Nothing has to be
    clicked. The switch is in System Settings > General > Login Items & Extensions; when it
    is off there, the node does not start.
-2. When an agent first opens a project in Desktop, Documents or Downloads, a window asks
-   whether `Agent Hub` may access that folder. Click **Allow**. macOS asks once for each
-   folder and remembers the answer through updates of the node. Until you answer, the agent
-   waits or gets a permission error, so do it while you are at the Mac.
+2. A window asks whether `Agent Hub` may access Desktop, Documents or Downloads when a
+   project is in that folder. T3 opens its projects right at start, so the window can come
+   before any agent runs. Click **Allow** on the screen of the Mac. Until you answer, all of
+   T3 hangs: its port is open, but neither the phone nor `self-check` gets an answer. macOS
+   asks once for each folder and remembers the answer through updates of the node.
+
+   `autostart on` with a running node, `start` and `update` wait about a minute for T3.
+   Without an answer by then, `autostart on` switches autostart off again, `start` stops the
+   node and `update` returns to the old version. At login the node waits as long as it takes.
 3. After "Don't Allow", change it in System Settings > Privacy & Security > Files & Folders >
    `Agent Hub`, then run `stop` and `start`.
 
@@ -192,8 +197,8 @@ in the T3 settings. A new installation asks before an agent acts; a later choice
 owner stays. T3 data is in `~/AgentHub/t3`, apart from the `~/.t3` of a desktop T3.
 
 To add a project, give the full path of its folder in the T3 app. macOS may then ask on
-the screen for access to Documents, Desktop or Downloads; without an answer the agent
-gets a permission error.
+the screen for access to Documents, Desktop or Downloads; with autostart on, T3 hangs
+until you [answer](#what-macos-asks).
 
 ## What remains open
 
