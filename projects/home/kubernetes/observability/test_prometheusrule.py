@@ -113,6 +113,19 @@ class BackupRuleTests(unittest.TestCase):
         for vmid in ("100", "101", "102"):
             self.assertIn(f'vmid="{vmid}"', absent[0])
 
+    def test_vzdump_stale_watches_only_the_guests_of_the_nightly_job(self) -> None:
+        by_kind = {
+            "absent" if "absent(" in rule["expr"] else "stale": rule["expr"]
+            for rule in self.rules
+            if rule["alert"] == "VzdumpBackupStale"
+        }
+        watched = re.search(r'vmid=~"([\d|]+)"', by_kind["stale"])
+        self.assertIsNotNone(watched)
+        self.assertEqual(
+            set(watched.group(1).split("|")),
+            set(re.findall(r'vmid="(\d+)"', by_kind["absent"])),
+        )
+
     def test_external_scrape_targets_are_substituted_from_secrets(self) -> None:
         values = yaml.safe_load(
             (Path(__file__).with_name("values") / "prometheus.yaml").read_text(encoding="utf-8")

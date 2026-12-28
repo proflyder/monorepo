@@ -10,7 +10,7 @@ spec:
     - name: home-backups
       rules:
         - alert: VzdumpBackupStale
-          expr: time() - home_vzdump_last_backup_timestamp_seconds > 30 * 3600
+          expr: time() - home_vzdump_last_backup_timestamp_seconds{vmid=~"100|101|102"} > 30 * 3600
           for: 10m
           labels:
             severity: warning
