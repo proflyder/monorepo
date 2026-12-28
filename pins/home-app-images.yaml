@@ -12,7 +12,7 @@ metadata:
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.779@sha256:f9654daa76f5a174a8aa71e90b09ea2ad75c988363615389ea4360ddf20c78dc" # {"$imagepolicy": "flux-system:agent-host"}
   BUILD_ID: "f4a0e685ffec"
-  CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot:1.0.779@sha256:6a2863149fa91258e22e7ffe80f77c3f6efe27c1a6016c6421ee8cac58915444" # {"$imagepolicy": "flux-system:currency-bot"}
+  CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot:1.0.780@sha256:6a2863149fa91258e22e7ffe80f77c3f6efe27c1a6016c6421ee8cac58915444" # {"$imagepolicy": "flux-system:currency-bot"}
   HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.779@sha256:c5316b446b3ecc33e9583d33592104788ce7d7d58d8a60757b18378be79d8546" # {"$imagepolicy": "flux-system:ha-bridge"}
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync:1.0.776@sha256:35a618216ea3c0d0f03fe994d66b60d5457a9aec1c3439290ef94d3071d5df11" # {"$imagepolicy": "flux-system:ha-config-sync"}
   HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control:1.0.779@sha256:961158e96faf279b024aec7fc6ff2ff1043bd296934faa548ee7a51b06b17eca" # {"$imagepolicy": "flux-system:ha-control"}
