@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the copies of T3 threads every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

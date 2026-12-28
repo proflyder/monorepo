@@ -17,6 +17,10 @@
    "purpose": "restic offsite: env, password, rclone/GDrive OAuth, HA token",
    "consumer": "owner (offsite install/restore)"
   },
+  "infra/backup/t3-threads": {
+   "purpose": "receiver of T3 thread copies: public SSH key of the sender and the addresses it may come from; no secret",
+   "consumer": "owner (t3-backup install)"
+  },
   "infra/certs/station-tls": {
    "purpose": "station TLS: eMudhra CA, quasar leaf and legacy MITM keys",
    "consumer": "owner"

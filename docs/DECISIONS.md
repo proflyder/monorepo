@@ -684,3 +684,13 @@ decision changes, update this file and `STATE.md`.
     starting `mac-node` itself (macOS would ask for the folders after every update),
     downloading the agent programs (a second copy to update and sign in) and a T3
     policy file (it also limits a desktop T3).
+95. **The Mac sends copies of its T3 threads and the home server cannot read them (2026-12).**
+    One archive a day, encrypted on the Mac to a public key; the private key is only in
+    the password manager of the owner. The key of the sender can add one file per day
+    and nothing else, and rotation (7 daily, 4 weekly) runs under another account. The
+    weekly copy is the oldest of its week, so a stolen key needs more than 21 days to push
+    out every good copy. Google Drive gets the same set outside of the restic repository,
+    because the archive is already encrypted and does not deduplicate. Rejected: the
+    server fetching from the Mac (it would need access to a working machine), `rclone sync`
+    (its login also reaches the restic repository) and a copy of the T3 database (it holds
+    sign-in sessions and every project).

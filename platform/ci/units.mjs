@@ -1193,10 +1193,14 @@ export const config = {
     {
       id: "home-backup",
       platform: "python",
-      title: "projects/home/backup (offsite restic + PVE vzdump metrics)",
+      title: "projects/home/backup (offsite restic, PVE vzdump metrics, T3 copies)",
       paths: ["projects/home/backup/**"],
       python: {
-        suites: ["projects/home/backup/offsite", "projects/home/backup/pve"],
+        suites: [
+          "projects/home/backup/offsite",
+          "projects/home/backup/pve",
+          "projects/home/backup/t3",
+        ],
       },
     },
 

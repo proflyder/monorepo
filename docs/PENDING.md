@@ -304,9 +304,10 @@ Each stage is its own PR with its own checks; software facts are in
       is tested with a fake T3. Next, on the Mac: switch it on, enrol one assistant,
       start a task in a new working copy and in the project folder, open the access
       from the phone, restart the Mac, revoke.
-- [ ] **Backup of T3 data on owner-run nodes.** The T3 data of the Mac and Windows nodes
-      is in no backup; only an update copies the databases, on the same disk. Decide
-      what to copy and where to.
+- [ ] **Copies of T3 threads.** The receiver is in `projects/home/backup/t3` and is not
+      installed. Next: the sender in `mac-node`, the OpenBao path, `admin:t3-backup-install`,
+      a first copy, a restore with the real key by the owner, then the alerts. The copy of
+      the bb server stays until that restore has worked. The Windows node has no copy.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node
