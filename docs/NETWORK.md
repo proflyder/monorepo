@@ -22,8 +22,7 @@ Internet
                  │      vmbr0, Wi-Fi 4addr / Ethernet
                  │      ├── VM 100  HAOS          192.0.2.28
                  │      ├── VM 101  Ubuntu/K3s    192.0.2.27
-                 │      ├── CT 102  vpn           192.0.2.29   ocserv, WireGuard
-                 │      └── CT 103  bb            192.0.2.30   bb server, outbound Connect
+                 │      └── CT 102  vpn           192.0.2.29   ocserv, WireGuard
                  │
                  ├── Station Midi                 192.0.2.13   Pulsar, ESPHome, Sendspin
                  └── Mac (DHCP, not fixed)        192.0.2.11
@@ -129,22 +128,6 @@ VPN to LAN/WAN. Profiles `lan`/`full`; the separate `ci` group gets pool
 `10.77.1.0/24` and a route to K3s only. At most 10 concurrent sessions per
 user. certbot renews the Let's Encrypt certificate for `vpn.example.com`
 (DNS-01 Cloudflare).
-
-### bb CT 103
-
-| Port | Purpose | Access |
-|---|---|---|
-| public inbound | none | |
-| `22/tcp` | SSH; forced command `bb-dispatch` for the bridge | LAN; from the cluster only mcp-gateway with a restricted key |
-| `443/tcp` + DNS | outbound bb Connect and enrollment | egress from the CT |
-
-The bb server listens on loopback inside the CT; remote access goes through the
-outbound `bb connect` channel. The voice path opens no HTTP port on the CT:
-`mcp-gateway` runs `ssh` to `CT 103:22` with its own ed25519 key, pinned
-`known_hosts` and forced command `/usr/local/bin/bb-dispatch`, and the bridge
-calls the `home-dispatcher` plugin's loopback route. The gateway's
-NetworkPolicy allows egress only to `${BB_CT_IP}:22`. The plugin token and HMAC
-secret stay on the CT.
 
 ### Station
 

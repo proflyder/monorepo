@@ -87,7 +87,7 @@ exits with code 3. Never register projects yourself.
 | Rule | Enforced by |
 |---|---|
 | OpenBao is the only secret source (`secret/k8s/*` ESO, `secret/ci/*` CI, `secret/infra/*` owner access). Locally only `secrets/openbao/{operator.token,addr}` and `~/.ssh/home-lab/` | `mise run secrets:check`, Gitleaks |
-| Need access? Catalogue first: `docs/SECRETS.md` "Host access", `secrets/NETWORK.md`, `~/.ssh/home-lab/` (after `mise run secrets:pull`), then OpenBao `secret/infra/*`; ask the owner only if missing and add the gap | advisory |
+| Need access? Catalogue first: `docs/SECRETS.md` "Host access", `secrets/NETWORK.md`, `~/.ssh/home-lab/` (after `mise run secrets:pull`), then OpenBao `secret/infra/*`; ask the owner only if missing and add the gap. A value only the owner has: T3 tool `request_secret` with `delivery: file`, never in chat | advisory |
 | Scripts with secrets only through `mise run admin:*` (fnox profiles in `fnox.toml`); one-offs `mise run secrets:exec -- -P <profile> exec -- <cmd>`; new scripts get a profile and a task | advisory |
 | `mise run doctor` shows what is missing; manual file fallback `mise run secrets:file` / `secrets:clean`; `secrets:login` (password + TOTP) is for humans only; recovery and seal keys are not on disk | advisory |
 | K3s only via `mise run kubectl` / `mise run helm`; never bare `kubectl`/`helm` or edit `~/.kube/config` | advisory |
@@ -151,18 +151,18 @@ Advisory, design decisions in force (`docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 
 | Rule | Enforced by |
 |---|---|
-| The primary thread plans, decomposes, reviews and accepts; research, implementation and test runs go to BB child threads (`bb thread spawn --parent-self`), never in-process subagents | advisory; `spawn-worker` skill |
+| The primary thread plans, decomposes, reviews and accepts; research, implementation and test runs go to T3 Code child threads (`delegate_task`), never in-process subagents | advisory; `spawn-worker` skill |
 | A worker never spawns or hands off; too large means report to the parent | advisory |
-| Default worker: `claude-code`, `claude-opus-5-6`, `--reasoning-level low`, `--permission-mode full`. Any other model needs explicit approval; a timeout or quota is not approval | advisory |
+| Default worker: `claudeAgent`, `claude-opus-5-6`, effort `low`. Any other model needs explicit approval; a timeout or quota is not approval | advisory |
 | One write worker per shared checkout; concurrent writers need disjoint files or isolation | advisory |
 | The primary inspects real diffs and evidence, owns commits; if delegation is unavailable, report it, do not silently take over | advisory |
 | Full policy and assignment template | `docs/AGENT-SETUP.md` (Workers) |
 
 ## Clean up when done
 
-Remove stale worktrees and their branches (only `^bb/` and your own),
-stopped or extra Docker containers, images and volumes made for the task, the
-Bazel output base of finished worktrees (`bazel clean --expunge`), `target/`,
-temp files in `/tmp` and `$BB_THREAD_STORAGE`, test threads and finished
-workers. Never touch `local-history`, `local-data/local/backups` or other
+Remove stale worktrees and their branches (only `^t3/` of finished threads and
+your own), stopped or extra Docker containers, images and volumes made for the
+task, the Bazel output base of finished worktrees (`bazel clean --expunge`),
+`target/`, temp files in `/tmp`, test threads and finished workers.
+Never touch `local-history`, `local-data/local/backups` or other
 sessions' data. Keep changes and docs inside this project.

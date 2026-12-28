@@ -23,6 +23,7 @@ Never print, log or copy a value; never put one in Git, a skill or chat.
 
 - Scripts: `mise run admin:<task>` (fnox profile in `fnox.toml`). One-off:
   `mise run secrets:exec -- -P <profile> exec -- <cmd>`. `mise run doctor` shows what is missing.
+- A value only the owner has: ask with the T3 tool `request_secret` (`delivery: file`), never in chat.
 
 ## Add or rotate
 

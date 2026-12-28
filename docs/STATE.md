@@ -13,7 +13,7 @@ service works is in its module README.
 - Uplink: Wi-Fi 4-address/WDS to `vmbr0`, Ethernet as carrier fallback; the
   `home-uplink` service keeps exactly one physical uplink
   (`projects/home/proxmox/wifi-uplink/`). No NAT, no PCI passthrough.
-- Nightly vzdump `nightly` at 04:00: VM 100/101 and CT 102/103, zstd,
+- Nightly vzdump `nightly` at 04:00: VM 100/101 and CT 102, zstd,
   `keep-daily=1,keep-monthly=2`, on the same node. The VM 101 dump contains the
   OpenBao raft and Secret `openbao-seal`; never move it off the node
   unencrypted.
@@ -24,18 +24,11 @@ service works is in its module README.
 | VM `100 haos` | 2 vCPU / 4 GiB / 32 GiB | HAOS `18.4`, HA Core `2026.11.0` | `.28` | the only HA runtime |
 | VM `101 lab-k3s` | 8 vCPU / 12 GiB / 200 GiB | Ubuntu 24.04, K3s | `.27` | apps, startup order 2 |
 | CT `102 vpn` | 1 vCPU / 512 MiB / 4 GiB | Debian 13, unprivileged | `.29` | ocserv + WireGuard |
-| CT `103 bb` | 2 vCPU / 2 GiB / 16 GiB | Debian 13, unprivileged | `.30` | bb server, onboot `order=3` |
 
 - Terraform: provider `bpg/proxmox`, state root-only on PVE
   (`projects/home/proxmox/`).
-- The bb server runs on CT 103 as user `bb` (systemd user service, data in
-  `/home/bb/.bb-machines/<server-host>`); clients connect through bb Connect.
-  The Mac is a bb machine where project threads run. The `profiles`
-  (`solutions/bb-profiles`) and `home-dispatcher` (`solutions/bb-home-dispatcher`)
-  plugins are path sources copied to the CT by hand. The `home-dispatcher` route
-  through bb Connect is closed (401); the home reaches it only through the
-  `bb-dispatch` SSH bridge. Neither `gh` nor the CLI agent is logged in on the
-  CT. Backup and restore: `projects/home/proxmox/bb/README.md`.
+- Agent threads run in T3 Code on the Mac node (`projects/home/node/MAC.md`);
+  both assistants reach it through the agent hub.
 
 ## HAOS
 
@@ -211,9 +204,10 @@ service works is in its module README.
   `currency.home.<domain>`. The personal assistant answers rate questions,
   `/rates [day|week|month]` and `/currency_check` through the mcp-gateway
   `currency_*` tools. No VPS runs services.
-- mcp-gateway (`solutions/mcp-gateway`): groups `infra.*`, `bb.*`, `time`,
+- mcp-gateway (`solutions/mcp-gateway`): groups `infra.*`, `time`,
   `phone`, `currency`, voice routes `/v1/voice/*`, app APIs `/v1/system/*` and
-  `/v1/chat/*`. The bb bridge is an SSH forced command to CT 103.
+  `/v1/chat/*`. Agent calls go to the personal assistant, which starts agents
+  through the agent hub.
 - phone-push (`solutions/phone-push`): FCM HTTP v1; the scheduler stores phones.
 - secrets-gateway (`solutions/secrets-gateway`): owner-only app secrets API over
   OpenBao KV v2 (role and audience `secrets-gateway`), module `secrets`, step-up
@@ -229,7 +223,7 @@ service works is in its module README.
 - Tiers: vzdump (node SSD), HA backup, offsite (K3s timer at 04:45, restic to
   Google Drive `rclone:gdrive:home-offsite-v2`, client-side encryption).
   Offsite contents: OpenBao raft snapshot, scheduler and currency-bot SQLite,
-  the ha-bridge ledger, the HA backup, `bb server export`. The seal key,
+  the ha-bridge ledger, the Vaultwarden vault, the HA backup. The seal key,
   recovery keys and the restic password are not in the archive. Restore:
   `REBUILD.md`, `OPERATIONS.md`.
 

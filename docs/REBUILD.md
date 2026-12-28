@@ -9,8 +9,8 @@ Private, outside Git:
 
 - PVE guests: nightly vzdump on the backup SSD (`/mnt/pve/backup`).
 - Offsite restic to Google Drive (`rclone:gdrive:home-offsite-v2`): OpenBao
-  raft snapshot, scheduler and currency-bot SQLite, the ha-bridge ledger, the HA
-  backup, `bb server export`. The restic password and the HA backup key are in
+  raft snapshot, scheduler and currency-bot SQLite, the ha-bridge ledger, the
+  Vaultwarden vault, the HA backup. The restic password and the HA backup key are in
   the password manager.
 - Secrets (SSH keys, TF state, Wi-Fi profile, kubeconfig, private values,
   VPN CA and client certificates): OpenBao `secret/infra/*` (`SECRETS.md`); on
@@ -28,8 +28,8 @@ Check SHA-256 and `quick_check`/`integrity_check`. Never publish.
 If the backup SSD survived: after installing PVE mount `/dev/sda1`
 (`pve-backup`) at `/mnt/pve/backup`, add storage `backup` and restore the guests
 whole: `qmrestore <vzdump-qemu-100-…> 100`, the same for 101,
-`pct restore 102 <vzdump-lxc-102-…>`, `pct restore 103 <vzdump-lxc-103-…>`.
-That is faster than steps 4 to 8; then run the checks in section 5.
+`pct restore 102 <vzdump-lxc-102-…>`.
+That is faster than steps 4 to 7; then run the checks in section 5.
 
 1. Install PVE per `INSTALL-PROXMOX.md`; the disk is wiped.
 2. Restore SSH keys, network, timezone, storage, `vmbr0`.
@@ -40,8 +40,7 @@ That is faster than steps 4 to 8; then run the checks in section 5.
 7. Recreate CT 102 `vpn` with the scripts in `projects/home/proxmox/vpn/`;
    restore users and client certificates from OpenBao or issue new ones; check
    `443/tcp+udp`.
-8. Restore CT 103 `bb` from vzdump or recreate it (section 4a).
-9. Check HA, MA, Grafana, HTTPS ingress, voice, VPN, bb.
+8. Check HA, MA, Grafana, HTTPS ingress, voice, VPN.
 
 ### 1a. Offsite copy (Google Drive and restic)
 
@@ -66,8 +65,7 @@ Then: `openbao/*.snap` goes into the OpenBao restore (section 6), but
 in the separate offline copy. For `sqlite/scheduler.db` and
 `sqlite/currency_bot-*.db` stop the writer, put the file in the PVC and run
 `PRAGMA integrity_check`. `ha-bridge/ledger.json` goes to the ha-bridge PVC,
-`home-assistant/backup_*.tar` to HA onboarding, `bb/bb-server-export.tar` to the
-bb server (section 4a). Details: `projects/home/backup/offsite/README.md`.
+`home-assistant/backup_*.tar` to HA onboarding. Details: `projects/home/backup/offsite/README.md`.
 
 ## 2. HAOS
 
@@ -118,38 +116,6 @@ copy.
   agreement and a spare station.
 - After recovery check ESPHome entities, wake word, HA pipeline, Sendspin,
   MA/Spotify, egress guard, BLE gateway.
-
-## 4a. bb server (CT 103)
-
-Full install: `projects/home/proxmox/bb/README.md`.
-
-1. With a vzdump of CT 103, restore it to the same CTID:
-   `pct restore 103 <vzdump-lxc-103-…> --storage local-lvm --unprivileged 1`,
-   then `pct start 103`. Check `pct config 103`: static IP and MAC from
-   `secrets/NETWORK.md`, `startup order=3,up=30,down=60`, timezone.
-2. Without a dump: `create-lxc.sh` with the address and MAC from the private map,
-   then `install-bb.sh`. Enroll again only if bb data is lost; never save the
-   one-time command from the UI.
-3. Check the user bus and user unit: `loginctl show-user bb -p Linger`, and
-   `systemctl --user` as `bb` must see `bb-host-daemon-*`.
-4. SQLite: `/var/backups/bb/bb.db` is a consistent copy taken before vzdump; the
-   live database follows `BB_DATA_DIR` in `/etc/bb-backup/env`. For both,
-   `sqlite3 <db> 'PRAGMA integrity_check;'` must print `ok`. Next to it is
-   `bb-server-export.tgz`, a full `bb server export` (bb.db, auth secret,
-   plugins, attachments) from the same 03:30 timer.
-5. If vzdump and `/var/backups/bb` are both lost, restore from the offsite copy
-   (section 1a): `restic restore`, then `bb/bb-server-export.tar`, then
-   `gzip -c bb-server-export.tar > bb-server-export.tgz`, then
-   `bb server import bb-server-export.tgz --data-dir <dir>`, then
-   `bb server allow-connect`. Stop the old server before importing. `bb.db`
-   alone is not enough.
-6. Check `bb machine list`, access to `<handle>.getbb.app`, threads and plugins.
-   If the host key or identity does not match, enrollment refuses to overwrite
-   someone else's data dir; do not delete the directory blindly, compare
-   `host-id` first.
-7. Fallback to a VM: if LXC gives no working user bus or the service does not
-   survive a reboot, bring up a Debian 13 VM, rerun `install-bb.sh` and move the
-   server with `bb server move --to <vm> --check`, confirmed by the owner.
 
 ## 5. Checks
 

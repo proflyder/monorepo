@@ -63,9 +63,6 @@ improvements; P3 is acceptance and new work.
 - [ ] **Spotify junk matches: live check.** Since #587 `music_queue_build` rejects
       weak matches as `low_confidence`. Ask for a queue with a nonsense title
       and check that it is reported as missed.
-- [ ] **CLI agent login on CT 103.** `gh` is logged in. The CLI agent is not, and
-      is needed only for agents that run on the bb server itself. Next: log it in
-      as user `bb` before the first such run.
 - [ ] **Bulb.app keeps the system audio permission: live check.** #592 signs it
       with a local certificate. Create the certificate on the Mac
       (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
@@ -82,8 +79,6 @@ improvements; P3 is acceptance and new work.
 - [ ] **With the next Pulsar change.** Each merge there is a release, so these
       wait: CI1-04, STA2-10, and `RICARDO.md`, which still describes the removed
       `deploy-station` job.
-- [ ] **bb-home-dispatcher.** Status rows have no `idempotencyKey`, and a worker
-      start that was interrupted is marked as failed.
 - [ ] **Scheduler order and bulk enable.** Commands due in the same second run in
       the order of their ID hash. Enabling many alarms at once is rejected when
       one of them is in the past.
@@ -308,8 +303,7 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Copies of T3 threads.** The receiver runs on the K3s node, and the first real copy
       arrived and is on Google Drive (`projects/home/backup/t3`,
       `projects/home/node/THREAD-BACKUP.md`). Not checked: a restore with the owner's key and the
-      import into T3. The copy of the bb server stays until both have worked. The Windows node
-      has no copy.
+      import into T3. The Windows node has no copy.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node
@@ -319,9 +313,8 @@ Each stage is its own PR with its own checks; software facts are in
       in a lab, check sign-in, a restart with an open approval, a launch in a
       new worktree and the lookup of a launch by `clientRequestId`.
 - [ ] **Assistant over the agent hub.** Both assistants and the gateway use the Mac
-      node; start, result, a second message and stop work there. Next: delete the bb code of
-      both services. Also give the model the list of projects: it
-      sees them only in the refusal of an unknown name.
+      node; start, result, a second message and stop work there. Next: give the model the
+      list of projects: it sees them only in the refusal of an unknown name.
 - [ ] **Connector on the real PC.** `hub-connector-windows` is compiled and
       linted for Windows, but its system part has never run. Next: check that the
       TPM key cannot be exported, that Windows Hello creates an ES256 key, that a

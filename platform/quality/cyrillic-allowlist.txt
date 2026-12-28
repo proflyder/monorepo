@@ -105,8 +105,6 @@ projects/home/kubernetes/scheduler/scenarios/blackout.json  scenario labels and 
 projects/home/kubernetes/scheduler/scenarios/seed.test.mjs  scenario labels and descriptions shown in the Russian app and voice
 projects/home/kubernetes/scheduler/scenarios/work_mode.json  scenario labels and descriptions shown in the Russian app and voice
 projects/home/kubernetes/station-updater/manifests/monitoring.yaml  alert summary and description text sent to the owner in Russian
-projects/home/proxmox/bb/bb-dispatch  Russian speech responses of the voice dispatcher
-projects/home/proxmox/test_bb_dispatch.py  test over the Russian dispatcher speech
 projects/home/windows-pc/README.md  doc quoting functional Russian voice commands, glossed in English
 projects/home/windows-pc/komp-power.ps1  Windows shutdown message shown to the Russian user
 projects/home/windows-pc/test_komp_power_script.py  test over the Russian Windows shutdown message
@@ -303,15 +301,6 @@ solutions/agent-host/crates/agent-host/tests/voice_spawn.rs  tests over Russian 
 solutions/agent-host/crates/agent-host/tests/watch_chat.rs  tests over Russian bot text and titles
 solutions/agent-host/crates/agent-host/tests/watch_runs.rs  tests over Russian bot text and titles
 solutions/agent-host/crates/agent-host/tests/watches.rs  tests over Russian bot text and titles
-solutions/bb-home-dispatcher/README.md  doc quoting functional Russian speech, glossed in English
-solutions/bb-home-dispatcher/contract/answers.json  fixture of the plugin's Russian speech
-solutions/bb-home-dispatcher/lib/clients.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/dispatcher.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/errors.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/schema.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/server.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/tests/contract.test.js  tests over Russian dispatcher text
-solutions/bb-home-dispatcher/tests/dispatcher.test.js  tests over Russian dispatcher text
 solutions/bulb/README.md  doc quoting a Russian UI label, glossed in English
 solutions/bulb/engine/core/src/fetch.rs  test with a Russian city name
 solutions/bulb/engine/core/src/hud/format.rs  HUD date/weather text shown to the Russian user

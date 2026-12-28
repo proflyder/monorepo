@@ -110,7 +110,7 @@ class BackupRuleTests(unittest.TestCase):
             if rule["alert"] == "VzdumpBackupStale" and "absent(" in rule["expr"]
         ]
         self.assertEqual(len(absent), 1)
-        for vmid in ("100", "101", "102", "103"):
+        for vmid in ("100", "101", "102"):
             self.assertIn(f'vmid="{vmid}"', absent[0])
 
     def test_external_scrape_targets_are_substituted_from_secrets(self) -> None:

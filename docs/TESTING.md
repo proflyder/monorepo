@@ -54,7 +54,7 @@ are not loaded in either.
 | Windows logon provider | protocol/HMAC/config vectors, PE exports/imports, install scripts, on-PC self-test |
 | Heartbeat Worker | grace logic, auth, KV transitions, Telegram (mocks) |
 | MCP gateway | Rust unit tests (fake backends), catalogue versus RBAC, fake SSH |
-| Voice routing | `solutions/voice-proxy`, `test_voice_routing_contract.py`, `test_bb_dispatch.py` |
+| Voice routing | `solutions/voice-proxy`, `test_voice_routing_contract.py` |
 | Pulsar | `bazel test //projects/station/pulsar/...` (fmt/clippy/tests, Linux) and the `aarch64`/`armhf` cross build |
 | HA / gateway live | API, entities, text intents, bearer auth, method guards |
 
@@ -247,7 +247,7 @@ Workflows run the same `mise run test|build <unit>` as a workstation.
 | unit | `_unit.yml` | Python units with images: tests and image build without push; `contents: read` only |
 | unit publish | `_unit-publish.yml` | develop only: build and push `1.0.<N>` images plus attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | all affected Python units in one job |
-| js | `_js.yml` | `node --test`; a unit with `js.typecheck` (`bb-profiles`) also runs `npm ci` and its `typecheck` script |
+| js | `_js.yml` | `node --test` |
 | native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. In PR CI `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`, `mac-node-bundle`), only when the unit's own `paths` changed, the same condition as for a release: GitHub sometimes has no macOS runner for hours, and a shared `Cargo.toml` edit must not wait for one. A merge skips it. `windows_test` does the same on a Windows runner (`windows-owner`, `agent-hub-windows`: the tests of the guard and the T3 Code adapter, `windows-node-bundle`: the whole life of a node, also with the real T3, under an ordinary account because the node refuses an administrator) |
 | native release | `_native-release.yml` | develop only: `_native.yml`, then `_native-publish.yml` for one unit, so a failed unit does not block the others |
 | native publish | `_native-publish.yml` | called by `_native-release.yml`: `publish-oci.sh` with version tags from the same run's artifact, plus attestation |

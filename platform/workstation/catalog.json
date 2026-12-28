@@ -81,14 +81,6 @@
    "purpose": "SSH to the Windows PC (dev key) and its host key",
    "consumer": "secrets:pull"
   },
-  "infra/ssh/mcp-gateway-bb-dispatch": {
-   "purpose": "public key of the MCP gateway bb dispatch key",
-   "consumer": "owner"
-  },
-  "infra/ssh/offsite-bb": {
-   "purpose": "offsite pull key for the bb server export",
-   "consumer": "owner (offsite install)"
-  },
   "infra/ssh/proxmox-admin": {
    "purpose": "SSH to PVE, K3s, HAOS: key, known_hosts, ~/.ssh/home-lab/config",
    "consumer": "secrets:pull"
@@ -162,7 +154,7 @@
    "consumer": "ESO → currency-bot, home-assistant (mcp-gateway-currency)"
   },
   "k8s/flux-system/app-settings": {
-   "purpose": "non-secret app env for Flux postBuild (LAN IPs of PVE/HAOS/station/VPN/bb CT, NodePorts, HA URL, bb project/thread ids; CURRENCY_WEBHOOK_URL is unused)",
+   "purpose": "non-secret app env for Flux postBuild (LAN IPs of PVE/HAOS/station/VPN CT, NodePorts, HA URL; CURRENCY_WEBHOOK_URL is unused)",
    "consumer": "ESO → flux-system (flux-app-settings)"
   },
   "k8s/flux-system/git-deploy-key": {
@@ -217,14 +209,6 @@
    "purpose": "work agent-host MCP header values: any KEY → value map, referenced by name from the workspace overlay headers; passed only to the CLI process",
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-mcp-env, mounted as files)"
   },
-  "k8s/agent-host-work/bb-ssh": {
-   "purpose": "work agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-work), known_hosts (CT 103 host key)",
-   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-bb-ssh)"
-  },
-  "k8s/agent-host-personal/bb-ssh": {
-   "purpose": "personal agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-personal), known_hosts (CT 103 host key)",
-   "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh)"
-  },
   "k8s/home-assistant/assistant-telegram": {
    "purpose": "personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram); token also sends currency-bot alerts",
    "consumer": "ESO → home-assistant (mcp-gateway-telegram), currency-bot (currency-bot-telegram)"
@@ -255,10 +239,6 @@
   },
   "k8s/home-assistant/mcp-gateway-auth": {
    "purpose": "MCP gateway bearer",
-   "consumer": "ESO → home-assistant"
-  },
-  "k8s/home-assistant/mcp-gateway-bb-ssh": {
-   "purpose": "SSH key + known_hosts for bb dispatch from the MCP gateway",
    "consumer": "ESO → home-assistant"
   },
   "k8s/home-assistant/mcp-gateway-voice": {
@@ -608,18 +588,6 @@
    "encoding": "text"
   },
   {
-   "file": "home/mcp-gateway-bb-dispatch.key",
-   "path": "k8s/home-assistant/mcp-gateway-bb-ssh",
-   "field": "id_ed25519",
-   "encoding": "text"
-  },
-  {
-   "file": "home/mcp-gateway-bb-dispatch.key.pub",
-   "path": "infra/ssh/mcp-gateway-bb-dispatch",
-   "field": "mcp_gateway_bb_dispatch_key_pub",
-   "encoding": "text"
-  },
-  {
    "file": "home/mcp-gateway-voice.token",
    "path": "k8s/home-assistant/mcp-gateway-voice",
    "field": "token",
@@ -635,24 +603,6 @@
    "file": "home/offsite-backup.env",
    "path": "infra/backup/offsite",
    "field": "offsite_backup_env",
-   "encoding": "text"
-  },
-  {
-   "file": "home/offsite-bb.key",
-   "path": "infra/ssh/offsite-bb",
-   "field": "offsite_bb_key",
-   "encoding": "text"
-  },
-  {
-   "file": "home/offsite-bb.key.pub",
-   "path": "infra/ssh/offsite-bb",
-   "field": "offsite_bb_key_pub",
-   "encoding": "text"
-  },
-  {
-   "file": "home/offsite-bb.known_hosts",
-   "path": "infra/ssh/offsite-bb",
-   "field": "offsite_bb_known_hosts",
    "encoding": "text"
   },
   {

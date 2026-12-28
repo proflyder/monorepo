@@ -31,7 +31,7 @@ Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
 `backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the
 target's documented command; a UI-only target (HA backup) prints `manual`.
 `backup:status` compares the last success of every item (each guest archive, the
-offsite metric, both bb files, the OpenBao CronJob) with a 30 hour limit, copies
+offsite metric, the OpenBao CronJob) with a 30 hour limit, copies
 of T3 threads with 3 days, the same as the alerts, and fails on a missing or older one. Cluster targets take
 the admin kubeconfig through fnox and the tunnel, like `mise run kubectl`.
 Restore is not automated; the output names the `restore_doc`.
@@ -121,14 +121,13 @@ interactive CLI in the pod with the same environment as turns. Details:
 | Topic | Document |
 |---|---|
 | VPN (ocserv, client certificates, WireGuard, port forwarding) | `projects/home/proxmox/vpn/README.md` |
-| bb server (CT 103), plugins, database backup | `projects/home/proxmox/bb/README.md` |
 | OpenBao | `projects/home/kubernetes/openbao/README.md` |
 | External Secrets Operator | `projects/home/kubernetes/external-secrets/README.md` |
 | Flux, pins, first install | `projects/home/kubernetes/flux/README.md` |
 | HTTPS ingress, Cloudflare DNS | `projects/home/kubernetes/ingress/README.md` |
 | Vaultwarden | `projects/home/kubernetes/vaultwarden/README.md` |
 | ha-config-sync (ha-voice delivery) | `projects/home/kubernetes/ha-config-sync/README.md` |
-| MCP gateway, voice route, bb bridge | `projects/home/kubernetes/mcp-gateway/README.md` |
+| MCP gateway, voice route | `projects/home/kubernetes/mcp-gateway/README.md` |
 | scheduler, ha-bridge, ha-scenario, scenario seed | `projects/home/kubernetes/scheduler/README.md` |
 | intercom | `projects/home/kubernetes/intercom/README.md` |
 | secrets-gateway | `solutions/secrets-gateway/README.md`, `projects/home/kubernetes/secrets-gateway/README.md` |

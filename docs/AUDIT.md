@@ -27,7 +27,7 @@ Accepted work that is not a finding stays in [`PENDING.md`](PENDING.md).
 | [STA2](audit/STA2.md) | Station protocols and radio | 0 | 0 | 1 |
 | [STA3](audit/STA3.md) | Station UI, updates, deploy, tools | 0 | 0 | 1 |
 | [APP1](audit/APP1.md) | Bulb | 0 | 0 | 1 |
-| [APP2](audit/APP2.md) | code-index, bb plugins, currency bot | 0 | 1 | 0 |
+| [APP2](audit/APP2.md) | code-index, currency bot | 0 | 1 | 0 |
 | [STA4](audit/STA4.md) | Station controller | 0 | 0 | 2 |
 
 ## P2
@@ -36,7 +36,7 @@ Accepted work that is not a finding stays in [`PENDING.md`](PENDING.md).
 
 - [ ] CI1-04 (bug, S): The Pulsar publish script cannot replace a version tag
 
-### code-index, bb plugins, currency bot (APP2, P2)
+### code-index, currency bot (APP2, P2)
 
 - [ ] APP2-06 (design, S): Nobody is told when the currency bot stops getting rates
 

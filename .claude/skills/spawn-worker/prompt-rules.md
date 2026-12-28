@@ -5,7 +5,9 @@ Copy this block into every worker prompt.
 ```text
 Rules for this task:
 - Read AGENTS.md and the docs it links before acting; keep other sessions' changes.
-- Do the task yourself. Never run `bb thread spawn`, never use the Agent tool or any other delegation.
+- Do the task yourself. Never call `delegate_task`, never use the Agent tool or any other delegation.
+- Start with `git fetch origin && git switch -c <type>/<name> origin/develop`: the checkout begins at
+  the parent's commit.
 - Never run ssh, kubectl (or `mise run kubectl`), helm, adb, bao or OpenBao commands, deploy or
   `admin:*` tasks, `gh pr merge` or `mise run pr:merge`, launchctl, and never install anything into
   /Applications.
