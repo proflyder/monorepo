@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod channel;
 pub mod config;
 pub mod discovery;

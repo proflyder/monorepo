@@ -4044,6 +4044,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "node-launcher"
+version = "0.1.0"
+
+[[package]]
 name = "node-release"
 version = "0.1.0"
 dependencies = [

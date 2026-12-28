@@ -40,6 +40,7 @@ use owner_node::system::setup::{Curl, Setup, Window, has_clients};
 use owner_node::{
     backup::{self, commands::BackupCommand},
     process::Process,
+    system::autostart::{self, AutostartOptions, Kept, LAUNCHCTL, Launchd},
     system::supervision::watch_over,
 };
 use owner_node::{pairing, revocation};
@@ -47,6 +48,8 @@ use owner_node::{pairing, revocation};
 #[cfg(windows)]
 const FIRST_DEVICE: &str = "phone";
 const LONGEST_TOKEN: u64 = 4096;
+#[cfg(unix)]
+const LAUNCHCTL_VARIABLE: &str = "AGENT_HUB_LAUNCHCTL";
 const JOIN_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Parser)]
@@ -112,10 +115,16 @@ struct DraftOptions {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = format!("Start the node in the background; it stays off after a restart of the {MACHINE}"))]
+    #[command(about = format!("Start the node in the background"))]
     Start,
     #[command(about = "Stop the node with all its agents")]
     Stop,
+    #[cfg(unix)]
+    #[command(
+        subcommand,
+        about = "Start the node when you log in to this Mac; off after an installation"
+    )]
+    Autostart(AutostartCommand),
     #[command(about = "Show version, parts and the guard")]
     Status,
     #[command(about = "Run the acceptance checks; fails when any check fails")]
@@ -233,6 +242,37 @@ enum Command {
     KeepBackup,
 }
 
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum AutostartCommand {
+    #[command(about = "Let launchd start and keep the node; restarts a running node")]
+    On {
+        #[arg(long, help = "Stop running agents")]
+        force: bool,
+        #[arg(
+            long,
+            help = "Place the launcher of this version; macOS asks again for access to folders"
+        )]
+        replace_launcher: bool,
+    },
+    #[command(about = "Do not start the node at the next login; a running node runs on")]
+    Off,
+}
+
+#[cfg(unix)]
+fn control(root: &Root) -> Kept<'_> {
+    let launchctl = std::env::var(LAUNCHCTL_VARIABLE).unwrap_or_else(|_| LAUNCHCTL.to_owned());
+    Kept {
+        background: Background(root),
+        launchd: Launchd::new(root, &Local, launchctl),
+    }
+}
+
+#[cfg(windows)]
+const fn control(root: &Root) -> Background<'_> {
+    Background(root)
+}
+
 fn change(
     root: &Root,
     action: impl FnOnce(&Lifecycle<'_>) -> anyhow::Result<String>,
@@ -248,7 +288,7 @@ fn change_locked(
     let message = action(&Lifecycle {
         root,
         system: &Local,
-        control: &Background(root),
+        control: &control(root),
         join_pause: JOIN_PAUSE,
     })?;
     println!("{message}");
@@ -334,6 +374,15 @@ fn status(root: &Root) -> anyhow::Result<bool> {
         println!("previous  {previous}");
     }
     println!("joined    {}", state.joined);
+    #[cfg(unix)]
+    println!(
+        "autostart {}",
+        if control(root).launchd.is_on()? {
+            "on"
+        } else {
+            "off"
+        }
+    );
     println!("assistant {}", Switch::read(root)?.name());
     #[cfg(unix)]
     for line in backup::summary(root) {
@@ -368,13 +417,16 @@ fn status(root: &Root) -> anyhow::Result<bool> {
 
 fn self_check(root: &Root) -> anyhow::Result<bool> {
     let _lock = lock(root)?;
-    let findings = Check {
+    #[cfg_attr(windows, expect(unused_mut))]
+    let mut findings = Check {
         root,
         system: &Local,
         config: &NodeConfig::load(&root.path(CONFIG))?,
         now: SystemTime::now(),
     }
     .run();
+    #[cfg(unix)]
+    findings.extend(control(root).launchd.findings()?);
     for finding in &findings {
         println!("{finding}");
     }
@@ -403,6 +455,23 @@ fn run(root: &Root, command: Command) -> anyhow::Result<bool> {
         Command::Stop => change(root, |node| {
             node.control.stop()?;
             Ok("stopped".to_owned())
+        }),
+        #[cfg(unix)]
+        Command::Autostart(command) => change(root, |node| {
+            let kept = control(root);
+            match command {
+                AutostartCommand::On {
+                    force,
+                    replace_launcher,
+                } => {
+                    let options = AutostartOptions {
+                        force,
+                        replace_launcher,
+                    };
+                    autostart::on(node, &kept, options)
+                }
+                AutostartCommand::Off => autostart::off(&kept),
+            }
         }),
         Command::Status => status(root),
         Command::SelfCheck => self_check(root),

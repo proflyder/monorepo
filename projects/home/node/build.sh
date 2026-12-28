@@ -25,6 +25,7 @@ case "${1:-linux-x64}" in
     product=mac-node-bundle
     admin=mac-node
     crate=owner-node
+    PROGRAMS+=("$CRATES/node-launcher:node-launcher")
     suffix=""
     flags=(-c opt --platforms=//platform/bazel/zig:aarch64_macos)
     checks=(
@@ -73,7 +74,12 @@ place() {
 for program in "${PROGRAMS[@]}"; do
   place "$program" "$suffix" out/programs
 done
-[[ "$product" != mac-node-bundle ]] || mv "out/programs/$crate" "out/programs/$admin"
+if [[ "$product" == mac-node-bundle ]]; then
+  mv "out/programs/$crate" "out/programs/$admin"
+  launcher="$(shasum -a 256 out/programs/node-launcher | cut -d' ' -f1)"
+  grep -qx "$launcher" crates/owner-node/templates/launchers.sha256 ||
+    { echo "build: the launcher has new bytes, $launcher: read \"The launcher\" in MAC.md" >&2; exit 1; }
+fi
 
 if [[ -z "${RELEASE_VERSION:-}" ]]; then
   echo "build: programs only; a bundle also needs RELEASE_VERSION"

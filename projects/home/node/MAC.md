@@ -2,9 +2,10 @@
 
 `mac-node` makes a Mac a node of the [agent hub](../../../solutions/agent-hub/README.md):
 a phone controls Claude Code and Codex on it from the stock T3 app. It is an ordinary
-program of the owner in one folder, `~/AgentHub`. It needs no `sudo`, adds no account,
-service or login item, and changes no setting of macOS or of the agents. It runs only
-between `start` and `stop`; after a restart of the Mac it stays off.
+program of the owner in one folder, `~/AgentHub`. It needs no `sudo`, adds no account
+and changes no setting of macOS or of the agents. After an installation it runs only
+between `start` and `stop`. With [autostart](#autostart), which the owner switches on, it
+also starts at login.
 
 State: installed on the owner's Mac on 2026-12-27 (0.1.64); an agent created files there.
 What is not checked yet is in `docs/PENDING.md`.
@@ -52,6 +53,7 @@ T3 does not offer a machine without a project. Add the first one on the Mac:
 |---|---|
 | `start` | starts everything in the background and waits until it is healthy; the terminal may be closed. Does nothing when it already runs |
 | `stop` | ends everything, running agents included |
+| `autostart on`, `autostart off` | starts the node at login, see [below](#autostart) |
 | `status`, `self-check` | shows the state; runs the acceptance checks |
 | `enrol --name NAME` | shows the QR code for one more device and asks for a confirmation |
 | `pair` | shows a code that pairs the T3 app with this Mac |
@@ -59,13 +61,74 @@ T3 does not offer a machine without a project. Add the first one on the Mac:
 | `rollback --discard-newer-history` | returns to the version and the T3 databases before the last update, once |
 | `assistant …` | lets an assistant start agents here, see [below](#the-assistant) |
 | `backup …` | sends encrypted copies of chosen T3 threads to the home server, see [THREAD-BACKUP.md](THREAD-BACKUP.md) |
-| `remove` | stops and deletes `~/AgentHub`. Then take the node off the relay and off the phone |
+| `remove` | stops and deletes `~/AgentHub` and the autostart file. Then take the node off the relay and off the phone |
 
 `remove` refuses while `t3/worktrees` has working copies, because they may hold unsaved
 work; `--discard-worktrees` deletes them. `update`, `rollback` and `remove` refuse while
 an agent runs; `--force` stops it. An update copies the T3 databases first and starts the
 new version to check it. When the check fails the old version and its databases come
 back. A node that was stopped is stopped again afterwards.
+
+## Autostart
+
+Off after an installation; the installer and an update never switch it on.
+
+```bash
+~/AgentHub/hub autostart on
+```
+
+This writes `~/Library/LaunchAgents/dev.proflyder.home.agent-hub.plist` and the program
+`~/AgentHub/Agent Hub`, which launchd starts when you log in on the screen. A node that runs
+is restarted, because launchd can only keep what it started itself. That ends the agents, so
+the command refuses while one works; `--force` stops it. If launchd does not take the node,
+autostart is off again and the node runs as before. A stopped node stays stopped until
+`start` or the next login.
+
+- `stop` holds until `start` or the next login. After a crash launchd starts the node again,
+  at most every 30 s.
+- `autostart off` ends no agent. The node runs on until `stop` or until you log out, but no
+  longer comes back after a crash.
+- Logging out ends the node and its agents. launchd waits up to 60 s for them; macOS may
+  allow less when it shuts down.
+- `autostart on`, `start`, `update` and `rollback` need the owner to be logged in on the
+  screen, also when they are called over `ssh`.
+- Before a `rollback` to a version without this command, run `autostart off`: the older
+  `remove` would leave the file in `LaunchAgents` behind.
+
+### What macOS asks
+
+1. A notification says that `Agent Hub` can run in the background. Nothing has to be
+   clicked. The switch is in System Settings > General > Login Items & Extensions; when it
+   is off there, the node does not start.
+2. When an agent first opens a project in Desktop, Documents or Downloads, a window asks
+   whether `Agent Hub` may access that folder. Click **Allow**. macOS asks once for each
+   folder and remembers the answer through updates of the node. Until you answer, the agent
+   waits or gets a permission error, so do it while you are at the Mac.
+3. After "Don't Allow", change it in System Settings > Privacy & Security > Files & Folders >
+   `Agent Hub`, then run `stop` and `start`.
+
+The permission is for `Agent Hub` and everything below it: every agent of the node can then
+read this folder. Full Disk Access is not needed.
+
+### The launcher
+
+macOS gives folder access to the program that launchd starts, not to its children. For a
+program without a developer certificate it ties the answer to the exact bytes. `mac-node`
+changes with each version, so launchd starts `Agent Hub`
+(`crates/node-launcher`) instead: it runs `current/bin/mac-node supervise` as a child, passes
+SIGTERM and SIGINT on and returns the exit code of the child. It has no dependencies, version
+or date, and an installed copy is never replaced by an update.
+
+`crates/owner-node/templates/launchers.sha256` lists every launcher that is still good.
+The build of the bundle and a unit test fail when the built bytes are not in the list, and
+`self-check` compares the installed copy with it. `mac-node` carries the list, and the bundle
+with `mac-node` is signed. When the build fails:
+
+- A new compiler or linker changed the bytes: add the new hash and keep the old ones.
+  Installed copies stay, and macOS does not ask again.
+- The launcher itself had to change: add the new hash and remove those that must go. Then
+  `self-check` fails on a Mac with an old copy and names `autostart on --replace-launcher`.
+  After that macOS asks for every folder again; tell the owner before the release.
 
 ## The assistant
 
@@ -155,6 +218,20 @@ gets a permission error.
 
 ## Code notes
 
+- With autostart on, `start` and `stop` load and unload the job in `gui/<uid>`
+  (`bootstrap`, `bootout`), and `update`, `rollback` and `join` go through the same two steps.
+  An unloaded job cannot come back before the next login. With autostart off `launchctl` is
+  never called.
+- The job has `ProcessType` `Interactive`: any other type lets macOS throttle CPU and disk of
+  the node and of all agents below it. launchd restarts it only after an exit code other
+  than 0, and a supervisor that was asked to stop returns 0.
+- The launcher sets `AGENT_HUB_LAUNCHER`. A supervisor with this variable ends when its parent
+  is gone, because launchd then starts a second launcher. It fails when another
+  supervisor holds the lock, so launchd tries again later. It ends with 0 when the autostart
+  file is gone. Before it starts the parts it ends what a killed supervisor left
+  behind. An older `mac-node` ignores the variable and still runs below the launcher.
+- `AGENT_HUB_LAUNCHCTL` replaces `/bin/launchctl` in the tests. Their sandbox forbids the
+  real one.
 - One supervisor starts guard, T3, pairing, adapter and revocations, with the assistant
   also a second pairing and adapter with an own token, and starts a part
   that ended again after 1 s, then 2 s, up to a minute. It holds a lock on

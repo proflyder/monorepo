@@ -7,6 +7,7 @@ PROGRAMS = {
     "FAKE_T3_BIN": ":fake-t3",
     "HUB_GUARD_BIN": "//solutions/agent-hub/crates/hub-guard:hub-guard",
     "HUB_RELAY_BIN": "//solutions/agent-hub/crates/hub-relay:hub-relay",
+    "NODE_LAUNCHER_BIN": "//projects/home/node/crates/node-launcher:node-launcher",
     "OWNER_NODE_BIN": "//projects/home/node/crates/owner-node:owner-node",
     "T3_ADAPTER_BIN": "//solutions/agent-hub/adapters/t3-adapter:t3-adapter",
 }
@@ -46,6 +47,7 @@ rust_library(
         ["src/**/*.rs"],
         exclude = ["src/fake_t3/**"],
     ),
+    compile_data = ["src/launchctl.sh"],
     edition = "2024",
     lint_config = ":workspace_lints",
     deps = DEPS,
