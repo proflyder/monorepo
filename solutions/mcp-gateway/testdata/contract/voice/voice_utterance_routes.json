@@ -164,7 +164,7 @@
         "body": {
           "afterSeq": 42,
           "ok": true,
-          "route": "bb",
+          "route": "agent",
           "speech": "Передал агенту.",
           "threadId": "thr_agent"
         }
@@ -237,7 +237,7 @@
         },
         "body": {
           "ok": false,
-          "route": "bb",
+          "route": "agent",
           "speech": "Сервер агентов недоступен.",
           "threadId": "thr_agent"
         }

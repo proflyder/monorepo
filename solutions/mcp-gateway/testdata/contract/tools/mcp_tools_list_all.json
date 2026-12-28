@@ -137,20 +137,20 @@
                   "openWorldHint": false,
                   "readOnlyHint": false
                 },
-                "description": "Validate that an agent may be started in one personal project and store exactly one pending spawn for 90 seconds. Project is resolved only among personal targets, by spoken name or alias; provider, model and reasoning level must be allowed by the dispatcher. Nothing is started yet: returns a short Russian confirmation question.",
+                "description": "Validate that an agent may be started in one project and store exactly one pending spawn for 90 seconds. Project is resolved by spoken name or alias among the projects open to the assistant; model and reasoning level must be offered by the project. Nothing is started yet: returns a short Russian confirmation question.",
                 "inputSchema": {
                   "additionalProperties": false,
                   "properties": {
                     "effort": {
-                      "description": "optional reasoning level allowed by the dispatcher",
+                      "description": "optional reasoning level as the owner said it",
                       "type": "string"
                     },
                     "model": {
-                      "description": "optional model id allowed by the dispatcher",
+                      "description": "optional agent or model as the owner said it",
                       "type": "string"
                     },
                     "project": {
-                      "description": "spoken project name or alias from the personal allowlist",
+                      "description": "spoken project name or alias",
                       "type": "string"
                     },
                     "task": {
@@ -171,7 +171,7 @@
                   "openWorldHint": false,
                   "readOnlyHint": true
                 },
-                "description": "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
+                "description": "Short summary of the running agent threads that the assistant started. Returns a short Russian speech line plus structured thread details.",
                 "inputSchema": {
                   "additionalProperties": false,
                   "type": "object"

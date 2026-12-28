@@ -17,11 +17,10 @@ path = "src/main.rs"
 [dependencies]
 agent-work = { path = "../agent-work" }
 agent-work-hub = { path = "../agent-work-hub" }
-bb-targets = { path = "../../../../packages/rust/bb-targets" }
+agent-names = { path = "../../../../packages/rust/agent-names" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
-forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 futures = { workspace = true }
 home-chat = { path = "../../../../packages/rust/home-chat" }
 home-secret = { path = "../../../../packages/rust/home-secret" }

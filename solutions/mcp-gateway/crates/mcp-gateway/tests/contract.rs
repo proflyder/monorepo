@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use agent_work::{
+    AgentOption, AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError,
+    WorkFuture, WorkList, WorkResult, WorkStatus,
+};
 use axum::Router;
 use home_contracttest::Options;
 use jiff::Timestamp;
-use mcp_gateway::bb::{
-    BbApi, BbFuture, BbResolver, Dispatcher, Error as BbError, Runner, SendRequest, SendResult,
-    SpawnAction, SpawnRequest, SpawnResult, StatusQuery, StatusResult, Targets, Thread,
-    TurnResultRequest, TurnResultResult,
-};
 use mcp_gateway::domain::alert::Alert;
 use mcp_gateway::domain::catalog::{Catalog, Service};
 use mcp_gateway::domain::clock::Clock;
@@ -16,6 +15,8 @@ use mcp_gateway::domain::state::{AgentMode, KeyedStore, PendingStore};
 use mcp_gateway::kubernetes;
 use mcp_gateway::metrics::Metrics;
 use mcp_gateway::server;
+use mcp_gateway::spawn::{Resolver, SpawnAction};
+use mcp_gateway::tools::agents::{AgentActGroup, AgentReadGroup};
 use mcp_gateway::tools::infra_fix::FixGroup;
 use mcp_gateway::tools::infra_read::ReadGroup;
 use mcp_gateway::tools::infra_report::ReportGroup;
@@ -468,149 +469,84 @@ impl Scheduler for FakeTimers {
     fn after_func(&self, _delay: std::time::Duration, _task: Box<dyn FnOnce() + Send + 'static>) {}
 }
 
-const CONTRACT_TARGETS: &str = r#"
+const CONTRACT_NAMES: &str = r#"
 targets:
-  - project: proj_personal
+  - id: station-lab
     aliases: ["стан лэб", "station lab"]
-    provider: claude-code
-    title_prefix: "Голос"
-  - project: proj_work
-    aliases: ["работа"]
 prompt_rules: |
   Правила: без деплоя.
 "#;
 
-#[derive(Default)]
-struct ContractBb {
-    spawns: Mutex<Vec<SpawnRequest>>,
-    targets: Mutex<Option<Targets>>,
-    status: Mutex<StatusResult>,
-    status_error: Mutex<Option<BbError>>,
-    validate_error: Mutex<Option<BbError>>,
-    spawn_error: Mutex<Option<BbError>>,
-    spawn_result: Mutex<SpawnResult>,
-    configured: std::sync::atomic::AtomicBool,
+struct ContractWork {
+    starts: Mutex<Vec<StartWork>>,
+    listed: Mutex<Result<serde_json::Value, WorkError>>,
+    refusal: Mutex<Option<WorkError>>,
 }
 
-impl ContractBb {
+impl ContractWork {
     fn new() -> Self {
         Self {
-            configured: std::sync::atomic::AtomicBool::new(true),
-            spawn_result: Mutex::new(SpawnResult::default()),
-            ..Self::default()
-        }
-    }
-
-    fn live_targets() -> Targets {
-        Targets {
-            projects: vec![
-                mcp_gateway::bb::Target {
-                    project_id: "proj_personal".to_owned(),
-                    name: "Station Lab".to_owned(),
-                    profile: "personal".to_owned(),
-                    providers: vec![mcp_gateway::bb::Provider {
-                        provider_id: "claude-code".to_owned(),
-                        models: vec![mcp_gateway::bb::Model {
-                            model: "sonnet".to_owned(),
-                            default_reasoning_level: "medium".to_owned(),
-                            reasoning_levels: vec![
-                                "low".to_owned(),
-                                "medium".to_owned(),
-                                "high".to_owned(),
-                            ],
-                            ..mcp_gateway::bb::Model::default()
-                        }],
-                        ..mcp_gateway::bb::Provider::default()
-                    }],
-                    ..mcp_gateway::bb::Target::default()
-                },
-                mcp_gateway::bb::Target {
-                    project_id: "proj_work".to_owned(),
-                    name: "Work".to_owned(),
-                    profile: "work".to_owned(),
-                    providers: vec![mcp_gateway::bb::Provider {
-                        provider_id: "codex".to_owned(),
-                        models: vec![mcp_gateway::bb::Model {
-                            model: "gpt".to_owned(),
-                            default_reasoning_level: "low".to_owned(),
-                            ..mcp_gateway::bb::Model::default()
-                        }],
-                        ..mcp_gateway::bb::Provider::default()
-                    }],
-                    ..mcp_gateway::bb::Target::default()
-                },
-            ],
+            starts: Mutex::default(),
+            refusal: Mutex::default(),
+            listed: Mutex::new(Ok(serde_json::json!({ "threads": [] }))),
         }
     }
 }
 
-impl BbApi for ContractBb {
-    fn configured(&self) -> bool {
-        self.configured.load(std::sync::atomic::Ordering::Relaxed)
+fn unused<T: Send + 'static>() -> WorkFuture<'static, T> {
+    Box::pin(async { Err(WorkError::new("unused", "unused")) })
+}
+
+fn unreachable_server() -> WorkError {
+    WorkError::new("assistant_unavailable", "Сервер агентов недоступен.")
+}
+
+impl AgentWork for ContractWork {
+    fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+        let target = Target {
+            id: "station-lab".to_owned(),
+            name: "Station Lab".to_owned(),
+            agents: vec![AgentOption {
+                provider: "claude-code".to_owned(),
+                model: "sonnet".to_owned(),
+                efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
+            }],
+        };
+        let refusal = self.refusal.lock().expect("work").clone();
+        Box::pin(async { refusal.map_or(Ok(vec![target]), Err) })
     }
 
-    fn targets(&self) -> BbFuture<'_, Result<Targets, BbError>> {
-        Box::pin(async move {
-            Ok(self
-                .targets
-                .lock()
-                .expect("bb")
-                .clone()
-                .unwrap_or_else(Self::live_targets))
-        })
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        self.starts.lock().expect("work").push(request);
+        let started = Started {
+            id: "thr_new".to_owned(),
+            repeated: false,
+            detail: serde_json::Value::Null,
+        };
+        Box::pin(async { Ok(started) })
     }
 
-    fn status(&self, _query: StatusQuery) -> BbFuture<'_, Result<StatusResult, BbError>> {
-        Box::pin(async move {
-            if let Some(error) = self.status_error.lock().expect("bb").clone() {
-                return Err(error);
-            }
-            Ok(self.status.lock().expect("bb").clone())
-        })
+    fn status<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, WorkStatus> {
+        unused()
     }
 
-    fn validate_spawn(&self, _request: SpawnRequest) -> BbFuture<'_, Result<(), BbError>> {
-        Box::pin(async move {
-            if let Some(error) = self.validate_error.lock().expect("bb").clone() {
-                return Err(error);
-            }
-            Ok(())
-        })
+    fn result<'a>(&'a self, _id: &'a str, _after: i64) -> WorkFuture<'a, WorkResult> {
+        unused()
     }
 
-    fn spawn(&self, request: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, BbError>> {
-        Box::pin(async move {
-            self.spawns.lock().expect("bb").push(request);
-            if let Some(error) = self.spawn_error.lock().expect("bb").clone() {
-                return Err(error);
-            }
-            Ok(self.spawn_result.lock().expect("bb").clone())
-        })
+    fn send(&self, _request: SendWork) -> WorkFuture<'_, Sent> {
+        unused()
     }
 
-    fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
-        Box::pin(async move {
-            Ok(SendResult {
-                thread_id: request.thread_id,
-                ..SendResult::default()
-            })
-        })
+    fn stop<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, serde_json::Value> {
+        unused()
     }
+}
 
-    fn turn_result(
-        &self,
-        _request: TurnResultRequest,
-    ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
-        Box::pin(async move {
-            Ok(TurnResultResult {
-                status: "idle".to_owned(),
-                ..TurnResultResult::default()
-            })
-        })
-    }
-
-    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<serde_json::Value, BbError>> {
-        Box::pin(async move { Ok(serde_json::json!({ "threadId": thread_id })) })
+impl WorkList for ContractWork {
+    fn list(&self, _query: ListWork) -> WorkFuture<'_, serde_json::Value> {
+        let listed = self.listed.lock().expect("work").clone();
+        Box::pin(async { listed })
     }
 }
 
@@ -622,7 +558,7 @@ struct World {
     checks: Arc<FakeChecks>,
     clock: Arc<FakeClock>,
     log_byte_cap: Arc<std::sync::atomic::AtomicUsize>,
-    bb: Arc<ContractBb>,
+    work: Arc<ContractWork>,
 }
 
 fn ready_workload(namespace: &str, kind: &str, name: &str) -> kubernetes::Workload {
@@ -748,38 +684,13 @@ fn seed(scenario: &str, world: &World) {
             text: "Authorization: Bearer supersecrettoken123".to_owned(),
         },
     ];
-    match scenario {
-        "tools_call_agent_status" => {
-            *world.bb.status.lock().expect("bb") = StatusResult {
-                threads: vec![
-                    Thread {
-                        id: "thr_personal".to_owned(),
-                        title: "Личный тред".to_owned(),
-                        project: "Station Lab".to_owned(),
-                        project_id: "proj_personal".to_owned(),
-                        profile: "personal".to_owned(),
-                        status: "running".to_owned(),
-                        ..Thread::default()
-                    },
-                    Thread {
-                        id: "thr_work".to_owned(),
-                        title: "Рабочий тред".to_owned(),
-                        project: "Work".to_owned(),
-                        project_id: "proj_work".to_owned(),
-                        profile: "work".to_owned(),
-                        status: "running".to_owned(),
-                        ..Thread::default()
-                    },
-                ],
-            };
-        }
-        scenario if scenario.starts_with("tools_call_agent_confirm") => {
-            *world.bb.spawn_result.lock().expect("bb") = SpawnResult {
-                thread_id: "thr_new".to_owned(),
-                idempotent: false,
-            };
-        }
-        _ => {}
+    if scenario == "tools_call_agent_status" {
+        *world.work.listed.lock().expect("work") = Ok(serde_json::json!({ "threads": [{
+                "threadId": "thr_personal",
+                "title": "Личный тред",
+                "project": "Station Lab",
+                "status": "running",
+            }] }));
     }
 }
 
@@ -1082,26 +993,17 @@ fn mutate(scenario: &str, step: usize, world: &World) {
             world.clock.advance(180);
         }
         "tools_call_agent_status" => match step {
-            4 => *world.bb.status.lock().expect("bb") = StatusResult::default(),
+            4 => {
+                *world.work.listed.lock().expect("work") = Ok(serde_json::json!({ "threads": [] }));
+            }
             5 => {
-                *world.bb.status_error.lock().expect("bb") =
-                    Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
+                *world.work.listed.lock().expect("work") = Err(unreachable_server());
             }
             _ => {}
         },
-        "tools_call_agent_prepare_spawn" => match step {
-            9 => {
-                *world.bb.validate_error.lock().expect("bb") =
-                    Some(BbError::new("thread_limit", "Лимит тредов."));
-            }
-            10 => {
-                world
-                    .bb
-                    .configured
-                    .store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            _ => {}
-        },
+        "tools_call_agent_prepare_spawn" if step == 9 => {
+            *world.work.refusal.lock().expect("work") = Some(unreachable_server());
+        }
         _ => {}
     }
 }
@@ -1109,20 +1011,20 @@ fn mutate(scenario: &str, step: usize, world: &World) {
 fn contract_groups(scenario: &str) -> Vec<String> {
     match scenario {
         "mcp_tools_list_read" => vec!["infra.read".to_owned()],
-        "mcp_tools_list_agents_read" => vec!["bb.read".to_owned()],
+        "mcp_tools_list_agents_read" => vec!["agents.read".to_owned()],
         "mcp_tools_list_all" => vec![
             "infra.read".to_owned(),
             "infra.fix".to_owned(),
             "infra.report".to_owned(),
-            "bb.read".to_owned(),
-            "bb.act".to_owned(),
+            "agents.read".to_owned(),
+            "agents.act".to_owned(),
             "time".to_owned(),
             "phone".to_owned(),
         ],
         other if other.starts_with("tools_call_agent_") => vec![
             "infra.read".to_owned(),
-            "bb.read".to_owned(),
-            "bb.act".to_owned(),
+            "agents.read".to_owned(),
+            "agents.act".to_owned(),
         ],
         _ => vec![
             "infra.read".to_owned(),
@@ -1161,16 +1063,15 @@ fn build_deps(catalog: Arc<Catalog>, world: &Arc<World>) -> Arc<Deps> {
         status_timeout: std::time::Duration::from_secs(2),
         report_timeout: std::time::Duration::from_secs(2),
         log_byte_cap: world.log_byte_cap.clone(),
-        bb: Some(world.bb.clone()),
-        bb_targets: Some(Arc::new(
-            BbResolver::parse(CONTRACT_TARGETS.as_bytes()).expect("targets"),
+        agent_names: Some(Arc::new(
+            Resolver::parse(CONTRACT_NAMES.as_bytes()).expect("names"),
         )),
-        bb_pending: Arc::new(KeyedStore::<SpawnAction>::new(
+        pending_spawn: Arc::new(KeyedStore::<SpawnAction>::new(
             std::time::Duration::from_secs(90),
             clock,
         )),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work: None,
+        agent_mode: Arc::new(AgentMode::new()),
+        agent_work: Some(world.work.clone()),
         currency: None,
     })
 }
@@ -1184,7 +1085,7 @@ fn new_world() -> Arc<World> {
         checks: Arc::new(FakeChecks::default()),
         clock: Arc::new(FakeClock::new()),
         log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(64 << 10)),
-        bb: Arc::new(ContractBb::new()),
+        work: Arc::new(ContractWork::new()),
     })
 }
 
@@ -1202,8 +1103,8 @@ fn tools_router(scenario: &str, worlds: &Worlds) -> Router {
         Arc::new(ReadGroup::new(Arc::clone(&deps))),
         Arc::new(FixGroup::new(Arc::clone(&deps))),
         Arc::new(ReportGroup::new(Arc::clone(&deps))),
-        Arc::new(mcp_gateway::tools::bb::BbReadGroup::new(Arc::clone(&deps))),
-        Arc::new(mcp_gateway::tools::bb::BbActGroup::new(Arc::clone(&deps))),
+        Arc::new(AgentReadGroup::new(Arc::clone(&deps))),
+        Arc::new(AgentActGroup::new(Arc::clone(&deps))),
         Arc::new(mcp_gateway::tools::time::TimeGroup::new(Arc::clone(&deps))),
         Arc::new(mcp_gateway::tools::phone::PhoneGroup::new(Arc::clone(
             &deps,
@@ -1259,14 +1160,13 @@ fn server_router(_scenario: &str, _worlds: &Worlds) -> Router {
         status_timeout: std::time::Duration::from_secs(2),
         report_timeout: std::time::Duration::from_secs(2),
         log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(64 << 10)),
-        bb: None,
-        bb_targets: None,
-        bb_pending: Arc::new(KeyedStore::<SpawnAction>::new(
+        agent_names: None,
+        pending_spawn: Arc::new(KeyedStore::<SpawnAction>::new(
             std::time::Duration::from_secs(90),
             clock,
         )),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work: None,
+        agent_mode: Arc::new(AgentMode::new()),
+        agent_work: None,
         currency: None,
     });
     let groups: Vec<Arc<dyn ToolGroup>> = vec![Arc::new(ReadGroup::new(deps.clone()))];
@@ -1330,123 +1230,11 @@ async fn tool_contract_fixtures() {
     assert!(scenarios >= 17, "replayed {scenarios} scenarios");
 }
 
-struct PluginAnswer(Vec<u8>);
-
-impl Runner for PluginAnswer {
-    fn run<'a>(
-        &'a self,
-        _payload: &'a [u8],
-    ) -> BbFuture<'a, Result<mcp_gateway::ssh::Answer, mcp_gateway::ssh::Error>> {
-        Box::pin(async move {
-            Ok(mcp_gateway::ssh::Answer {
-                stdout: self.0.clone(),
-                exit_code: Some(0),
-            })
-        })
-    }
-}
-
-fn plugin(answer: &str) -> Dispatcher {
-    let path = fixture_dir("../bb-home-dispatcher/contract").join("answers.json");
-    let answers: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).expect("answers")).expect("json");
-    assert!(answers[answer].is_object(), "no answer {answer}");
-    Dispatcher::new(
-        Arc::new(PluginAnswer(answers[answer].to_string().into_bytes())),
-        std::time::Duration::from_secs(1),
-    )
-}
-
-#[tokio::test]
-async fn plugin_targets_keep_any_and_none_apart() {
-    let targets = plugin("targets").targets().await.expect("targets");
-    let project = |id: &str| {
-        targets
-            .projects
-            .iter()
-            .find(|target| target.project_id == id)
-            .expect("project")
-    };
-    assert_eq!(project("proj_beta").policy.providers, None);
-    assert_eq!(project("proj_beta").policy.machines, None);
-    assert_eq!(
-        project("proj_alpha").policy.providers,
-        Some(vec!["codex".to_owned()])
-    );
-    assert_eq!(project("proj_alpha").policy.machines, Some(Vec::new()));
-    assert!(project("proj_alpha").machine.is_some());
-    assert_eq!(project("proj_delta").machine, None);
-
-    let resolver =
-        BbResolver::parse(b"targets: [{project: proj_beta, aliases: [beta], provider: codex}]")
-            .expect("resolver");
-    let effort = |model| {
-        resolver
-            .resolve(&targets, "beta", model, "")
-            .expect("resolve")
-            .effort
-    };
-    assert_eq!(effort("gpt-5.2-codex"), "medium");
-    assert_eq!(effort("gpt-plain"), "low");
-}
-
-#[tokio::test]
-async fn plugin_thread_answers_decode() {
-    let request = SpawnRequest::default();
-    plugin("validate_spawn")
-        .validate_spawn(request.clone())
-        .await
-        .expect("validate_spawn");
-    for (answer, idempotent) in [("spawn", false), ("spawn_repeated", true)] {
-        let spawned = plugin(answer).spawn(request.clone()).await.expect(answer);
-        assert_eq!(spawned.thread_id, "thr_1");
-        assert_eq!(spawned.idempotent, idempotent);
-    }
-    let sent = plugin("send")
-        .send(SendRequest::default())
-        .await
-        .expect("send");
-    assert_eq!((sent.after_seq, sent.request_seq), (0, Some(1)));
-    let status = plugin("status")
-        .status(StatusQuery::personal(20))
-        .await
-        .expect("status");
-    assert_eq!(status.threads[0].id, "thr_1");
-    assert_eq!(status.threads[0].profile, "");
-    let refused = plugin("refused")
-        .validate_spawn(request)
-        .await
-        .expect_err("refused");
-    assert_eq!(refused.code, "project_not_found");
-}
-
-#[tokio::test]
-async fn plugin_turn_results_decode_without_text() {
-    for (answer, status, text) in [
-        ("turn_not_started", "idle", ""),
-        ("turn_running", "running", ""),
-        ("turn_waiting_input", "waiting_input", ""),
-        ("turn_completed", "idle", "All tests pass."),
-    ] {
-        let turn = plugin(answer)
-            .turn_result(TurnResultRequest::default())
-            .await
-            .expect(answer);
-        assert_eq!(turn.status, status);
-        assert_eq!(turn.text, text);
-        assert_eq!(turn.spoken, None);
-    }
-}
-
 #[tokio::test]
 async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
     let world = new_world();
-    *world.bb.spawn_result.lock().expect("bb") = SpawnResult {
-        thread_id: "thr_1".to_owned(),
-        ..SpawnResult::default()
-    };
     let catalog = Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog"));
-    let group = mcp_gateway::tools::bb::BbActGroup::new(build_deps(catalog, &world));
+    let group = AgentActGroup::new(build_deps(catalog, &world));
     let question = group
         .call(
             "agent_prepare_spawn",
@@ -1459,16 +1247,17 @@ async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
         "Запустить агента в Station Lab: почини тесты. Подтверждаете?"
     );
     assert!(!format!("{question:?}").contains("Правила"));
-    assert!(world.bb.spawns.lock().expect("bb").is_empty());
+    assert!(world.work.starts.lock().expect("work").is_empty());
 
     group
         .call("agent_confirm", serde_json::json!({}))
         .await
         .expect("confirm");
-    let spawns = world.bb.spawns.lock().expect("bb");
-    assert_eq!(spawns.len(), 1);
-    assert_eq!(spawns[0].prompt, "почини тесты\n\nПравила: без деплоя.");
-    assert_eq!(spawns[0].title, "Голос: почини тесты");
+    let starts = world.work.starts.lock().expect("work");
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].text, "почини тесты\n\nПравила: без деплоя.");
+    assert_eq!(starts[0].title.as_deref(), Some("почини тесты"));
+    assert_eq!(starts[0].target.as_deref(), Some("station-lab"));
 }
 
 struct Hanging;

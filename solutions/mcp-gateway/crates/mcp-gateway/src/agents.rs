@@ -4,15 +4,45 @@ use agent_work::{
     AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkAnswer, WorkCall,
     WorkError, WorkFuture, WorkList, WorkResult, WorkStatus,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::assistants::Upstream;
-use crate::bb::{PROFILE_PERSONAL, SPEECH_UNAVAILABLE, StatusResult, Thread};
+
+pub const SPEECH_UNAVAILABLE: &str = "Сервер агентов недоступен.";
+pub const SPEECH_NOT_READY: &str = "Сервер агентов не настроен.";
 
 pub const CALL_PATH: &str = "/api/agents/call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(75);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTIVE: [&str; 3] = ["starting", "running", "waiting_input"];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    #[serde(default, alias = "threadId", deserialize_with = "text_or_null")]
+    pub id: String,
+    #[serde(default, deserialize_with = "text_or_null")]
+    pub title: String,
+    #[serde(default, deserialize_with = "text_or_null")]
+    pub project: String,
+    #[serde(default, deserialize_with = "text_or_null")]
+    pub status: String,
+    #[serde(default)]
+    pub runtime_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Listed {
+    #[serde(default)]
+    threads: Vec<Thread>,
+}
+
+fn text_or_null<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 pub struct AssistantWork {
     http: reqwest::Client,
@@ -135,19 +165,13 @@ impl WorkList for AssistantWork {
 
 pub async fn threads(work: &dyn WorkList, query: ListWork) -> Result<Vec<Thread>, WorkError> {
     let listed = work.list(query).await?;
-    let listed: StatusResult = serde_json::from_value(listed).map_err(|_| unexpected())?;
-    let threads = listed.threads.into_iter().map(|mut thread| {
-        if thread.profile.is_empty() {
-            PROFILE_PERSONAL.clone_into(&mut thread.profile);
-        }
+    let mut listed: Listed = serde_json::from_value(listed).map_err(|_| unexpected())?;
+    for thread in &mut listed.threads {
         if thread.title.is_empty() {
             thread.title.clone_from(&thread.project);
         }
-        thread
-    });
-    Ok(threads
-        .filter(|thread| thread.profile == PROFILE_PERSONAL)
-        .collect())
+    }
+    Ok(listed.threads)
 }
 
 #[must_use]

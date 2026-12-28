@@ -656,14 +656,13 @@ mod tests {
             status_timeout: Duration::from_secs(1),
             report_timeout: Duration::from_secs(1),
             log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(1024)),
-            bb: None,
-            bb_targets: None,
-            bb_pending: Arc::new(KeyedStore::new(
+            agent_names: None,
+            pending_spawn: Arc::new(KeyedStore::new(
                 Duration::from_secs(90),
                 Arc::new(FixedClock),
             )),
-            bb_mode: Arc::new(AgentMode::new()),
-            assistant_work: None,
+            agent_mode: Arc::new(AgentMode::new()),
+            agent_work: None,
             currency: None,
         })
     }

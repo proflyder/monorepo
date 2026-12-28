@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_host::config::Backend;
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
 use agent_host::runner::BoxFuture;
@@ -1080,101 +1079,113 @@ fn open_draft_offers_reply_buttons_without_propose() {
     );
 }
 
-const BB_BLOCK: &str = "bb:
+const AGENTS_BLOCK: &str = "agents:
   listen: 127.0.0.1:0
-  address_env: UNUSED_BB_ADDRESS
-  key_file: /dev/null
-  known_hosts_file: /dev/null
+  hub_state_dir: hub
+  target: lab
   locked: true
-  thread_url: https://bb.example.org/t/{id}
-  worker_compaction: { context_percent: 80 }
-  defaults:
-    project: ws-project
-    machine: work-mac
 ";
 
 #[derive(Default)]
-struct WorkerBridge {
-    requests: Mutex<Vec<Value>>,
-    offline: bool,
-    result: Mutex<Value>,
-    threads: Mutex<Value>,
+struct FakeNode {
+    starts: Mutex<Vec<StartWork>>,
+    sends: Mutex<Vec<SendWork>>,
+    stops: Mutex<Vec<String>>,
+    follows: Mutex<Vec<i64>>,
+    refusal: Mutex<Option<&'static str>>,
+    result: Mutex<Option<WorkResult>>,
 }
 
-impl WorkerBridge {
-    fn new(offline: bool) -> Arc<Self> {
-        Arc::new(Self {
-            offline,
-            result: Mutex::new(json!({ "status": "running" })),
-            ..Self::default()
-        })
+impl FakeNode {
+    fn refuse(&self, code: Option<&'static str>) {
+        *self.refusal.lock().unwrap() = code;
     }
 
-    fn set_result(&self, result: Value) {
-        *self.result.lock().unwrap() = result;
+    fn answer(&self, state: WorkState, turn: i64, text: &str, truncated: bool) {
+        *self.result.lock().unwrap() = Some(WorkResult {
+            state,
+            cursor: (turn > 0).then_some(turn),
+            spoken: None,
+            text: text.to_owned(),
+            detail: json!({ "truncated": truncated }),
+        });
     }
 
-    fn calls(&self, method: &str) -> Vec<Value> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|row| row["method"] == method)
-            .map(|row| row["params"].clone())
-            .collect()
+    fn started(&self) -> Vec<StartWork> {
+        self.starts.lock().unwrap().clone()
     }
 
-    fn spawns(&self) -> Vec<Value> {
-        self.calls("spawn")
-    }
-}
-
-impl agent_host::bb_tools::Bridge for WorkerBridge {
-    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
-        self.requests.lock().unwrap().push(request.clone());
+    fn give<T: Send + 'static>(&self, answer: T) -> WorkFuture<'_, T> {
+        let refusal = *self.refusal.lock().unwrap();
         Box::pin(async move {
-            let ok = |result: Value| json!({ "ok": true, "result": result });
-            Ok(match request["method"].as_str().unwrap_or_default() {
-                "spawn" if self.offline => {
-                    json!({ "ok": false, "code": "machine_offline", "speech": "offline" })
-                }
-                "spawn" => ok(json!({ "threadId": "thr_w1" })),
-                "turn_result" => {
-                    let result = self.result.lock().unwrap().clone();
-                    if result["gone"] == true {
-                        json!({ "ok": false, "code": "thread_not_found", "speech": "gone" })
-                    } else {
-                        ok(result)
-                    }
-                }
-                "send" => ok(json!({ "afterSeq": 40 })),
-                "status" => ok(json!({ "threads": self.threads.lock().unwrap().clone() })),
-                "stop" => ok(json!({ "stopped": true, "children": ["thr_c1"] })),
-                "compact" => ok(json!({ "compacted": false })),
-                _ => ok(json!({ "projects": [{
-                    "projectId": "proj_1", "name": "ws-project", "profile": "work",
-                    "providers": [{ "providerId": "provider-a", "models": [
-                        { "model": "model-x", "defaultReasoningLevel": "medium", "reasoningLevels": ["low", "medium"] }
-                    ]}]
-                }]})),
+            refusal.map_or(Ok(answer), |code| {
+                Err(WorkError::new(code, format!("refused: {code}")))
             })
         })
     }
 }
 
-fn worker_harness(offline: bool) -> (Harness, Arc<WorkerBridge>) {
-    let harness = Harness::start_with(BB_BLOCK);
-    let bridge = WorkerBridge::new(offline);
-    let bb = harness.host.config.bb.clone().unwrap();
-    assert!(bb.locked);
-    let threads = agent_host::bb_tools::BbTools::with_lock(
-        Arc::clone(&bridge) as Arc<dyn agent_host::bb_tools::Bridge>,
-        bb.defaults,
-        bb.locked,
-    );
-    let tools = agent_host::agents::Agents::new(threads, "t".to_owned());
+impl AgentWork for FakeNode {
+    fn targets(&self) -> WorkFuture<'_, Vec<agent_work::Target>> {
+        self.give(Vec::new())
+    }
+
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        self.starts.lock().unwrap().push(request);
+        self.give(Started {
+            id: "task-1".to_owned(),
+            repeated: false,
+            detail: json!({}),
+        })
+    }
+
+    fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
+        self.give(WorkStatus {
+            state: WorkState::Running,
+            detail: json!({}),
+        })
+    }
+
+    fn result<'a>(&'a self, _: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
+        self.follows.lock().unwrap().push(after);
+        let result = self.result.lock().unwrap().clone();
+        self.give(result.unwrap_or(WorkResult {
+            state: WorkState::Running,
+            cursor: None,
+            spoken: None,
+            text: String::new(),
+            detail: json!({}),
+        }))
+    }
+
+    fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
+        self.sends.lock().unwrap().push(request);
+        self.give(Sent {
+            cursor: 1,
+            detail: json!({}),
+        })
+    }
+
+    fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
+        self.stops.lock().unwrap().push(id.to_owned());
+        self.give(json!({}))
+    }
+}
+
+impl WorkList for FakeNode {
+    fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
+        self.give(json!({ "threads": [] }))
+    }
+}
+
+fn worker_harness() -> (Harness, Arc<FakeNode>) {
+    let harness = Harness::start_with(AGENTS_BLOCK);
+    let node = Arc::new(FakeNode::default());
+    let settings = harness.host.config.agents.clone().unwrap();
+    let hub = Arc::clone(&node) as Arc<dyn WorkList>;
+    let tools = agent_host::agents::Agents::new(Some(hub), &settings, "t".to_owned());
     let _first = harness.host.agents.set(Arc::new(tools));
-    (harness, bridge)
+    (harness, node)
 }
 
 fn card_ids(chat: &Chat, message: &str) -> Vec<String> {
@@ -1254,8 +1265,8 @@ async fn started_worker(harness: &Harness) -> String {
 }
 
 #[tokio::test]
-async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_a_comment() {
-    let (harness, bridge) = worker_harness(false);
+async fn the_worker_button_offers_two_choices_and_starts_one_worker_with_a_comment() {
+    let (harness, node) = worker_harness();
     let message = shown_worker_track(&harness).await;
     assert!(has(
         &card_ids(&harness.chat, &message),
@@ -1297,7 +1308,7 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
         .await
         .unwrap();
     assert!(matches!(asked.pressed, Some(Pressed::Edit)));
-    assert!(bridge.spawns().is_empty());
+    assert!(node.started().is_empty());
 
     let prompts = harness.runner.prompts().len();
     let started = actions
@@ -1314,10 +1325,7 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
     else {
         panic!("no notice");
     };
-    assert!(
-        notice.contains("https://bb.example.org/t/thr_w1"),
-        "{notice}"
-    );
+    assert!(notice.contains("task-1 (T3 Code)"), "{notice}");
     assert_eq!(
         card_note(&harness.chat, &message).as_deref(),
         Some(notice.as_str())
@@ -1327,19 +1335,16 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
     assert!(!has(&ids, tracks::WORKER_ACTION));
     assert!(!has(&ids, tracks::WORKER_START_ACTION));
 
-    let spawns = bridge.spawns();
-    assert_eq!(spawns.len(), 1);
-    let spawn = &spawns[0];
-    assert_eq!(spawn["title"], "Release blocker · Start from the logs");
-    assert_eq!(spawn["machine"], "work-mac");
-    assert_eq!(spawn["providerId"], "provider-a");
-    assert!(
-        spawn["idempotencyKey"]
-            .as_str()
-            .unwrap()
-            .starts_with("track-worker-")
+    let starts = node.started();
+    assert_eq!(starts.len(), 1);
+    let start = &starts[0];
+    assert_eq!(
+        start.title.as_deref(),
+        Some("Release blocker · Start from the logs")
     );
-    let prompt = spawn["prompt"].as_str().unwrap();
+    assert_eq!(start.target.as_deref(), Some("lab"));
+    assert!(start.idempotency_key.starts_with("track-worker-"));
+    let prompt = &start.text;
     for part in [
         "AGENTS.md",
         "Title: Release blocker",
@@ -1351,9 +1356,8 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
         "Owner comment:\nStart from the logs",
         "TRACK-ASK:",
         "TRACK-REVIEW:",
-        "bb thread spawn --parent-self --lifecycle-owner-thread \"$BB_THREAD_ID\" --project proj_1 --machine work-mac --provider provider-a --model model-x --reasoning-level low",
-        "never start other threads",
-        "bb thread delete <child id> --yes",
+        "start every answer",
+        "do not start other agent threads",
     ] {
         assert!(prompt.contains(part), "{part} missing in {prompt}");
     }
@@ -1362,7 +1366,7 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
         only_track(&harness)
             .history
             .iter()
-            .any(|note| note.text.contains("thr_w1"))
+            .any(|note| note.text.contains("task-1"))
     );
 
     let again = actions
@@ -1377,19 +1381,17 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
     );
     let track = only_track(&harness);
     assert_eq!(harness.tracks.store.offer_worker(&track.id).unwrap(), None);
-    assert_eq!(bridge.spawns().len(), 1);
+    assert_eq!(node.started().len(), 1);
 }
 
 #[tokio::test]
-async fn an_unreachable_machine_shows_a_notice_and_keeps_the_worker_button() {
-    let (harness, bridge) = worker_harness(true);
+async fn a_refused_launch_shows_a_notice_and_keeps_the_worker_button() {
+    let (harness, node) = worker_harness();
+    node.refuse(Some("no_grant"));
     let message = started_worker(&harness).await;
     let note = card_note(&harness.chat, &message).unwrap();
-    assert!(
-        note.contains(agent_host::bb_tools::MACHINE_UNAVAILABLE),
-        "{note}"
-    );
-    assert_eq!(bridge.spawns().len(), 1);
+    assert!(note.contains("refused: no_grant"), "{note}");
+    assert_eq!(node.started().len(), 1);
     assert!(has(
         &card_ids(&harness.chat, &message),
         tracks::WORKER_ACTION
@@ -1408,178 +1410,13 @@ async fn an_unreachable_machine_shows_a_notice_and_keeps_the_worker_button() {
 }
 
 #[tokio::test]
-async fn without_a_bb_block_the_card_has_no_worker_button() {
+async fn without_an_agents_block_the_card_has_no_worker_button() {
     let harness = Harness::start();
     let message = shown_worker_track(&harness).await;
     assert!(!has(
         &card_ids(&harness.chat, &message),
         tracks::WORKER_ACTION
     ));
-}
-
-#[tokio::test]
-async fn a_launch_cut_by_a_restart_is_settled_from_bb() {
-    for known in [true, false] {
-        let (harness, bridge) = worker_harness(false);
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tracks.db");
-        let store = TrackStore::open(&path).unwrap();
-        let track = store
-            .upsert(
-                tracks::Upsert {
-                    title: Some("Release blocker".to_owned()),
-                    ..tracks::Upsert::default()
-                },
-                1,
-            )
-            .unwrap()
-            .track;
-        store.offer_worker(&track.id).unwrap().unwrap();
-        let press = store.claim_worker(&track.id).unwrap().unwrap();
-        drop(store);
-        let tracks = Tracks::with_store(
-            Arc::clone(&harness.host),
-            Arc::clone(&harness.chat),
-            TrackStore::open(&path).unwrap(),
-            TOKEN.to_owned(),
-            Arc::new(|| 1_800_000_000_000),
-        )
-        .unwrap();
-        assert_eq!(tracks.store.offer_worker(&track.id).unwrap(), None);
-        if known {
-            *bridge.threads.lock().unwrap() = json!([
-                { "threadId": "thr_other", "idempotencyKey": "track-worker-other" },
-                { "threadId": "thr_w9", "idempotencyKey": format!("track-worker-{press}") },
-            ]);
-        }
-        assert_eq!(tracks.watch_workers().await, 1);
-        if known {
-            let worker = tracks.store.active_worker(&track.id).unwrap();
-            assert_eq!(worker.thread, "thr_w9");
-        } else {
-            assert!(tracks.store.offer_worker(&track.id).unwrap().is_some());
-        }
-        assert!(bridge.spawns().is_empty());
-        assert_eq!(tracks.watch_workers().await, 0);
-    }
-}
-
-const HUB_BLOCK: &str = "agents:
-  backend: hub
-  hub_state_dir: hub
-  target: lab
-bb:
-  listen: 127.0.0.1:0
-  address_env: UNUSED_BB_ADDRESS
-  key_file: /dev/null
-  known_hosts_file: /dev/null
-  locked: true
-  worker_compaction: { context_percent: 80 }
-";
-
-#[derive(Default)]
-struct FakeNode {
-    starts: Mutex<Vec<StartWork>>,
-    sends: Mutex<Vec<SendWork>>,
-    stops: Mutex<Vec<String>>,
-    follows: Mutex<Vec<i64>>,
-    refusal: Mutex<Option<&'static str>>,
-    result: Mutex<Option<WorkResult>>,
-}
-
-impl FakeNode {
-    fn refuse(&self, code: Option<&'static str>) {
-        *self.refusal.lock().unwrap() = code;
-    }
-
-    fn answer(&self, state: WorkState, turn: i64, text: &str, truncated: bool) {
-        *self.result.lock().unwrap() = Some(WorkResult {
-            state,
-            cursor: (turn > 0).then_some(turn),
-            spoken: None,
-            text: text.to_owned(),
-            detail: json!({ "truncated": truncated }),
-        });
-    }
-
-    fn give<T: Send + 'static>(&self, answer: T) -> WorkFuture<'_, T> {
-        let refusal = *self.refusal.lock().unwrap();
-        Box::pin(async move {
-            refusal.map_or(Ok(answer), |code| {
-                Err(WorkError::new(code, format!("refused: {code}")))
-            })
-        })
-    }
-}
-
-impl AgentWork for FakeNode {
-    fn targets(&self) -> WorkFuture<'_, Vec<agent_work::Target>> {
-        self.give(Vec::new())
-    }
-
-    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
-        self.starts.lock().unwrap().push(request);
-        self.give(Started {
-            id: "task-1".to_owned(),
-            repeated: false,
-            detail: json!({}),
-        })
-    }
-
-    fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
-        self.give(WorkStatus {
-            state: WorkState::Running,
-            detail: json!({}),
-        })
-    }
-
-    fn result<'a>(&'a self, _: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
-        self.follows.lock().unwrap().push(after);
-        let result = self.result.lock().unwrap().clone();
-        self.give(result.unwrap_or(WorkResult {
-            state: WorkState::Running,
-            cursor: None,
-            spoken: None,
-            text: String::new(),
-            detail: json!({}),
-        }))
-    }
-
-    fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
-        self.sends.lock().unwrap().push(request);
-        self.give(Sent {
-            cursor: 1,
-            detail: json!({}),
-        })
-    }
-
-    fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
-        self.stops.lock().unwrap().push(id.to_owned());
-        self.give(json!({}))
-    }
-}
-
-impl WorkList for FakeNode {
-    fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
-        self.give(json!({ "threads": [] }))
-    }
-}
-
-fn hub_harness() -> (Harness, Arc<FakeNode>, Arc<WorkerBridge>) {
-    let harness = Harness::start_with(HUB_BLOCK);
-    let node = Arc::new(FakeNode::default());
-    let bridge = WorkerBridge::new(false);
-    let threads = agent_host::bb_tools::BbTools::with_lock(
-        Arc::clone(&bridge) as Arc<dyn agent_host::bb_tools::Bridge>,
-        agent_host::config::BbDefaults::default(),
-        true,
-    );
-    let config = &harness.host.config.agents;
-    let tools = agent_host::agents::Agents::new(threads, "t".to_owned())
-        .with_hub(Some(node.clone()), config.target.clone())
-        .starting_in(config.backend);
-    let _first = harness.host.agents.set(Arc::new(tools));
-    (harness, node, bridge)
 }
 
 async fn press_card(harness: &Harness, card: &str, action: &str, text: Option<&str>) {
@@ -1601,15 +1438,14 @@ fn restarted(harness: &Harness, path: &std::path::Path) -> Arc<Tracks> {
 }
 
 #[tokio::test]
-async fn a_worker_on_the_hub_starts_asks_gets_its_answer_and_stops_without_bb() {
-    let (harness, node, bridge) = hub_harness();
+async fn a_worker_starts_asks_gets_its_answer_and_stops() {
+    let (harness, node) = worker_harness();
     let message = started_worker(&harness).await;
     let starts = node.starts.lock().unwrap().clone();
     assert_eq!(starts.len(), 1);
     assert_eq!(starts[0].target.as_deref(), Some("lab"));
     assert_eq!(starts[0].agent, agent_work::AgentChoice::default());
     assert!(starts[0].idempotency_key.starts_with("track-worker-"));
-    assert!(!starts[0].text.contains("bb"), "{}", starts[0].text);
     assert!(starts[0].text.contains("start every answer"));
     let note = card_note(&harness.chat, &message).unwrap();
     assert!(note.contains("task-1 (T3 Code)"), "{note}");
@@ -1638,11 +1474,10 @@ async fn a_worker_on_the_hub_starts_asks_gets_its_answer_and_stops_without_bb() 
     ));
     press_card(&harness, &card, tracks::WORKER_STOP_ACTION, None).await;
     assert_eq!(*node.stops.lock().unwrap(), ["task-1"]);
-    assert!(bridge.requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn ends_of_a_worker_on_the_hub_are_told_once() {
+async fn ends_of_a_worker_are_told_once() {
     for (state, text, truncated, refusal, words) in [
         (
             WorkState::Other("stopped".into()),
@@ -1667,7 +1502,7 @@ async fn ends_of_a_worker_on_the_hub_are_told_once() {
         ),
         (WorkState::Failed, "", false, None, "ошибка"),
     ] {
-        let (harness, node, _) = hub_harness();
+        let (harness, node) = worker_harness();
         started_worker(&harness).await;
         node.answer(state, 1, text, truncated);
         node.refuse(refusal);
@@ -1684,7 +1519,7 @@ async fn ends_of_a_worker_on_the_hub_are_told_once() {
 
 #[tokio::test]
 async fn a_launch_without_an_answer_is_repeated_with_the_same_key() {
-    let (harness, node, _) = hub_harness();
+    let (harness, node) = worker_harness();
     node.refuse(Some("unavailable"));
     let message = started_worker(&harness).await;
     let note = card_note(&harness.chat, &message).unwrap();
@@ -1702,7 +1537,7 @@ async fn a_launch_without_an_answer_is_repeated_with_the_same_key() {
 
 #[tokio::test]
 async fn a_refused_launch_is_not_repeated() {
-    let (harness, node, _) = hub_harness();
+    let (harness, node) = worker_harness();
     node.refuse(Some("no_grant"));
     let message = started_worker(&harness).await;
     let note = card_note(&harness.chat, &message).unwrap();
@@ -1713,13 +1548,13 @@ async fn a_refused_launch_is_not_repeated() {
 }
 
 #[tokio::test]
-async fn an_interrupted_launch_on_the_hub_is_settled_after_a_restart() {
+async fn an_interrupted_launch_is_settled_after_a_restart() {
     for (sent, refusal, runs) in [
         (true, None, true),
         (true, Some("no_grant"), false),
         (false, None, false),
     ] {
-        let (harness, node, _) = hub_harness();
+        let (harness, node) = worker_harness();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tracks.db");
         let store = TrackStore::open(&path).unwrap();
@@ -1736,9 +1571,9 @@ async fn an_interrupted_launch_on_the_hub_is_settled_after_a_restart() {
             idempotency_key: format!("track-worker-{press}"),
             ..StartWork::default()
         };
-        store
-            .note_launch(&press, Backend::Hub, sent.then_some(&launch))
-            .unwrap();
+        if sent {
+            store.note_launch(&press, &launch).unwrap();
+        }
         drop(store);
         node.refuse(refusal);
         let tracks = restarted(&harness, &path);
@@ -1757,37 +1592,70 @@ async fn an_interrupted_launch_on_the_hub_is_settled_after_a_restart() {
 }
 
 #[tokio::test]
-async fn a_worker_started_in_bb_is_followed_and_stopped_in_bb_after_the_switch() {
-    let (harness, node, bridge) = hub_harness();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tracks.db");
-    let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch(
-        "CREATE TABLE track_workers (
-            press TEXT PRIMARY KEY, track TEXT NOT NULL, state TEXT NOT NULL, thread TEXT,
-            cursor INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0
-        );
-        INSERT INTO track_workers VALUES ('p1', 't1', 'running', 'thr_w1', 3, 3);",
-    )
-    .unwrap();
-    drop(old);
-    let tracks = restarted(&harness, &path);
-    let wanted = tracks::Upsert {
-        title: Some("Release blocker".to_owned()),
-        ..tracks::Upsert::default()
-    };
-    let track = tracks.store.upsert(wanted, 1).unwrap().track;
-    assert_eq!(track.id, "t1");
-    assert_eq!(
-        tracks.store.active_worker("t1").unwrap().backend,
-        Backend::Bb
-    );
-    bridge.set_result(json!({ "status": "idle", "completedSeq": 9, "tail": "TRACK-ASK: Which?" }));
-    assert_eq!(tracks.watch_workers().await, 1);
-    assert_eq!(bridge.calls("turn_result")[0]["afterSeq"], 3);
-    let next = tracks.store.get("t1").unwrap().next_step;
-    assert_eq!(next, "Which?");
-    assert!(node.follows.lock().unwrap().is_empty());
+async fn workers_of_another_backend_end_at_the_start_and_can_be_replaced() {
+    for with_columns in [true, false] {
+        let (harness, node) = worker_harness();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracks.db");
+        let store = TrackStore::open(&path).unwrap();
+        let ids = ["Release blocker", "Budget"].map(|title| {
+            let wanted = tracks::Upsert {
+                title: Some(title.to_owned()),
+                ..tracks::Upsert::default()
+            };
+            store.upsert(wanted, 1).unwrap().track.id
+        });
+        drop(store);
+        let old = rusqlite::Connection::open(&path).unwrap();
+        if !with_columns {
+            old.execute_batch(
+                "ALTER TABLE track_workers DROP COLUMN backend;
+                 ALTER TABLE track_workers DROP COLUMN launch;",
+            )
+            .unwrap();
+        }
+        let insert =
+            "INSERT INTO track_workers (press, track, state, thread) VALUES (?1, ?2, ?3, ?4)";
+        for (press, track, state, thread) in [
+            ("p1", &ids[0], "asking", Some("thr_w1")),
+            ("p2", &ids[1], "starting", None),
+        ] {
+            old.execute(insert, rusqlite::params![press, track, state, thread])
+                .unwrap();
+        }
+        if with_columns {
+            old.execute("UPDATE track_workers SET backend = 'previous'", [])
+                .unwrap();
+        }
+        drop(old);
+        for _ in 0..2 {
+            let tracks = restarted(&harness, &path);
+            assert_eq!(tracks.watch_workers().await, 0);
+            for id in &ids {
+                let track = tracks.store.get(id).unwrap();
+                assert!(tracks.store.active_worker(id).is_none());
+                assert_eq!(track.status, TrackStatus::WaitingMe);
+                assert!(
+                    track
+                        .next_step
+                        .contains(tracks::text::WORKER_FOREIGN_REASON)
+                );
+                assert_eq!(track.history.len(), 1, "the end is told once");
+                let actions = tracks.worker_actions(&track);
+                assert_eq!(actions[0].0, tracks::WORKER_ACTION);
+            }
+        }
+        assert!(node.follows.lock().unwrap().is_empty());
+        assert!(node.started().is_empty());
+        let store = TrackStore::open(&path).unwrap();
+        store.offer_worker(&ids[0]).unwrap().unwrap();
+        let press = store.claim_worker(&ids[0]).unwrap().unwrap();
+        store.finish_worker(&press, Some("task-1")).unwrap();
+        drop(store);
+        let tracks = restarted(&harness, &path);
+        let worker = tracks.store.active_worker(&ids[0]).unwrap();
+        assert_eq!(worker.thread, "task-1");
+    }
 }
 
 #[tokio::test]
@@ -1808,8 +1676,8 @@ async fn a_second_sync_is_refused_and_a_cancelled_one_frees_the_slot() {
 }
 
 #[tokio::test]
-async fn a_running_worker_shows_its_link_and_compacts_when_idle() {
-    let (harness, bridge) = worker_harness(false);
+async fn a_running_worker_shows_its_thread() {
+    let (harness, _node) = worker_harness();
     started_worker(&harness).await;
     harness.tracks.show(&only_track(&harness), None).await;
     let card = latest_card(&harness.chat);
@@ -1819,26 +1687,18 @@ async fn a_running_worker_shows_its_link_and_compacts_when_idle() {
             .starts_with("Воркер работает:")
     );
     assert_eq!(harness.tracks.watch_workers().await, 0);
-    assert!(
-        bridge.calls("compact").is_empty(),
-        "a busy worker is not compacted"
-    );
-    bridge.set_result(json!({ "status": "idle", "completedSeq": null }));
-    harness.tracks.watch_workers().await;
-    let compact = bridge.calls("compact");
-    assert_eq!(compact.len(), 1);
-    assert_eq!(compact[0]["threadId"], "thr_w1");
-    assert_eq!(compact[0]["atContextPercent"], 80);
 }
 
 #[tokio::test]
 async fn a_worker_question_reaches_the_card_and_the_answer_goes_back() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({
-        "status": "idle", "completedSeq": 12,
-        "tail": "Looked at the logs.\nTRACK-ASK: Revert or patch forward?\n\u{1F50A} Нужен ответ?",
-    }));
+    node.answer(
+        WorkState::Finished,
+        12,
+        "Looked at the logs.\nTRACK-ASK: Revert or patch forward?\n\u{1F50A} Нужен ответ?",
+        false,
+    );
     assert_eq!(harness.tracks.watch_workers().await, 1);
     let track = only_track(&harness);
     assert_eq!(track.status, TrackStatus::WaitingMe);
@@ -1874,30 +1734,27 @@ async fn a_worker_question_reaches_the_card_and_the_answer_goes_back() {
         )
         .await
         .unwrap();
-    let sent = bridge.calls("send");
+    let sent = node.sends.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["threadId"], "thr_w1");
-    assert_eq!(sent[0]["text"], "Patch forward");
+    assert_eq!(sent[0].id, "task-1");
+    assert_eq!(sent[0].text, "Patch forward");
     let track = only_track(&harness);
     assert_eq!(track.status, TrackStatus::InProgress);
     let ids = card_ids(&harness.chat, &card);
     assert!(!has(&ids, tracks::WORKER_ANSWER_ACTION));
     assert!(has(&ids, tracks::WORKER_STOP_ACTION));
 
-    bridge.set_result(json!({ "status": "running" }));
+    node.answer(WorkState::Running, 0, "", false);
     harness.tracks.watch_workers().await;
-    let cursor = bridge.calls("turn_result").last().unwrap()["afterSeq"].clone();
-    assert_eq!(cursor, 40);
+    assert_eq!(node.follows.lock().unwrap().last(), Some(&12));
 }
 
 #[tokio::test]
 async fn a_finished_worker_asks_for_review_and_frees_the_track() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({
-        "status": "idle", "completedSeq": 30,
-        "tail": "TRACK-REVIEW: PR ready https://git.example.org/pr/9",
-    }));
+    let report = "TRACK-REVIEW: PR ready https://git.example.org/pr/9";
+    node.answer(WorkState::Finished, 30, report, false);
     harness.tracks.watch_workers().await;
     let track = only_track(&harness);
     assert_eq!(track.status, TrackStatus::WaitingMe);
@@ -1906,10 +1763,10 @@ async fn a_finished_worker_asks_for_review_and_frees_the_track() {
     let card = latest_card(&harness.chat);
     assert!(has(&card_ids(&harness.chat, &card), tracks::WORKER_ACTION));
     assert_eq!(card_note(&harness.chat, &card), None);
-    let turns = bridge.calls("turn_result").len();
+    let turns = node.follows.lock().unwrap().len();
     harness.tracks.watch_workers().await;
     assert_eq!(
-        bridge.calls("turn_result").len(),
+        node.follows.lock().unwrap().len(),
         turns,
         "a finished worker is not watched"
     );
@@ -1917,9 +1774,9 @@ async fn a_finished_worker_asks_for_review_and_frees_the_track() {
 
 #[tokio::test]
 async fn a_done_worker_proposes_closing() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({ "status": "idle", "completedSeq": 5, "tail": "TRACK-DONE: merged" }));
+    node.answer(WorkState::Finished, 5, "TRACK-DONE: merged", false);
     harness.tracks.watch_workers().await;
     let track = only_track(&harness);
     assert_eq!(
@@ -1930,9 +1787,9 @@ async fn a_done_worker_proposes_closing() {
 
 #[tokio::test]
 async fn a_worker_that_ends_without_an_answer_is_finished() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({ "status": "idle", "completedSeq": 5, "tail": "" }));
+    node.answer(WorkState::Finished, 5, "", false);
     assert_eq!(harness.tracks.watch_workers().await, 1);
     let track = only_track(&harness);
     assert_eq!(track.status, TrackStatus::WaitingMe);
@@ -1942,7 +1799,7 @@ async fn a_worker_that_ends_without_an_answer_is_finished() {
 
 #[tokio::test]
 async fn a_closed_track_stays_closed_and_offers_to_stop_its_worker() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     let message = started_worker(&harness).await;
     let track = only_track(&harness).id;
     let actions =
@@ -1957,9 +1814,12 @@ async fn a_closed_track_stays_closed_and_offers_to_stop_its_worker() {
         [tracks::WORKER_STOP_ACTION]
     );
 
-    bridge.set_result(json!({
-        "status": "idle", "completedSeq": 12, "tail": "TRACK-ASK: Revert or patch?",
-    }));
+    node.answer(
+        WorkState::Finished,
+        12,
+        "TRACK-ASK: Revert or patch?",
+        false,
+    );
     harness.tracks.watch_workers().await;
     let (status, note) = status_of(&harness, &track);
     assert_eq!(status, TrackStatus::Done);
@@ -1973,31 +1833,31 @@ async fn a_closed_track_stays_closed_and_offers_to_stop_its_worker() {
         .press(target(), tracks::WORKER_STOP_ACTION, None)
         .await
         .unwrap();
-    assert_eq!(bridge.calls("stop").len(), 1);
+    assert_eq!(node.stops.lock().unwrap().len(), 1);
     assert!(card_ids(&harness.chat, &message).is_empty());
     assert!(harness.tracks.store.active_worker(&track).is_none());
 }
 
 #[tokio::test]
 async fn worker_failures_waits_and_deletions_update_the_track() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({ "status": "waiting_input" }));
+    node.answer(WorkState::WaitsForOwner, 0, "", false);
     harness.tracks.watch_workers().await;
     assert_eq!(
         only_track(&harness).next_step,
-        "Открыть тред воркера в bb и ответить ему"
+        tracks::text::WORKER_BLOCKED_NEXT
     );
-    bridge.set_result(json!({ "status": "failed", "speech": "Ход прерван." }));
+    node.answer(WorkState::Failed, 1, "Ход прерван.", false);
     harness.tracks.watch_workers().await;
     let track = only_track(&harness);
     assert_eq!(track.status, TrackStatus::WaitingMe);
     assert_eq!(track.next_step, "Воркер: ошибка: Ход прерван.");
     assert!(harness.tracks.store.active_worker(&track.id).is_none());
 
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     started_worker(&harness).await;
-    bridge.set_result(json!({ "gone": true }));
+    node.refuse(Some("task_unknown"));
     harness.tracks.watch_workers().await;
     let track = only_track(&harness);
     assert!(
@@ -2010,8 +1870,8 @@ async fn worker_failures_waits_and_deletions_update_the_track() {
 }
 
 #[tokio::test]
-async fn stop_stops_the_worker_tree_and_brings_the_button_back() {
-    let (harness, bridge) = worker_harness(false);
+async fn stop_stops_the_worker_and_brings_the_button_back() {
+    let (harness, node) = worker_harness();
     let message = started_worker(&harness).await;
     let actions =
         agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
@@ -2027,20 +1887,18 @@ async fn stop_stops_the_worker_tree_and_brings_the_button_back() {
         stopped.pressed,
         Some(Pressed::Swap { note: Some(_), .. })
     ));
-    let stop = bridge.calls("stop");
-    assert_eq!(stop.len(), 1);
-    assert_eq!(stop[0]["children"], true);
+    assert_eq!(*node.stops.lock().unwrap(), ["task-1"]);
     assert!(has(
         &card_ids(&harness.chat, &message),
         tracks::WORKER_ACTION
     ));
     assert!(harness.tracks.watch_workers().await == 0);
-    assert!(bridge.calls("turn_result").is_empty());
+    assert!(node.follows.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn telegram_worker_start_comment_and_answer_flow() {
-    let (harness, bridge) = worker_harness(false);
+    let (harness, node) = worker_harness();
     let api = Arc::new(FakeApi::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2099,11 +1957,11 @@ async fn telegram_worker_start_comment_and_answer_flow() {
     eventually(|| sent("Воркер запущен") == 1).await;
     eventually(|| keyboard_has(tracks::WORKER_STOP_ACTION)).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(bridge.spawns().len(), 1);
+    assert_eq!(node.started().len(), 1);
 
     api.push(press("w4", card, "watch:track-worker-stop"));
     eventually(|| keyboard_has(tracks::WORKER_ACTION)).await;
-    assert_eq!(bridge.calls("stop").len(), 1);
+    assert_eq!(node.stops.lock().unwrap().len(), 1);
 
     api.push(press("w5", card, "watch:track-worker"));
     eventually(|| keyboard_has(tracks::WORKER_COMMENT_ACTION)).await;
@@ -2113,17 +1971,14 @@ async fn telegram_worker_start_comment_and_answer_flow() {
     let prompts = harness.runner.prompts().len();
     api.push(message(600, "Ping the owner of the build", Some(prompt)));
     eventually(|| sent("Воркер запущен") == 2).await;
-    assert_eq!(bridge.spawns().len(), 2);
+    assert_eq!(node.started().len(), 2);
     assert!(
-        bridge.spawns()[1]["prompt"]
-            .as_str()
-            .unwrap()
+        node.started()[1]
+            .text
             .contains("Ping the owner of the build")
     );
 
-    bridge.set_result(
-        json!({ "status": "idle", "completedSeq": 3, "tail": "TRACK-ASK: Which CI job?" }),
-    );
+    node.answer(WorkState::Finished, 3, "TRACK-ASK: Which CI job?", false);
     harness.tracks.watch_workers().await;
     let asked = *api.next_message.lock().unwrap();
     let posted = api.calls("sendMessage").last().cloned().unwrap();
@@ -2132,8 +1987,8 @@ async fn telegram_worker_start_comment_and_answer_flow() {
     eventually(|| sent(tracks::text::WORKER_ANSWER_PROMPT_TEXT) == 1).await;
     let answer_prompt = *api.next_message.lock().unwrap();
     api.push(message(601, "The nightly one", Some(answer_prompt)));
-    eventually(|| bridge.calls("send").len() == 1).await;
-    assert_eq!(bridge.calls("send")[0]["text"], "The nightly one");
+    eventually(|| node.sends.lock().unwrap().len() == 1).await;
+    assert_eq!(node.sends.lock().unwrap()[0].text, "The nightly one");
     eventually(|| sent(tracks::text::WORKER_ANSWERED_TEXT) == 1).await;
     assert_eq!(harness.runner.prompts().len(), prompts, "no model turn");
     stop.cancel();
@@ -2145,18 +2000,12 @@ fn worker_prompt_appends_the_instance_extension_last() {
         title: "Sample".into(),
         ..Default::default()
     };
-    let plain = tracks::worker_prompt(&track, Some("note"), Backend::Bb, None, None);
+    let plain = tracks::worker_prompt(&track, Some("note"), None);
     assert_eq!(
-        tracks::worker_prompt(&track, Some("note"), Backend::Bb, None, Some("  ")),
+        tracks::worker_prompt(&track, Some("note"), Some("  ")),
         plain
     );
-    let extended = tracks::worker_prompt(
-        &track,
-        Some("note"),
-        Backend::Bb,
-        None,
-        Some(" Extra rule. "),
-    );
+    let extended = tracks::worker_prompt(&track, Some("note"), Some(" Extra rule. "));
     assert_eq!(extended, format!("{plain}\n\nExtra rule."));
 }
 

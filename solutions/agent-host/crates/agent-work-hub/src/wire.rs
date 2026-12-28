@@ -178,7 +178,7 @@ fn view(task: &TaskStatus) -> Result<(WorkState, Value), Failure> {
     let mut detail = json!({
         "threadId": task.task_id,
         "project": task.alias,
-        "status": state.as_bb(),
+        "status": state.as_str(),
         "turn": task.turn,
         "updatedAt": task.updated_at_unix_ms,
     });

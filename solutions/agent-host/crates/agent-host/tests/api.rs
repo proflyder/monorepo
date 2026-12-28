@@ -4,11 +4,9 @@ use std::time::Duration;
 
 use agent_host::agents::Agents;
 use agent_host::api::{ApiState, router};
-use agent_host::bb_tools::{BbTools, Bridge};
-use agent_host::config::{Backend, BbDefaults};
+use agent_host::config::AgentsConfig;
 use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
-use agent_host::runner::BoxFuture;
 use agent_host::store::Store;
 use agent_host::{InstanceConfig, Runner};
 use agent_work::{
@@ -785,14 +783,6 @@ impl WorkList for OneTask {
     }
 }
 
-struct NoBridge;
-
-impl Bridge for NoBridge {
-    fn call(&self, _: Value) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async { panic!("bb is not asked while the hub is chosen") })
-    }
-}
-
 async fn gateway_client(key: &str, agents: bool) -> AssistantWork {
     let _already_installed = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(config());
@@ -800,11 +790,18 @@ async fn gateway_client(key: &str, agents: bool) -> AssistantWork {
     let api = config.api.clone().expect("api");
     let host = Host::new(config, FakeRunner::new(), Arc::clone(&store));
     if agents {
-        let threads = BbTools::new(Arc::new(NoBridge), BbDefaults::default());
-        let tools = Agents::new(threads, "token".to_owned())
-            .with_hub(Some(Arc::new(OneTask)), None)
-            .starting_in(Backend::Hub)
-            .with_titles(store);
+        let settings = AgentsConfig {
+            listen: "127.0.0.1:0".to_owned(),
+            hub_state_dir: "hub".into(),
+            relay: None,
+            target: None,
+            locked: false,
+            names_file: None,
+            prompt_rules: None,
+            monitor_interval_s: 60,
+        };
+        let tools =
+            Agents::new(Some(Arc::new(OneTask)), &settings, "token".to_owned()).with_titles(store);
         let _first = host.agents.set(Arc::new(tools));
     }
     let state = ApiState::new(host, api, KEY.to_owned());

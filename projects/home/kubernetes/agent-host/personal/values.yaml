@@ -9,7 +9,7 @@ configItems:
   - {key: prompt-app.md, path: prompts/app.md}
   - {key: skill-report.md, path: skills/report/SKILL.md}
   - {key: skill-alert.md, path: skills/alert/SKILL.md}
-  - {key: bb-targets.yaml, path: bb-targets.yaml}
+  - {key: agent-names.yaml, path: agent-names.yaml}
 secretEnv:
   - {name: TELEGRAM_BOT_TOKEN, secret: agent-host-telegram, key: TELEGRAM_BOT_TOKEN}
   - {name: TELEGRAM_OWNER_ID, secret: agent-host-telegram, key: TELEGRAM_OWNER_ID}
@@ -17,10 +17,6 @@ secretEnv:
   - {name: HOME_MCP_TOKEN, secret: agent-host-mcp, key: HOME_MCP_TOKEN}
   - {name: MUSIC_MCP_TOKEN, secret: agent-host-mcp, key: MUSIC_MCP_TOKEN}
   - {name: INFRA_MCP_TOKEN, secret: agent-host-mcp, key: INFRA_MCP_TOKEN}
-env:
-  - {name: BB_SSH_ADDR, value: "${BB_CT_IP}:22"}
-secretVolumes:
-  - {name: bb-ssh, secret: agent-host-bb-ssh, mountPath: /run/secrets/agent-host/bb-ssh}
 networkPolicy:
   apiClients:
     - namespaceSelector:
@@ -32,11 +28,6 @@ networkPolicy:
     - ipBlock:
         cidr: ${NODE_LAN_IP}/32
   extraEgress:
-    - to:
-        - ipBlock:
-            cidr: ${BB_CT_IP}/32
-      ports:
-        - {protocol: TCP, port: 22}
     - to:
         - ipBlock:
             cidr: ${NODE_LAN_IP}/32

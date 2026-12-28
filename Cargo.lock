@@ -110,13 +110,12 @@ dependencies = [
 name = "agent-host"
 version = "0.1.0"
 dependencies = [
+ "agent-names",
  "agent-work",
  "agent-work-hub",
  "anyhow",
  "axum",
- "bb-targets",
  "clap",
- "forced-ssh",
  "futures",
  "home-chat",
  "home-secret",
@@ -169,6 +168,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+]
+
+[[package]]
+name = "agent-names"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde-saphyr",
 ]
 
 [[package]]
@@ -527,14 +534,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba62675e8242a4c4e806d12f11d136e626e6c8361d6b829310732241652a178a"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "bb-targets"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde-saphyr",
 ]
 
 [[package]]
@@ -3742,12 +3741,11 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mcp-gateway"
 version = "0.1.0"
 dependencies = [
+ "agent-names",
  "agent-work",
  "anyhow",
  "axum",
  "base64 0.23.1",
- "bb-targets",
- "forced-ssh",
  "futures",
  "home-app-auth",
  "home-chat",
@@ -3770,7 +3768,6 @@ dependencies = [
  "reqwest",
  "rmcp",
  "rusqlite",
- "russh",
  "rustls",
  "serde",
  "serde-saphyr",

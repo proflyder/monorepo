@@ -40,7 +40,7 @@ spec:
         app.kubernetes.io/name: mcp-gateway
       annotations:
         # Content-addressed: identical rendered content keeps the pod template.
-        proflyder.dev/rollout: 764bf6a21df0
+        proflyder.dev/rollout: dd096c3037da
     spec:
       enableServiceLinks: false
       serviceAccountName: mcp-gateway
@@ -58,7 +58,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: MCP_GROUPS
-              value: infra.read,infra.fix,infra.report,bb.read,bb.act
+              value: infra.read,infra.fix,infra.report,agents.read,agents.act
             - name: MCP_HTTP_ADDR
               value: ":8080"
             # Human-facing clock times in report/alert texts. IANA zone; the
@@ -89,20 +89,8 @@ spec:
               value: /run/secrets/mcp-gateway-telegram/token
             - name: TELEGRAM_CHAT_ID_FILE
               value: /run/secrets/mcp-gateway-telegram/chat_id
-            # bb home-dispatcher: one SSH session per call through the
-            # forced-command bridge. The gateway owns only the restricted key
-            # and the pinned host key; the plugin token and HMAC secret stay on
-            # the bb host.
-            - name: MCP_BB_SSH_ADDR
-              value: "192.0.2.30:22"
-            - name: MCP_BB_SSH_USER
-              value: bb
-            - name: MCP_BB_SSH_KEY_FILE
-              value: /run/secrets/mcp-gateway-bb-ssh/id_ed25519
-            - name: MCP_BB_KNOWN_HOSTS_FILE
-              value: /run/secrets/mcp-gateway-bb-ssh/known_hosts
-            - name: MCP_BB_TARGETS_FILE
-              value: /etc/mcp-gateway/bb-targets.yaml
+            - name: MCP_AGENT_NAMES_FILE
+              value: /etc/mcp-gateway/agent-names.yaml
             # Voice entry point: a separate bearer token, never the MCP token.
             - name: MCP_VOICE_TOKEN_FILE
               value: /run/secrets/mcp-gateway-voice/token
@@ -154,9 +142,6 @@ spec:
             - name: ha
               mountPath: /run/secrets/mcp-gateway-ha
               readOnly: true
-            - name: bb-ssh
-              mountPath: /run/secrets/mcp-gateway-bb-ssh
-              readOnly: true
             - name: voice
               mountPath: /run/secrets/mcp-gateway-voice
               readOnly: true
@@ -169,8 +154,8 @@ spec:
             items:
               - key: catalog.yaml
                 path: catalog.yaml
-              - key: bb-targets.yaml
-                path: bb-targets.yaml
+              - key: agent-names.yaml
+                path: agent-names.yaml
         - name: auth
           secret:
             secretName: mcp-gateway-auth
@@ -194,15 +179,6 @@ spec:
             items:
               - key: token
                 path: token
-        - name: bb-ssh
-          secret:
-            secretName: mcp-gateway-bb-ssh
-            defaultMode: 0400
-            items:
-              - key: id_ed25519
-                path: id_ed25519
-              - key: known_hosts
-                path: known_hosts
         - name: voice
           secret:
             secretName: mcp-gateway-voice

@@ -9,12 +9,12 @@ tab).
 | What | Where |
 |---|---|
 | Chart | [`chart/`](chart): every name derives from `instance` (`agent-host-<instance>`) |
-| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, `ExternalSecret` (`telegram`, `api`, `bb-ssh`), `HelmRelease` |
+| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, `ExternalSecret` (`telegram`, `api`), `HelmRelease` |
 | Overlay `work` | [`work/`](work): chart values and the instance config `work/instance/{agent.yaml,persona.md}` as a ConfigMap |
 | Overlay `personal` | [`personal/`](personal): config, persona, context, channel prompts and skills; `configItems` places them in directories; `ExternalSecret` for MCP tokens |
 | Flux | `app-agent-host-work` and `app-agent-host-personal` in `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=<instance>` |
 | Image | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
-| Secrets | `secret/k8s/agent-host-<instance>/*`, readable only by role `agent-host-<instance>-eso`; `work`: `{telegram,api,workspace,mcp-env,bb-ssh}`, `personal`: `{telegram,api,mcp,bb-ssh}` |
+| Secrets | `secret/k8s/agent-host-<instance>/*`, readable only by role `agent-host-<instance>-eso`; `work`: `{telegram,api,workspace,mcp-env}`, `personal`: `{telegram,api,mcp}` |
 | Data | PVC `agent-host-<instance>-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
 | Backup | nightly vzdump of the K3s VM, like the other `local-retain` volumes |
 
@@ -131,7 +131,7 @@ right away.
 ## Workspace and agent threads (`work`)
 
 The `work` instance's content (instructions, MCP servers, tool policy, prompts,
-skills, egress domains, default bb project) is not in this repository: it
+skills, egress domains, default agent project) is not in this repository: it
 lives in a separate workspace git repository and in secrets. Mechanics and the
 overlay contract: [`solutions/agent-host/README.md`](../../../../solutions/agent-host/README.md).
 
@@ -139,13 +139,10 @@ overlay contract: [`solutions/agent-host/README.md`](../../../../solutions/agent
 |---|---|---|
 | Workspace URL, read-only token and branch | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN`/`_BRANCH` (agent-host only, never the CLI) | `k8s/agent-host-work/workspace#url,token,branch` to `agent-host-workspace` |
 | MCP header values | files `/run/secrets/agent-host/mcp-env/<KEY>` into the CLI environment | all of `k8s/agent-host-work/mcp-env` (`dataFrom.extract`) to `agent-host-mcp-env` |
-| bb bridge key | `/run/secrets/agent-host/bb-ssh/{id_ed25519,known_hosts}` | `k8s/agent-host-<instance>/bb-ssh` to `agent-host-bb-ssh` (both instances) |
-| Bridge address | env `BB_SSH_ADDR=${BB_CT_IP}:22` | `flux-app-settings` |
 
 The clone is `/data/workspace` on the PVC. git goes direct (NetworkPolicy
 opens public 443), the CLI goes through the egress proxy, which passes MCP
-domains from the overlay's `egress_hosts`. SSH to CT 103 is a separate
-NetworkPolicy rule `${BB_CT_IP}/32:22` on both instances. The built-in MCP `agents`
+domains from the overlay's `egress_hosts`. The built-in MCP `agents`
 listens on `127.0.0.1:8650`; the CLI bypasses the proxy for it (`NO_PROXY`).
 
 A changed overlay is applied by restarting the process when no turns are
@@ -161,49 +158,31 @@ active (container restart; PVC and CLI login stay). State:
    - `secret/k8s/agent-host-work/workspace`: `url` (HTTPS without
      credentials), `token`;
    - `secret/k8s/agent-host-work/mcp-env`: one key per variable the overlay
-     references (`${KEY}`), names `[A-Z_][A-Z0-9_]*`;
-   - `secret/k8s/agent-host-work/bb-ssh` and
-     `secret/k8s/agent-host-personal/bb-ssh`: `id_ed25519` (a new
-     `ssh-keygen -t ed25519 -N ''` key per instance) and `known_hosts`
-     (`ssh-keyscan -t ed25519 <CT 103>`, check the fingerprint).
+     references (`${KEY}`), names `[A-Z_][A-Z0-9_]*`.
    Then `mise run vault:sync`.
-3. **CT 103** (as `bb`, `umask 077`), for each instance `<i>` of `work`,
-   `personal`:
-   - client secret `openssl rand -hex 32` into
-     `/home/bb/.config/home-dispatcher/clients/agent-host-<i>.hmac`;
-   - `install-bb.sh --dispatch-pubkey <i>.pub --dispatch-from <k3s-node>
-     --dispatch-client agent-host-<i>` (an `authorized_keys` line with
-     `command="/usr/local/bin/bb-dispatch --client agent-host-<i>"`);
-   - update the `home-dispatcher` plugin and set the clients in one JSON:
-     `bb plugin config home-dispatcher set clients
-     '{"agent-host-work":{"secret":"…","profiles":["work"]},"agent-host-personal":{"secret":"…","profiles":["personal"]}}'`;
-   - update `/usr/local/bin/bb-dispatch` from `projects/home/proxmox/bb`.
-   The `work` profile must allow only the Mac as a machine
-   (`bb profiles machines`), otherwise threads can land on another machine.
-4. Merge. Without the step 2 secrets the `ExternalSecret` is not ready and the
+3. Merge. Without the step 2 secrets the `ExternalSecret` is not ready and the
    instance's Flux Kustomization fails its health check.
 
 ## Agent hub
 
-Both instances start agents on the hub (`agents.backend: hub`). The channel key and the
+Both instances start agents on the hub. The channel key and the
 address of the node go to `/data/hub` on the PVC. Both instances reach
 the relay by its Service (`agents.relay`), and the egress policy opens only the
 relay pods on 7444. The NodePort in the invite does not work from a pod: the host
 rule `home_agent_hub` drops every source outside the LAN. The ingress policy of
 the relay admits exactly these two pods to 7444.
 Steps:
-[switch to the hub and back](../../../../solutions/agent-host/README.md#switch-to-the-hub-and-back).
+[connect an instance to the hub](../../../../solutions/agent-host/README.md#connect-an-instance-to-the-hub).
 
-The toolset of `work` keeps the name `bb-threads`: the private workspace overlay
-refers to it.
+The agent tools of `work` are granted by the private workspace overlay: the toolset
+`agent-threads` or `allow_tools: ["mcp__agents__*"]` in `channels.telegram`.
 
 Flux applies the config from `develop` before the image automation brings the new
 image, and the gateway and the assistants do not update together. agent-host
-restarts on a changed config, so for some minutes the old image runs with the new
-config or meets a gateway of the other version. The toolsets therefore list the
-old tool names (`mcp__bb__*`, `mcp__infra__bb_*`) next to the new ones; remove them
-together with bb. The gateway groups keep the names `bb.read` and `bb.act`
-because an unknown group stops the gateway at start.
+restarts on a changed config, and the gateway does not start with an unknown group.
+When a change renames config fields, tools or groups, suspend the three
+Kustomizations before the merge and resume them when the new pins are on
+`deploy/home-apps`.
 
 ## Full access inside the pod
 
@@ -214,7 +193,7 @@ every channel and watch. The pod is the security boundary: owner-only
 Telegram, the egress allowlist and NetworkPolicy, its own namespace and PVC,
 no ServiceAccount token or RBAC, and `work` config only from the workspace
 overlay. The cost: the model can read everything mounted in the pod (MCP
-tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
+tokens, CLI credentials, the hub key) and send it to allowlisted hosts. See
 [`solutions/agent-host`](../../../../solutions/agent-host/README.md).
 
 ## Personal instance (`personal`)
@@ -242,14 +221,14 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
   hostNetwork); egress to HAOS `:8123/:8095`, mcp-gateway `:8080`, public 443
   through the egress proxy.
 - Agent threads: the built-in MCP `agents` (toolset `agent-threads` on channels `voice`,
-  `app` and `telegram`) with client `agent-host-personal`; the plugin allows
-  only profile `personal`, so work projects stay out of reach. Voice follows
+  `app` and `telegram`) with client `personal`; the node offers it only the
+  targets given to this client, so work projects stay out of reach. Voice follows
   two turns. The first turn uses no tools: the assistant only asks. After a
   spoken "да" ("yes") it calls `agent_thread_start` with the project as heard and
-  the owner's task; an unclear answer is asked again once. Defaults (Opus, low
-  effort) are in `bb.defaults`. Names and the rules every worker gets
+  the owner's task; an unclear answer is asked again once. The node
+  takes its first agent when none is named. Names and the rules every worker gets
   (`prompt_rules`) come from
-  [`bb-targets.yaml`](../mcp-gateway/manifests/bb-targets.yaml), which the
+  [`agent-names.yaml`](../mcp-gateway/manifests/agent-names.yaml), which the
   overlay ships from the gateway directory so both services share one file.
   Voice cannot delete a thread.
 - Skills are inlined into the prompt and `tool_hints` lists the callable MCP

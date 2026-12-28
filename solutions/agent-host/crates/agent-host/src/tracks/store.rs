@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::keys;
-use crate::config::Backend;
 use crate::watch::{Link, Reply};
 
 const SCHEMA: &str = "
@@ -40,11 +39,10 @@ CREATE TABLE IF NOT EXISTS track_worker_prompts (
     action TEXT NOT NULL
 );
 ";
-const WORKER_COLUMNS: &str = "press, track, state, thread, cursor, handled, backend, launch";
-const ADDED_WORKER_COLUMNS: [(&str, &str); 2] = [
-    ("backend", "TEXT NOT NULL DEFAULT 'bb'"),
-    ("launch", "TEXT"),
-];
+const WORKER_COLUMNS: &str = "press, track, state, thread, cursor, handled, launch";
+const ADDED_WORKER_COLUMNS: [(&str, &str); 2] =
+    [("backend", "TEXT NOT NULL DEFAULT ''"), ("launch", "TEXT")];
+const BACKEND: &str = "hub";
 const MAX_HISTORY: usize = 50;
 const MAX_SOURCES: usize = 50;
 const MAX_LINKS: usize = 20;
@@ -264,7 +262,6 @@ pub struct Worker {
     pub thread: String,
     pub cursor: i64,
     pub handled: i64,
-    pub backend: Backend,
     pub launch: Option<StartWork>,
 }
 
@@ -705,24 +702,20 @@ impl TrackStore {
                 return Ok(None);
             };
             let claimed = connection.execute(
-                "UPDATE track_workers SET state = 'starting' WHERE press = ?1 AND state = 'offered'",
-                params![press],
+                "UPDATE track_workers SET state = 'starting', backend = ?2
+                 WHERE press = ?1 AND state = 'offered'",
+                params![press, BACKEND],
             )?;
             Ok((claimed == 1).then_some(press))
         })
     }
 
-    pub fn note_launch(
-        &self,
-        press: &str,
-        backend: Backend,
-        launch: Option<&StartWork>,
-    ) -> Result<(), TrackError> {
-        let launch = launch.map(serde_json::to_string).transpose()?;
+    pub fn note_launch(&self, press: &str, launch: &StartWork) -> Result<(), TrackError> {
+        let launch = serde_json::to_string(launch)?;
         self.locked(|connection| {
             connection.execute(
-                "UPDATE track_workers SET backend = ?2, launch = ?3 WHERE press = ?1",
-                params![press, backend.as_str(), launch],
+                "UPDATE track_workers SET launch = ?2 WHERE press = ?1",
+                params![press, launch],
             )?;
             Ok(())
         })
@@ -770,12 +763,8 @@ impl TrackStore {
             thread: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
             cursor: row.get(4)?,
             handled: row.get(5)?,
-            backend: match row.get::<_, String>(6)?.as_str() {
-                "hub" => Backend::Hub,
-                _ => Backend::Bb,
-            },
             launch: row
-                .get::<_, Option<String>>(7)?
+                .get::<_, Option<String>>(6)?
                 .and_then(|launch| serde_json::from_str(&launch).ok()),
         })
     }
@@ -792,6 +781,22 @@ impl TrackStore {
                 Self::worker_of,
             )
             .optional()?)
+    }
+
+    pub fn end_foreign_workers(&self) -> Result<Vec<String>, TrackError> {
+        self.locked(|connection| {
+            let mut statement = connection.prepare(
+                "UPDATE track_workers SET state = ?2
+                 WHERE backend <> ?1 AND state IN ('starting', 'running', 'asking', 'blocked')
+                 RETURNING track",
+            )?;
+            let ended = statement
+                .query_map(params![BACKEND, WorkerState::Gone.as_str()], |row| {
+                    row.get(0)
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(ended)
+        })
     }
 
     #[must_use]

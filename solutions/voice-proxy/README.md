@@ -35,7 +35,7 @@ boundary. The default bind is loopback.
   `x-agent-host-probe: ha-smoke`. agent-host then runs a real turn in a
   throwaway session instead of the pinned speaker session, so the smoke does
   not land in the owner's voice history. The phrase skips the voice router, so
-  agent mode cannot send it to the active bb thread either. Changing the smoke text means
+  agent mode cannot send it to the active agent thread either. Changing the smoke text means
   changing all three.
 * **Streaming.** Only `content` deltas and the `assistant` role are forwarded;
   the chunk fields `id`, `object`, `created`, `model` are whitelisted;
@@ -99,12 +99,12 @@ present, each chat turn is routed before the assistant:
 | any | did not act | `work`: «Сервер агентов недоступен.» (agent server unavailable); `personal`: forwarded to the personal instance |
 | any | outcome unknown | «Команда могла дойти. Проверь, прежде чем повторять.» (the command may have arrived, check before repeating), never forwarded for any profile; counted as `gateway_unknown` |
 | any | `route=assistant` | forwarded to the profile's instance unchanged |
-| any | `route=bb` with `ok:true`, `threadId`, `afterSeq` | ack spoken locally, the assistant is never called, final answer announced later |
+| any | `route=agent` with `ok:true`, `threadId`, `afterSeq` | ack spoken locally, the assistant is never called, final answer announced later |
 | any | `route=local` | the gateway phrase is spoken locally |
 | any | unknown route or `ok:false` | «Сервер агентов недоступен.», never forwarded |
 
 **Lost gateway answer.** In agent mode the gateway may have delivered the phrase
-to a bb thread before its answer is lost, so forwarding it would run the command
+to an agent thread before its answer is lost, so forwarding it would run the command
 twice. The gateway did not act when it is not configured, the connection was
 never established, or it answered with a non-2xx status: its utterance handler
 returns 200 for every phrase it dispatched, including a failed dispatch.
@@ -203,7 +203,7 @@ must point to a listed instance.
 
 ## Late answers
 
-A routed `bb` turn is polled in the background for up to
+A routed `agent` turn is polled in the background for up to
 `VOICE_RESULT_TIMEOUT` (900 s), with a `VOICE_RESULT_WAIT`
 (25 s) long-poll and a `VOICE_RESULT_RETRY` (2 s) pause after a gateway
 error, which includes a reply that does not match the contract. A timeout, a

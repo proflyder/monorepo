@@ -10,15 +10,14 @@ import yaml
 HERE = Path(__file__).resolve().parent
 MANIFESTS = HERE / "manifests"
 CATALOG = MANIFESTS / "catalog.yaml"
-BB_TARGETS = MANIFESTS / "bb-targets.yaml"
+AGENT_NAMES = MANIFESTS / "agent-names.yaml"
 RBAC = MANIFESTS / "rbac.yaml"
 DEPLOYMENT = MANIFESTS / "deployment.yaml"
 NETWORK = MANIFESTS / "network-policies.yaml"
 SERVICEMONITOR = MANIFESTS / "servicemonitor.yaml"
 EXTERNAL_SECRETS = MANIFESTS / "external-secrets.yaml"
 
-ALLOWED_CATALOG_PLACEHOLDERS = {"HAOS_IP", "STATION_IP", "PVE_IP", "VPN_CT_IP", "BB_CT_IP"}
-ALLOWED_BB_TARGET_PLACEHOLDERS = {"BB_PROJECT_STATION_LAB", "BB_PROJECT_ENGLISH_NOTES"}
+ALLOWED_CATALOG_PLACEHOLDERS = {"HAOS_IP", "STATION_IP", "PVE_IP", "VPN_CT_IP"}
 
 READ_ONLY_NAMESPACES = {"kube-system", "flux-system", "agent-host-personal", "agent-host-work"}
 
@@ -38,8 +37,8 @@ def load_catalog() -> dict:
     return yaml.safe_load(CATALOG.read_text())
 
 
-def load_bb_targets() -> dict:
-    return yaml.safe_load(BB_TARGETS.read_text())
+def load_agent_names() -> dict:
+    return yaml.safe_load(AGENT_NAMES.read_text())
 
 
 def normalize(name: str) -> str:
@@ -159,7 +158,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_external_checks_cover_ha_ma_station_and_platform_hosts(self):
         by_id = {service["id"]: service for service in self.services}
-        for service_id in ("home-assistant", "music-assistant", "station", "proxmox", "vpn", "bb-host"):
+        for service_id in ("home-assistant", "music-assistant", "station", "proxmox", "vpn"):
             self.assertTrue(by_id[service_id].get("checks"), service_id)
         allowed = {"tcp", "http", "ha_state", "ha_template", "ha_unavailable_summary"}
         for service in self.services:
@@ -262,34 +261,32 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("оператор", service["restart"]["warning"].lower(), service_id)
 
 
-class BBTargetTests(unittest.TestCase):
-    def test_only_renderable_placeholders(self):
-        found = set(re.findall(r"\$\{([A-Z0-9_]+)\}", BB_TARGETS.read_text()))
-        self.assertEqual(found, ALLOWED_BB_TARGET_PLACEHOLDERS)
+class AgentNameTests(unittest.TestCase):
+    def test_nothing_is_left_to_render(self):
+        self.assertNotIn("${", AGENT_NAMES.read_text())
 
-    def test_targets_have_aliases_and_a_provider(self):
-        targets = load_bb_targets()["targets"]
-        self.assertTrue(targets)
+    def test_every_target_has_an_id_and_its_own_aliases(self):
+        targets = load_agent_names()["targets"]
+        self.assertEqual(
+            [entry["id"] for entry in targets], ["monorepo", "english-notes", "site", "desktop"]
+        )
         seen = set()
         for entry in targets:
-            self.assertRegex(entry["project"], r"^(\$\{[A-Z_]+\}|\*\.github\.io|Desktop)$")
-            self.assertTrue(entry["aliases"], entry["project"])
+            self.assertEqual(set(entry), {"id", "aliases"})
+            self.assertTrue(entry["aliases"], entry["id"])
             for alias in entry["aliases"]:
                 key = normalize(alias)
-                self.assertTrue(key, f"{entry['project']}: empty alias")
-                self.assertNotIn(key, seen, f"duplicate alias {alias}")
+                self.assertTrue(key, f"{entry['id']}: empty alias")
+                self.assertNotIn(key, seen, alias)
                 seen.add(key)
-            self.assertEqual(entry.get("provider"), "claude-code")
-            self.assertRegex(entry["hub_target"], r"^[a-z0-9-]{1,32}$")
-            self.assertTrue(entry.get("title_prefix", "").strip())
 
     def test_worker_rules_are_shipped(self):
-        rules = load_bb_targets()["prompt_rules"]
+        rules = load_agent_names()["prompt_rules"]
         for forbidden in ("ssh", "kubectl", "merge", "запуск других агентов"):
             self.assertIn(forbidden, rules)
 
     def test_aliases_do_not_name_work_projects(self):
-        aliases = [alias.lower() for entry in load_bb_targets()["targets"] for alias in entry["aliases"]]
+        aliases = [alias.lower() for entry in load_agent_names()["targets"] for alias in entry["aliases"]]
         for alias in aliases:
             self.assertNotIn("work", alias)
             if alias != "рабочий стол":
@@ -452,7 +449,7 @@ class ManifestTests(unittest.TestCase):
         env = {entry["name"]: entry.get("value") for entry in container["env"]}
         self.assertEqual(
             env["MCP_GROUPS"],
-            "infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone,currency",
+            "infra.read,infra.fix,infra.report,agents.read,agents.act,time,phone,currency",
         )
         self.assertEqual(
             env["MCP_CURRENCY_URL"], "http://currency-bot.currency-bot.svc.cluster.local:8080"
@@ -470,13 +467,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["MCP_HA_TOKEN_FILE"], "/run/secrets/mcp-gateway-ha/token")
         self.assertEqual(env["TELEGRAM_BOT_TOKEN_FILE"], "/run/secrets/mcp-gateway-telegram/token")
         self.assertEqual(env["TELEGRAM_CHAT_ID_FILE"], "/run/secrets/mcp-gateway-telegram/chat_id")
-        self.assertEqual(env["MCP_BB_SSH_ADDR"], "${BB_CT_IP}:22")
-        self.assertEqual(env["MCP_BB_SSH_USER"], "bb")
-        self.assertEqual(env["MCP_AGENT_WORK"], "assistant")
-        self.assertEqual(env["MCP_BB_SSH_KEY_FILE"], "/run/secrets/mcp-gateway-bb-ssh/id_ed25519")
-        self.assertEqual(env["MCP_BB_KNOWN_HOSTS_FILE"], "/run/secrets/mcp-gateway-bb-ssh/known_hosts")
-        self.assertEqual(env["MCP_BB_TARGETS_FILE"], "/etc/mcp-gateway/bb-targets.yaml")
-        self.assertNotIn("MCP_BB_DISPATCHER_THREAD_ID", env)
+        self.assertEqual(env["MCP_AGENT_NAMES_FILE"], "/etc/mcp-gateway/agent-names.yaml")
         self.assertEqual(env["MCP_VOICE_TOKEN_FILE"], "/run/secrets/mcp-gateway-voice/token")
         self.assertEqual(
             env["MCP_SCHEDULER_URL"], "http://scheduler.home-assistant.svc.cluster.local:8098"
@@ -501,7 +492,7 @@ class ManifestTests(unittest.TestCase):
         catalog_items = {(item["key"], item["path"]) for item in volumes["catalog"]["configMap"]["items"]}
         self.assertEqual(catalog_items, {
             ("catalog.yaml", "catalog.yaml"),
-            ("bb-targets.yaml", "bb-targets.yaml"),
+            ("agent-names.yaml", "agent-names.yaml"),
             ("assistants.yaml", "assistants.yaml"),
         })
         self.assertEqual(env["MCP_ASSISTANTS_FILE"], "/etc/mcp-gateway/assistants.yaml")
@@ -515,9 +506,6 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(telegram_items, {("token", "token"), ("chat_id", "chat_id")})
         ha_items = volumes["ha"]["secret"]["items"]
         self.assertEqual(ha_items, [{"key": "token", "path": "token"}])
-        bb_items = {(item["key"], item["path"]) for item in volumes["bb-ssh"]["secret"]["items"]}
-        self.assertEqual(bb_items, {("id_ed25519", "id_ed25519"), ("known_hosts", "known_hosts")})
-        self.assertEqual(volumes["bb-ssh"]["secret"]["defaultMode"], 0o400)
         voice_items = volumes["voice"]["secret"]["items"]
         self.assertEqual(voice_items, [{"key": "token", "path": "token"}])
         self.assertNotIn("items", volumes["scheduler"]["secret"])
@@ -615,14 +603,9 @@ class ManifestTests(unittest.TestCase):
             for rule in egress["spec"]["egress"]
             for port in rule["ports"]
         }
-        self.assertTrue({6443, 9090, 9093, 3100, 443, 53, 22, 8098} <= ports)
+        self.assertTrue({6443, 9090, 9093, 3100, 443, 53, 8098} <= ports)
+        self.assertNotIn(22, ports)
         self.assertTrue({8123, 8095, 6053, 8928, 8099, 8006} <= ports)
-        bb_rule = next(
-            rule
-            for rule in egress["spec"]["egress"]
-            if {"ipBlock": {"cidr": "${BB_CT_IP}/32"}} in rule["to"]
-        )
-        self.assertEqual({port["port"] for port in bb_rule["ports"]}, {22})
         lan_rule = next(
             rule
             for rule in egress["spec"]["egress"]
@@ -667,13 +650,6 @@ class ManifestTests(unittest.TestCase):
                 }
             ],
         )
-        bb_ssh = {
-            entry["secretKey"]: entry["remoteRef"]
-            for entry in by_name["mcp-gateway-bb-ssh"]["spec"]["data"]
-        }
-        self.assertEqual(bb_ssh["id_ed25519"]["key"], "k8s/home-assistant/mcp-gateway-bb-ssh")
-        self.assertEqual(bb_ssh["id_ed25519"]["property"], "id_ed25519")
-        self.assertEqual(bb_ssh["known_hosts"]["property"], "known_hosts")
         voice = by_name["mcp-gateway-voice"]["spec"]["data"]
         self.assertEqual(
             voice,

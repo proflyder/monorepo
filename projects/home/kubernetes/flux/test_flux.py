@@ -879,8 +879,7 @@ class MigratedApps(unittest.TestCase):
                          "ConfigMap", "ServiceAccount", "Role", "RoleBinding",
                          "ClusterRole", "ClusterRoleBinding", "ExternalSecret"},
                         {"MCP_GATEWAY_IMAGE", "BUILD_ID", "LAN_CIDR", "NODE_LAN_IP",
-                         "HAOS_IP", "STATION_IP", "BB_CT_IP", "PVE_IP", "VPN_CT_IP",
-                         "BB_PROJECT_STATION_LAB", "BB_PROJECT_ENGLISH_NOTES"}),
+                         "HAOS_IP", "STATION_IP", "PVE_IP", "VPN_CT_IP"}),
         "scheduler": ({"PersistentVolumeClaim", "Deployment", "Service",
                        "ExternalSecret"},
                       {"SCHEDULER_IMAGE", "HA_BRIDGE_IMAGE", "HA_CONTROL_IMAGE",
@@ -964,7 +963,7 @@ class MigratedApps(unittest.TestCase):
         self.assertNotEqual(names[0], "mcp-gateway-catalog")
         catalog = configmaps[names[0]]
         self.assertEqual(catalog["metadata"]["namespace"], "home-assistant")
-        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "bb-targets.yaml", "assistants.yaml"})
+        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "agent-names.yaml", "assistants.yaml"})
         deployment = by_name(docs, "Deployment")["mcp-gateway"]
         volumes = {v["name"]: v for v in deployment["spec"]["template"]["spec"]["volumes"]}
         self.assertEqual(volumes["catalog"]["configMap"]["name"], names[0])

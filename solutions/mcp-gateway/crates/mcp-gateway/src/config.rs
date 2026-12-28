@@ -14,8 +14,6 @@ pub const DEFAULT_REPORT_TIMEOUT: Duration = Duration::from_secs(9);
 pub const DEFAULT_LOG_BYTE_CAP: usize = 64 << 10;
 pub const DEFAULT_TELEGRAM_API_URL: &str = "https://api.telegram.org";
 pub const DEFAULT_TIMEZONE: &str = "Asia/Almaty";
-pub const DEFAULT_BB_TIMEOUT: Duration = Duration::from_secs(15);
-pub const DEFAULT_BB_USER: &str = "bb";
 pub const DEFAULT_CHAT_DB: &str = "/var/lib/mcp-gateway/chat.db";
 pub const DEFAULT_CHAT_MEDIA_DIR: &str = "/var/lib/mcp-gateway/media";
 
@@ -53,13 +51,7 @@ pub struct Config {
     pub report_timeout: Duration,
     pub log_byte_cap: usize,
 
-    pub bb_address: String,
-    pub bb_user: String,
-    pub bb_key_file: String,
-    pub bb_known_hosts_file: String,
-    pub bb_timeout: Duration,
-    pub bb_targets_file: String,
-    pub agents_by_assistant: bool,
+    pub agent_names_file: String,
 
     pub voice_token_file: String,
     pub voice_token: String,
@@ -95,6 +87,11 @@ type Getenv<'a> = dyn Fn(&str) -> Option<String> + 'a;
 type ReadFile<'a> = dyn Fn(&str) -> std::io::Result<Vec<u8>> + 'a;
 
 impl Config {
+    #[must_use]
+    pub fn needs_agents(&self) -> bool {
+        !self.voice_token.is_empty() || self.groups.iter().any(|name| name.starts_with("agents."))
+    }
+
     pub fn load() -> Result<Self, String> {
         Self::load_from(&|key| std::env::var(key).ok(), &|path| std::fs::read(path))
     }
@@ -126,13 +123,7 @@ impl Config {
             status_timeout: DEFAULT_STATUS_TIMEOUT,
             report_timeout: DEFAULT_REPORT_TIMEOUT,
             log_byte_cap: DEFAULT_LOG_BYTE_CAP,
-            bb_address: trimmed(getenv, "MCP_BB_SSH_ADDR"),
-            bb_user: value_or(getenv, "MCP_BB_SSH_USER", DEFAULT_BB_USER),
-            bb_key_file: trimmed(getenv, "MCP_BB_SSH_KEY_FILE"),
-            bb_known_hosts_file: trimmed(getenv, "MCP_BB_KNOWN_HOSTS_FILE"),
-            bb_timeout: DEFAULT_BB_TIMEOUT,
-            bb_targets_file: trimmed(getenv, "MCP_BB_TARGETS_FILE"),
-            agents_by_assistant: agents_by_assistant(getenv)?,
+            agent_names_file: trimmed(getenv, "MCP_AGENT_NAMES_FILE"),
             voice_token_file: trimmed(getenv, "MCP_VOICE_TOKEN_FILE"),
             voice_token: String::new(),
             voice_routes: crate::voice::ProfileRoutes::parse(&value_or(
@@ -233,14 +224,6 @@ impl Config {
             1024,
             4 << 20,
         )?;
-        cfg.bb_timeout = duration_value(
-            getenv,
-            "MCP_BB_TIMEOUT",
-            DEFAULT_BB_TIMEOUT,
-            Duration::from_secs(1),
-            Duration::from_secs(60),
-        )?;
-
         cfg.app_api = app_api_flag(getenv)?;
         validate_groups(&cfg)?;
         load_telegram_files(&mut cfg, read_file)?;
@@ -248,62 +231,24 @@ impl Config {
         load_scheduler_files(&mut cfg, read_file)?;
         load_push_files(&mut cfg, read_file)?;
         load_currency_files(&mut cfg, read_file)?;
-        load_bb_files(&mut cfg, read_file)?;
+        load_agent_files(&mut cfg, read_file)?;
         load_chat_files(&mut cfg, read_file)?;
         Ok(cfg)
     }
 }
 
-fn agents_by_assistant(getenv: &Getenv<'_>) -> Result<bool, String> {
-    match trimmed(getenv, "MCP_AGENT_WORK").as_str() {
-        "" | "bb" => Ok(false),
-        "assistant" => Ok(true),
-        other => Err(format!(
-            "MCP_AGENT_WORK must be bb or assistant, got {other:?}"
-        )),
+fn load_agent_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
+    if cfg.groups.iter().any(|name| name == "agents.act") && cfg.agent_names_file.is_empty() {
+        return Err("MCP_AGENT_NAMES_FILE is required for group agents.act".to_owned());
     }
-}
-
-fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
-    let mut need_bb = false;
-    let mut need_targets = false;
-    for name in &cfg.groups {
-        if name == "bb.read" || name == "bb.act" {
-            need_bb = true;
-        }
-        if name == "bb.act" {
-            need_targets = true;
-        }
-    }
-    if !cfg.voice_token_file.is_empty() {
-        need_bb = true;
-    }
-    if need_targets && cfg.bb_targets_file.is_empty() {
-        return Err("MCP_BB_TARGETS_FILE is required for group bb.act".to_owned());
-    }
-    if !need_bb || cfg.agents_by_assistant {
+    if cfg.voice_token_file.is_empty() {
         return Ok(());
     }
-    if cfg.bb_address.is_empty() || cfg.bb_key_file.is_empty() || cfg.bb_known_hosts_file.is_empty()
-    {
-        return Err(
-            "groups bb.read/bb.act and the voice route require MCP_BB_SSH_ADDR, MCP_BB_SSH_KEY_FILE and MCP_BB_KNOWN_HOSTS_FILE"
-                .to_owned(),
-        );
+    let token = read_secret(read_file, &cfg.voice_token_file, "MCP_VOICE_TOKEN_FILE")?;
+    if token == cfg.auth_token {
+        return Err("MCP_VOICE_TOKEN_FILE must differ from MCP_AUTH_TOKEN_FILE".to_owned());
     }
-    read_secret(read_file, &cfg.bb_key_file, "MCP_BB_SSH_KEY_FILE")?;
-    read_secret(
-        read_file,
-        &cfg.bb_known_hosts_file,
-        "MCP_BB_KNOWN_HOSTS_FILE",
-    )?;
-    if !cfg.voice_token_file.is_empty() {
-        let token = read_secret(read_file, &cfg.voice_token_file, "MCP_VOICE_TOKEN_FILE")?;
-        if token == cfg.auth_token {
-            return Err("MCP_VOICE_TOKEN_FILE must differ from MCP_AUTH_TOKEN_FILE".to_owned());
-        }
-        cfg.voice_token = token;
-    }
+    cfg.voice_token = token;
     Ok(())
 }
 
@@ -419,7 +364,7 @@ fn validate_groups(cfg: &Config) -> Result<(), String> {
                     );
                 }
             }
-            "bb.read" | "bb.act" | "time" | "phone" | "currency" => {}
+            "agents.read" | "agents.act" | "time" | "phone" | "currency" => {}
             other => return Err(format!("unknown tool group {other:?}")),
         }
     }
@@ -554,21 +499,34 @@ mod tests {
     }
 
     #[test]
-    fn agents_work_on_bb_until_the_assistant_is_chosen() {
-        let read = |_path: &str| Ok(b"secret\n".to_vec());
-        let load = |choice: &str| {
-            let pairs = [
-                ("MCP_AUTH_TOKEN_FILE", "/token"),
-                ("MCP_GROUPS", "bb.read,bb.act"),
-                ("MCP_BB_TARGETS_FILE", "/targets"),
-                ("MCP_AGENT_WORK", choice),
-            ];
-            Config::load_from(&env(&pairs), &read).map(|config| config.agents_by_assistant)
+    fn agent_groups_and_the_voice_route_read_their_files() {
+        let read = |path: &str| Ok(path.as_bytes().to_vec());
+        let load = |extra: &[(&str, &str)]| {
+            let mut pairs = vec![("MCP_AUTH_TOKEN_FILE", "/token")];
+            pairs.extend_from_slice(extra);
+            Config::load_from(&env(&pairs), &read)
         };
-        assert!(load("").expect_err("no bridge").contains("MCP_BB_SSH_ADDR"));
-        assert!(load("bb").is_err());
-        assert_eq!(load("assistant"), Ok(true));
-        assert!(load("hub").expect_err("unknown").contains("MCP_AGENT_WORK"));
+        let act = ("MCP_GROUPS", "agents.read,agents.act");
+        let error = load(&[act]).expect_err("no names");
+        assert!(error.contains("MCP_AGENT_NAMES_FILE"), "{error}");
+        let config = load(&[act, ("MCP_AGENT_NAMES_FILE", "/names")]).expect("config");
+        assert!(config.needs_agents());
+
+        let telegram = [
+            ("MCP_GROUPS", "infra.report"),
+            ("TELEGRAM_BOT_TOKEN_FILE", "/bot"),
+            ("TELEGRAM_CHAT_ID_FILE", "/chat"),
+        ];
+        assert!(!load(&telegram).expect("config").needs_agents());
+        let mut voice = telegram.to_vec();
+        voice.push(("MCP_VOICE_TOKEN_FILE", "/voice"));
+        let config = load(&voice).expect("config");
+        assert_eq!(config.voice_token, "/voice");
+        assert!(config.needs_agents());
+        voice.push(("MCP_VOICE_TOKEN_FILE", "/token"));
+        voice.remove(3);
+        let error = load(&voice).expect_err("shared token");
+        assert!(error.contains("must differ"), "{error}");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::{BbTargets, normalize};
+use crate::{AgentNames, normalize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offer<'a> {
@@ -33,7 +33,7 @@ impl Wish<'_> {
     }
 }
 
-impl BbTargets {
+impl AgentNames {
     pub fn choice(
         &self,
         offers: &[Offer<'_>],
@@ -99,7 +99,7 @@ mod tests {
 
     const FILE: &str = r#"
 targets:
-  - {project: one, aliases: ["один"]}
+  - {id: one, aliases: ["один"]}
 agents:
   - {aliases: ["опус"], provider: runner-a, model: model-large}
   - {aliases: ["кодекс"], provider: runner-b}
@@ -110,7 +110,7 @@ efforts:
 "#;
 
     fn choice(wish: Wish<'_>) -> Result<Option<(String, Option<String>)>, NotOffered> {
-        let names = BbTargets::parse(FILE.as_bytes()).expect("targets");
+        let names = AgentNames::parse(FILE.as_bytes()).expect("targets");
         let (low, both) = (["low".to_owned()], ["low".to_owned(), "high".to_owned()]);
         let offers = [
             Offer {

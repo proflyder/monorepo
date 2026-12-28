@@ -152,7 +152,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"provider\": \"claude-code\",\n    \"model\": \"sonnet\",\n    \"effort\": \"medium\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -275,7 +275,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"provider\": \"claude-code\",\n    \"model\": \"sonnet\",\n    \"effort\": \"medium\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
                 "type": "text"
               }
             ]

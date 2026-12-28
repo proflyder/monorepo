@@ -108,20 +108,17 @@ class AgentHostChart(unittest.TestCase):
         env = {item["name"]: item for item in container["env"]}
         self.assertEqual(set(env), {"TZ", "HOME", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID",
                                     "AGENT_HOST_API_KEY", "AGENT_HOST_WORKSPACE_URL",
-                                    "AGENT_HOST_WORKSPACE_TOKEN", "AGENT_HOST_WORKSPACE_BRANCH",
-                                    "BB_SSH_ADDR"})
-        self.assertEqual(env["BB_SSH_ADDR"]["value"], "${BB_CT_IP}:22")
+                                    "AGENT_HOST_WORKSPACE_TOKEN", "AGENT_HOST_WORKSPACE_BRANCH"})
         self.assertEqual(env["AGENT_HOST_WORKSPACE_TOKEN"]["valueFrom"]["secretKeyRef"]["name"],
                          "agent-host-workspace")
         self.assertEqual(env["AGENT_HOST_WORKSPACE_BRANCH"]["valueFrom"]["secretKeyRef"],
                          {"name": "agent-host-workspace", "key": "AGENT_HOST_WORKSPACE_BRANCH"})
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
-        self.assertEqual(set(volumes), {"data", "tmp", "config", "mcp-env", "bb-ssh"})
+        self.assertEqual(set(volumes), {"data", "tmp", "config", "mcp-env"})
         self.assertEqual(volumes["mcp-env"]["secret"], {"secretName": "agent-host-mcp-env", "defaultMode": 0o440})
         mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
         self.assertEqual(mounts["mcp-env"]["mountPath"], "/run/secrets/agent-host/mcp-env")
         self.assertTrue(mounts["mcp-env"]["readOnly"])
-        self.assertTrue(mounts["bb-ssh"]["readOnly"])
 
     def test_network_is_default_deny_with_dns_and_public_https_only(self):
         docs = documents(work_values())
@@ -132,18 +129,16 @@ class AgentHostChart(unittest.TestCase):
         self.assertEqual({port["port"] for port in dns["spec"]["egress"][0]["ports"]}, {53})
         main = one(docs, "NetworkPolicy", "agent-host-work")
         egress = main["spec"]["egress"]
-        self.assertEqual(len(egress), 4)
-        self.assertEqual(egress[0], {"to": [{"ipBlock": {"cidr": "${BB_CT_IP}/32"}}],
-                                     "ports": [{"protocol": "TCP", "port": 22}]})
-        self.assertEqual(egress[1], {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
+        self.assertEqual(len(egress), 3)
+        self.assertEqual(egress[0], {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
                                      "ports": [{"protocol": "TCP", "port": 10300},
                                                {"protocol": "TCP", "port": 10305}]})
-        self.assertEqual(egress[2], HUB_EGRESS)
-        block = egress[3]["to"][0]["ipBlock"]
+        self.assertEqual(egress[1], HUB_EGRESS)
+        block = egress[2]["to"][0]["ipBlock"]
         self.assertEqual(block["cidr"], "0.0.0.0/0")
         self.assertIn("10.0.0.0/8", block["except"])
         self.assertIn("192.168.0.0/16", block["except"])
-        self.assertEqual(egress[3]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(egress[2]["ports"], [{"protocol": "TCP", "port": 443}])
         ingress = main["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]
         self.assertEqual(ingress["app.kubernetes.io/name"], "agent-host-smoke")
 
@@ -172,7 +167,6 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(auth["role"], "agent-host-${AGENT_HOST_INSTANCE}-eso")
         keys = [item["remoteRef"]["key"] for doc in load_all(BASE / "external-secrets.yaml")
                 for item in doc["spec"]["data"]]
-        self.assertIn("k8s/agent-host-${AGENT_HOST_INSTANCE}/bb-ssh", keys)
         self.assertTrue(keys)
         self.assertFalse(any(key.endswith("/cli") for key in keys))
         self.assertTrue(all(key.startswith("k8s/agent-host-${AGENT_HOST_INSTANCE}/") for key in keys))
@@ -214,7 +208,6 @@ class AgentHostFlux(unittest.TestCase):
         self.assertNotIn("branch", config["workspace"])
         self.assertNotIn("AGENT_HOST_WORKSPACE_TOKEN", config["runner"]["process"].get("env_passthrough", []))
         self.assertEqual(config["mcp_env_dir"], "/run/secrets/agent-host/mcp-env")
-        self.assertEqual(config["bb"]["key_file"], "/run/secrets/agent-host/bb-ssh/id_ed25519")
 
     def test_work_overlay_ships_values_and_the_instance_config(self):
         kustomization = yaml.safe_load((WORK / "kustomization.yaml").read_text())
@@ -249,13 +242,13 @@ class PersonalInstance(unittest.TestCase):
         self.assertEqual(paths["prompt-voice.md"], "prompts/voice.md")
         self.assertEqual(paths["agent.yaml"], "agent.yaml")
         config = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())
-        self.assertEqual(paths["bb-targets.yaml"], config["bb_spawn"]["targets_file"])
+        self.assertEqual(paths["agent-names.yaml"], config["agents"]["names_file"])
 
     def test_mcp_tokens_api_key_and_telegram_come_from_secrets(self):
         pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]
         env = {item["name"]: item for item in pod["containers"][0]["env"]}
         self.assertEqual(set(env), {"TZ", "HOME", "AGENT_HOST_API_KEY", "HOME_MCP_TOKEN",
-                                    "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN", "BB_SSH_ADDR",
+                                    "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN",
                                     "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID"})
         for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID"):
             self.assertEqual(env[name]["valueFrom"]["secretKeyRef"]["name"], "agent-host-telegram")
@@ -273,7 +266,7 @@ class PersonalInstance(unittest.TestCase):
         self.assertIn(("${HAOS_IP}/32", 8095), ports)
         self.assertIn((None, 8080), ports)
         self.assertIn(("0.0.0.0/0", 443), ports)
-        self.assertIn(("${BB_CT_IP}/32", 22), ports)
+        self.assertNotIn(22, {port for _, port in ports})
         self.assertIn(HUB_EGRESS, egress)
 
     def test_assistants_reach_the_relay_by_its_service_and_not_by_the_node_port(self):
@@ -285,20 +278,19 @@ class PersonalInstance(unittest.TestCase):
             self.assertEqual(config["agents"]["relay"], address)
             self.assertNotIn("HUB_CLIENT_NODE_PORT", (overlay / "values.yaml").read_text())
 
-    def test_an_image_of_either_version_finds_its_agent_tools(self):
-        for overlay, toolset in ((PERSONAL, "agent-threads"), (WORK, "bb-threads")):
-            config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
-            self.assertEqual(config["toolsets"][toolset], ["mcp__agents__*", "mcp__bb__*"])
-        cards = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())["toolsets"]["agent-cards"]
-        for prefix in ("agent", "bb"):
-            self.assertLessEqual({f"mcp__infra__{prefix}_{name}" for name in
-                                  ("status", "prepare_spawn", "confirm", "cancel")}, set(cards))
-
-    def test_both_instances_start_agents_on_the_hub(self):
+    def test_both_instances_grant_the_agent_tools(self):
         for overlay in (PERSONAL, WORK):
             config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
-            self.assertEqual(config["agents"]["backend"], "hub")
-            self.assertEqual(config["agents"]["hub_state_dir"], "/data/hub")
+            self.assertEqual(config["toolsets"]["agent-threads"], ["mcp__agents__*"])
+        cards = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())["toolsets"]["agent-cards"]
+        self.assertEqual({f"mcp__infra__agent_{name}" for name in
+                          ("status", "prepare_spawn", "confirm", "cancel")}, set(cards))
+
+    def test_the_hub_state_is_on_the_volume_and_work_is_locked(self):
+        for overlay, locked in ((PERSONAL, False), (WORK, True)):
+            agents = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())["agents"]
+            self.assertEqual(agents["hub_state_dir"], "/data/hub")
+            self.assertEqual(agents.get("locked", False), locked)
 
     def test_overlay_ships_every_projected_file(self):
         kustomization = yaml.safe_load((PERSONAL / "kustomization.yaml").read_text())

@@ -30,7 +30,7 @@ fn token(wanted: bool, known: Option<String>) -> Option<String> {
 impl Base {
     pub fn load(mut config: InstanceConfig, known: BuiltinTokens) -> Result<Self, String> {
         let skipped_secrets = load_secrets(&mut config)?;
-        let agent_tools = token(config.bb.is_some(), known.agents);
+        let agent_tools = token(config.agents.is_some(), known.agents);
         if let Some(token) = &agent_tools {
             agents::register(&mut config, token);
         }

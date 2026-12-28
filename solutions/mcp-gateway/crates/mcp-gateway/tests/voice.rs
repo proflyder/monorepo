@@ -3,18 +3,17 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agent_work::{
+    AgentWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture, WorkResult,
+    WorkState, WorkStatus,
+};
 use axum::Router;
 use jiff::Timestamp;
-use mcp_gateway::bb::SpawnAction;
-use mcp_gateway::bb::{
-    BbApi, BbFuture, Error as BbError, SendRequest, SendResult, SpawnRequest, SpawnResult,
-    StatusQuery, StatusResult, Targets, TurnResultRequest, TurnResultResult,
-};
-use mcp_gateway::bb_work::BbWork;
 use mcp_gateway::domain::clock::{Clock, FixedClock};
 use mcp_gateway::domain::state::{AgentMode, KeyedStore, PendingStore};
 use mcp_gateway::metrics::Metrics;
 use mcp_gateway::server;
+use mcp_gateway::spawn::SpawnAction;
 use mcp_gateway::tools::{Deps, TimerScheduler, ToolGroup};
 use mcp_gateway::voice;
 use voice_contract::Route;
@@ -61,67 +60,77 @@ impl voice::Limiter for OnceLimiter {
 
 #[derive(Default)]
 struct FakeVoice {
-    sends: Mutex<Vec<SendRequest>>,
-    send_error: Mutex<Option<BbError>>,
-    turns: Mutex<VecDeque<TurnResultResult>>,
-    turn_error: Mutex<Option<BbError>>,
+    send_error: Mutex<Option<WorkError>>,
+    turns: Mutex<VecDeque<WorkResult>>,
+    turn_error: Mutex<Option<WorkError>>,
 }
 
-impl BbApi for FakeVoice {
-    fn targets(&self) -> BbFuture<'_, Result<Targets, BbError>> {
-        Box::pin(async move { Ok(Targets::default()) })
+fn unused<T: Send + 'static>() -> WorkFuture<'static, T> {
+    Box::pin(async { Err(WorkError::new("unused", "unused")) })
+}
+
+fn turn(state: WorkState) -> WorkResult {
+    WorkResult {
+        state,
+        cursor: None,
+        spoken: None,
+        text: String::new(),
+        detail: serde_json::Value::Null,
+    }
+}
+
+fn finished_turn() -> WorkResult {
+    WorkResult {
+        cursor: Some(77),
+        spoken: Some("Готово, тесты починены.".to_owned()),
+        text: "details".to_owned(),
+        ..turn(WorkState::Finished)
+    }
+}
+
+fn unreachable_server() -> WorkError {
+    WorkError::new("assistant_unavailable", "Сервер агентов недоступен.")
+}
+
+impl AgentWork for FakeVoice {
+    fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+        unused()
     }
 
-    fn status(&self, _query: StatusQuery) -> BbFuture<'_, Result<StatusResult, BbError>> {
-        Box::pin(async move { Ok(StatusResult::default()) })
+    fn start(&self, _request: StartWork) -> WorkFuture<'_, Started> {
+        unused()
     }
 
-    fn validate_spawn(&self, _request: SpawnRequest) -> BbFuture<'_, Result<(), BbError>> {
-        Box::pin(async move { Ok(()) })
+    fn status<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, WorkStatus> {
+        unused()
     }
 
-    fn spawn(&self, _request: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, BbError>> {
-        Box::pin(async move { Ok(SpawnResult::default()) })
-    }
-
-    fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
-        Box::pin(async move {
-            self.sends.lock().expect("send").push(request);
-            if let Some(error) = self.send_error.lock().expect("send").clone() {
-                return Err(error);
-            }
-            Ok(SendResult {
-                thread_id: self
-                    .sends
-                    .lock()
-                    .expect("send")
-                    .last()
-                    .map(|request| request.thread_id.clone())
-                    .unwrap_or_default(),
-                after_seq: 42,
-                ..SendResult::default()
-            })
-        })
-    }
-
-    fn turn_result(
-        &self,
-        _request: TurnResultRequest,
-    ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
+    fn result<'a>(&'a self, _id: &'a str, _after: i64) -> WorkFuture<'a, WorkResult> {
         Box::pin(async move {
             if let Some(error) = self.turn_error.lock().expect("turns").clone() {
                 return Err(error);
             }
             let mut turns = self.turns.lock().expect("turns");
-            Ok(turns.pop_front().unwrap_or(TurnResultResult {
-                status: "running".to_owned(),
-                ..TurnResultResult::default()
-            }))
+            Ok(turns
+                .pop_front()
+                .unwrap_or_else(|| turn(WorkState::Running)))
         })
     }
 
-    fn stop<'a>(&'a self, thread_id: &'a str) -> BbFuture<'a, Result<serde_json::Value, BbError>> {
-        Box::pin(async move { Ok(serde_json::json!({ "threadId": thread_id })) })
+    fn send(&self, _request: SendWork) -> WorkFuture<'_, Sent> {
+        Box::pin(async move {
+            if let Some(error) = self.send_error.lock().expect("send").clone() {
+                return Err(error);
+            }
+            Ok(Sent {
+                cursor: 42,
+                detail: serde_json::Value::Null,
+            })
+        })
+    }
+
+    fn stop<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, serde_json::Value> {
+        unused()
     }
 }
 
@@ -155,14 +164,13 @@ fn base_deps(clock: Arc<dyn Clock>) -> Arc<Deps> {
         status_timeout: Duration::from_secs(2),
         report_timeout: Duration::from_secs(2),
         log_byte_cap: Arc::new(AtomicUsize::new(64 << 10)),
-        bb: None,
-        bb_targets: None,
-        bb_pending: Arc::new(KeyedStore::<SpawnAction>::new(
+        agent_names: None,
+        pending_spawn: Arc::new(KeyedStore::<SpawnAction>::new(
             Duration::from_secs(90),
             clock,
         )),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work: None,
+        agent_mode: Arc::new(AgentMode::new()),
+        agent_work: None,
         currency: None,
     })
 }
@@ -174,7 +182,7 @@ fn voice_options(
     clock: Arc<dyn Clock>,
 ) -> voice::Options {
     voice::Options {
-        work: Arc::new(BbWork::new(fake)),
+        work: fake,
         routes: voice::ProfileRoutes::parse(voice::DEFAULT_PROFILE_ROUTES).expect("routes"),
         mode,
         metrics: Arc::new(Metrics::new()),
@@ -198,25 +206,12 @@ fn scenario_router(scenario: &str, worlds: &Worlds) -> Router {
     match scenario {
         "voice_result" => {
             let mut turns = fake.turns.lock().expect("turns");
-            turns.push_back(TurnResultResult {
-                status: "idle".to_owned(),
-                spoken: Some("Готово, тесты починены.".to_owned()),
-                text: "details".to_owned(),
-                completed_seq: Some(77),
-                ..TurnResultResult::default()
-            });
-            turns.push_back(TurnResultResult {
-                status: "waiting_input".to_owned(),
-                ..TurnResultResult::default()
-            });
-            turns.push_back(TurnResultResult {
-                status: "failed".to_owned(),
-                ..TurnResultResult::default()
-            });
+            turns.push_back(finished_turn());
+            turns.push_back(turn(WorkState::WaitsForOwner));
+            turns.push_back(turn(WorkState::Failed));
         }
         "voice_result_errors" => {
-            *fake.turn_error.lock().expect("turns") =
-                Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
+            *fake.turn_error.lock().expect("turns") = Some(unreachable_server());
         }
         _ => {}
     }
@@ -261,8 +256,7 @@ fn before_step(scenario: &str, step: usize, worlds: &Worlds) {
         }
         ("voice_utterance_routes", 10) => {
             world.mode.enter("thr_agent");
-            *world.fake.send_error.lock().expect("send") =
-                Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
+            *world.fake.send_error.lock().expect("send") = Some(unreachable_server());
         }
         ("voice_state", 5) => world.mode.exit(),
         _ => {}
@@ -299,16 +293,7 @@ async fn voice_contract_fixtures() {
 #[tokio::test]
 async fn the_real_voice_proxy_client_sees_completed_seq() {
     let fake = Arc::new(FakeVoice::default());
-    fake.turns
-        .lock()
-        .expect("turns")
-        .push_back(TurnResultResult {
-            status: "idle".to_owned(),
-            spoken: Some("Готово, тесты починены.".to_owned()),
-            text: "details".to_owned(),
-            completed_seq: Some(77),
-            ..TurnResultResult::default()
-        });
+    fake.turns.lock().expect("turns").push_back(finished_turn());
     let mode = Arc::new(AgentMode::new());
     mode.enter("thr_agent");
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
@@ -354,7 +339,7 @@ async fn the_real_voice_proxy_client_sees_completed_seq() {
         .utterance("почини тесты", Profile::Personal)
         .await
         .expect("utterance");
-    assert_eq!(utterance.route, Route::Bb);
+    assert_eq!(utterance.route, Route::Agent);
     assert_eq!(utterance.thread_id.as_deref(), Some("thr_agent"));
     assert_eq!(utterance.after_seq, Some(42));
     assert_eq!(utterance.ok, Some(true));

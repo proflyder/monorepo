@@ -234,7 +234,7 @@ fn host_fixture_maps_to_the_contract() {
         .iter()
         .map(|guest| guest["name"].as_str().expect("name"))
         .collect();
-    assert_eq!(order, ["vpn", "haos", "lab-k3s", "bb", "sandbox"]);
+    assert_eq!(order, ["vpn", "haos", "lab-k3s", "agents", "sandbox"]);
     assert_eq!(
         value["guests"][0],
         json!({
@@ -527,11 +527,10 @@ pub fn empty_deps() -> crate::tools::Deps {
         status_timeout: Duration::from_secs(1),
         report_timeout: Duration::from_secs(1),
         log_byte_cap: Arc::new(AtomicUsize::new(1)),
-        bb: None,
-        bb_targets: None,
-        bb_pending: Arc::new(KeyedStore::new(Duration::from_secs(60), clock)),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work: None,
+        agent_names: None,
+        pending_spawn: Arc::new(KeyedStore::new(Duration::from_secs(60), clock)),
+        agent_mode: Arc::new(AgentMode::new()),
+        agent_work: None,
         currency: None,
         scheduler: None,
         push: None,

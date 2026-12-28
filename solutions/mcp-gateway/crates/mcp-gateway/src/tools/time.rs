@@ -1243,14 +1243,13 @@ mod tests {
             status_timeout: Duration::from_secs(1),
             report_timeout: Duration::from_secs(1),
             log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
-            bb: None,
-            bb_targets: None,
-            bb_pending: Arc::new(KeyedStore::new(
+            agent_names: None,
+            pending_spawn: Arc::new(KeyedStore::new(
                 Duration::from_secs(60),
                 Arc::new(FixedClock("2026-11-12T12:00:00+05:00".parse().unwrap())),
             )),
-            bb_mode: Arc::new(AgentMode::new()),
-            assistant_work: None,
+            agent_mode: Arc::new(AgentMode::new()),
+            agent_work: None,
             currency: None,
             scheduler: Some(scheduler),
             push: None,
