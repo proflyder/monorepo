@@ -694,6 +694,7 @@ export const config = {
       paths: [
         "solutions/mcp-gateway/**",
         "solutions/agent-host/crates/agent-work/**",
+        "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
         "platform/deploy-rs/**",
@@ -1477,6 +1478,16 @@ export const config = {
       paths: ["solutions/heartbeat/**", "projects/home/cloudflare/heartbeat/**"],
       js: {
         tests: ["solutions/heartbeat/src"],
+      },
+    },
+
+    {
+      id: "bb-home-dispatcher",
+      platform: "js",
+      title: "solutions/bb-home-dispatcher (bb home dispatcher plugin)",
+      paths: ["solutions/bb-home-dispatcher/**"],
+      js: {
+        tests: ["solutions/bb-home-dispatcher/tests"],
       },
     },
 
