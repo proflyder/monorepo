@@ -43,10 +43,7 @@ impl Check<'_> {
             findings.push(crate::backup::finding(self.root));
         }
         findings.push(self.listener(&record));
-        findings.push(result(
-            "T3 Code answers",
-            answers(self.config.t3_port).map(|()| self.config.origin()),
-        ));
+        findings.push(self.t3());
         findings.push(result(
             "the adapter can get a pairing code",
             probe(self.root, Door::Signals).map(|()| "a code was made and thrown away".to_owned()),
@@ -127,6 +124,15 @@ impl Check<'_> {
             "only T3 of the hub has the port, on loopback",
             listening.map(|()| self.config.origin()),
         )
+    }
+
+    fn t3(&self) -> Finding {
+        let answer = answers(self.config.t3_port).map(|()| self.config.origin());
+        #[cfg(unix)]
+        let answer = answer.map_err(|error| {
+            crate::system::autostart::explain(self.root, &self.config.owner.home, error)
+        });
+        result("T3 Code answers", answer)
     }
 
     fn guard(&self) -> Finding {
