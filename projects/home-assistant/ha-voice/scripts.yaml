@@ -1795,7 +1795,10 @@ scenario_run:
     scheduler, not in HA. It never guesses an id and never edits a definition.
     Returns status: ok (the run is queued), or error with a code: empty_label,
     not_configured, list_failed, not_found, run_failed (the scheduler refused),
-    run_unconfirmed (no answer, the run may still start).
+    run_unconfirmed (no answer, the run may still start), all_offline (every
+    device of the scenario is unreachable, nothing can switch). When offline is
+    present, it lists the names of unreachable devices, which will not switch:
+    name them and never say that everything was switched.
   mode: parallel
   max: 5
   fields:
@@ -1885,6 +1888,29 @@ scenario_run:
         - stop: "scenario label not found"
           response_variable: scenario_result
     - variables:
+        scenario_devices: >-
+          {%- set seen = namespace(entries=[], offline=[]) -%}
+          {%- for scenario in scenario_list_content.get('scenarios', []) if scenario is mapping and scenario.get('id') == scenario_id -%}
+          {%- for step in scenario.get('steps', []) if step is mapping and step.get('catalog') is mapping -%}
+          {%- set entry = step.get('catalog').get('entryId', '') | string -%}
+          {%- if entry not in seen.entries -%}
+          {%- set seen.entries = seen.entries + [entry] -%}
+          {%- set domain = entry.split('.')[0] -%}
+          {%- set offline_states = {
+                'light': ['unavailable', 'unknown'],
+                'switch': ['unavailable', 'unknown'],
+                'script': ['unavailable', 'unknown'],
+                'scene': ['unavailable'],
+                'button': ['unavailable'],
+              }.get(domain, []) -%}
+          {%- if offline_states and states(entry) in offline_states -%}
+          {%- set seen.offline = seen.offline + [state_attr(entry, 'friendly_name') | default(entry, true) | string | trim] -%}
+          {%- endif -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ {'total': seen.entries | length, 'offline': seen.offline} }}
+    - variables:
         scenario_idempotency_key: >-
           {{ ('voice-scenario-' ~ context.id) if (context is defined and context.id is defined and context.id | string | trim != '') else '' }}
     - service: rest_command.scenario_rpc
@@ -1906,8 +1932,13 @@ scenario_run:
             message: "scenario_run: RunScenario failed or was not confirmed"
     - variables:
         scenario_result: >-
-          {{ {'status': 'ok', 'code': '', 'label': scenario_label} if 200 <= scenario_run_status < 300
-             else {'status': 'error', 'code': 'run_failed' if scenario_run_status > 0 else 'run_unconfirmed', 'label': scenario_label} }}
+          {%- set offline = scenario_devices.offline -%}
+          {%- if scenario_run_status == 0 -%}{%- set code = 'run_unconfirmed' -%}
+          {%- elif not 200 <= scenario_run_status < 300 -%}{%- set code = 'run_failed' -%}
+          {%- elif offline and offline | length == scenario_devices.total -%}{%- set code = 'all_offline' -%}
+          {%- else -%}{%- set code = '' -%}
+          {%- endif -%}
+          {{ dict({'status': 'error' if code else 'ok', 'code': code, 'label': scenario_label}, **({'offline': offline} if offline else {})) }}
     - stop: "scenario run"
       response_variable: scenario_result
 

@@ -213,8 +213,28 @@ queues one `RunScenario` with an idempotency key from `context.id`. The
 script returns `status` (`ok` or `error`) and an error `code`, because HA reports
 a finished script to the assistant as a success either way. `ok` means the run
 is queued, not that the lights have changed. Both intents speak this result, so a
-failed or unconfirmed run is not announced as done. Every error also logs a
-`system_log` warning; no guessed id, no HA actions.
+failed or unconfirmed run is not announced as done. Every error before or in the
+`RunScenario` call also logs a `system_log` warning; no guessed id, no HA actions.
+
+The script also checks the current HA state of the scenario's `catalog` steps,
+because HA accepts a service call for a device without power. Unreachable devices
+come back as friendly names in `offline`; the key is absent when all are
+reachable. The run is still queued for the rest. If every device is offline the
+result is `error` / `all_offline`, so no caller can take it for a success. The run
+is queued in that case too: a `speak` step still works and the history shows the
+failure.
+
+Traps:
+
+- The state rule copies `available` of the ha-bridge catalog: `unknown` is normal
+  for a button never pressed and a scene never activated, but means offline for
+  `light`, `switch` and `script`. Change both together.
+- Synthetic entries (`toggle.*`, `volume.*`, `action.*`) are not HA entities, so
+  the script cannot check them. They count as reachable; the executor checks them.
+- With `continueOnError: false` the executor stops at the first offline device,
+  so later reachable devices do not switch either. Both seeded scenarios set `true`.
+- HA notices a lost device only on its next poll. Just after a power cut the
+  answer can still be the normal one.
 
 The sentences also accept what speech recognition makes of a quick «я сел»
 («весел работать», «все сел работать») and a correction before the phrase («нет,

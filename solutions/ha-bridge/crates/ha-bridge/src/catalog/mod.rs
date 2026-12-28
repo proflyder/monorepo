@@ -587,6 +587,7 @@ pub fn build_with_toggles(raws: &[Raw], rules: &Rules, toggles: &[ToggleRule]) -
         let state = raw.state.trim().to_lowercase();
         let available = match kind {
             Kind::Button => !state.is_empty() && state != "unavailable",
+            Kind::Scenario if domain == "scene" => !state.is_empty() && state != "unavailable",
             _ => !state.is_empty() && state != "unavailable" && state != "unknown",
         };
         let mut entry = Entry {
@@ -1459,6 +1460,24 @@ mod tests {
                 "switch.desk_fan"
             ]
         );
+    }
+
+    #[test]
+    fn a_scene_that_was_never_activated_is_available() {
+        for (entity, state, available) in [
+            ("scene.movie", "unknown", true),
+            ("scene.movie", "unavailable", false),
+            ("script.blackout", "unknown", false),
+        ] {
+            let raw = Raw {
+                entity: entity.to_owned(),
+                state: state.to_owned(),
+                scenario: true,
+                ..Raw::default()
+            };
+            let entries = build(&[raw], &rules());
+            assert_eq!(entries[0].available, available, "{entity} {state}");
+        }
     }
 
     #[test]
