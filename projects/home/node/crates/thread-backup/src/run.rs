@@ -13,7 +13,7 @@ use crate::catalog::{Catalog, read};
 use crate::config::{Config, Server};
 use crate::keys::{PrivateKey, PublicKey};
 use crate::restore::check;
-use crate::send::{Answer, Sender};
+use crate::send::{Answer, NO_ACCOUNT, Sender};
 use crate::sessions::{Homes, Sessions};
 use crate::snapshot::Selection;
 use crate::state::{Built, Failure, Foreign, Sent, State, day};
@@ -129,13 +129,19 @@ impl Backup {
         if !key.try_exists()? || !public.try_exists()? {
             remove_if_present(&key)?;
             remove_if_present(&public)?;
-            complete(
+            let made = complete(
                 Command::new(SSH_KEYGEN)
                     .args(["-q", "-t", "ed25519", "-N", "", "-C", "t3-backup", "-f"])
                     .arg(&key)
                     .stdin(Stdio::null()),
-            )
-            .context("cannot create the key of the sender")?;
+            );
+            if let Err(error) = made {
+                ensure!(
+                    !error.to_string().contains(NO_ACCOUNT),
+                    "ssh-keygen cannot look up your account, because this terminal is older than your login session: quit the terminal app, open it again and repeat the command; the public key is kept"
+                );
+                return Err(error).context("cannot create the key of the sender");
+            }
         }
         Ok(std::fs::read_to_string(public)?.trim().to_owned())
     }

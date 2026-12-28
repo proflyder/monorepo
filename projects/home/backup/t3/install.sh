@@ -2,7 +2,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FILES=(receive.py keep.py README.md setup.sh t3-backup.service t3-backup.path t3-backup.timer)
+FILES=(receive.py keep.py README.md setup.sh t3-backup.service t3-backup.path t3-backup.timer 60-inotify.conf)
 COMMAND="/usr/bin/python3 -I /usr/local/lib/t3-backup/receive.py /var/lib/t3-backup/incoming"
 DRY_RUN=false
 TARGET=""

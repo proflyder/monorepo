@@ -29,8 +29,14 @@ mise run admin:t3-backup-install
 ```
 
 The last line is the host key of the node. The Mac pins it with `hub backup server
---host-key`, so take it from here and not from `ssh-keyscan`. A repeated install replaces the programs and the sender key and keeps
-the copies.
+--host-key`, so take it from here and not from `ssh-keyscan`. A repeated install replaces
+the programs and the sender key and keeps the copies. The install fails when
+`t3-backup.path` or `t3-backup.timer` is not active afterwards.
+
+It also writes `/etc/sysctl.d/60-inotify.conf`, which raises `fs.inotify.max_user_instances`
+of the whole node to 1024. With the default of 128 the pods and systemd had used up the
+instances of `root`, and `t3-backup.path` ended with "Failed to enter waiting state: Too many
+open files".
 
 ## Check
 

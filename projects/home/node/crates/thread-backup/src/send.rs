@@ -12,7 +12,7 @@ use crate::state::Built;
 const ALIAS: &str = "t3-backup-server";
 const LONGEST_ANSWER: u64 = 200;
 const LONGEST_MESSAGE: usize = 300;
-const NO_ACCOUNT: &str = "No user exists for uid";
+pub(crate) const NO_ACCOUNT: &str = "No user exists for uid";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
