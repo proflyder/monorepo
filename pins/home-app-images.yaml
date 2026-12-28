@@ -13,10 +13,10 @@ data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.780@sha256:f9654daa76f5a174a8aa71e90b09ea2ad75c988363615389ea4360ddf20c78dc" # {"$imagepolicy": "flux-system:agent-host"}
   BUILD_ID: "f4a0e685ffec"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot:1.0.780@sha256:6a2863149fa91258e22e7ffe80f77c3f6efe27c1a6016c6421ee8cac58915444" # {"$imagepolicy": "flux-system:currency-bot"}
-  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.780@sha256:c5316b446b3ecc33e9583d33592104788ce7d7d58d8a60757b18378be79d8546" # {"$imagepolicy": "flux-system:ha-bridge"}
-  HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync:1.0.780@sha256:35a618216ea3c0d0f03fe994d66b60d5457a9aec1c3439290ef94d3071d5df11" # {"$imagepolicy": "flux-system:ha-config-sync"}
+  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.781@sha256:b82492a45fa1e2b7fbea86554217677dc23ab6af6619fc9b0cefe14673029d70" # {"$imagepolicy": "flux-system:ha-bridge"}
+  HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync:1.0.781@sha256:5257cbf738804f21b108f672c779c3de80f3c8fc139bfd1c232bf59bc59a9ae3" # {"$imagepolicy": "flux-system:ha-config-sync"}
   HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control:1.0.781@sha256:46f230ae4481bf6e40dd5fa51d48fa8d4aba0091c63d67cb8d05bc33d636789c" # {"$imagepolicy": "flux-system:ha-control"}
-  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario:1.0.780@sha256:0220133aeb60f24cf4c20a962306f90eb6a0cdf4aef15dd36d01ba3906dc0747" # {"$imagepolicy": "flux-system:ha-scenario"}
+  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario:1.0.781@sha256:735fd00736de48dc16962c00e5aaddda8a2fb003b1f49963bfdaf5e4e95f6411" # {"$imagepolicy": "flux-system:ha-scenario"}
   HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter:1.0.780@sha256:6a337a61cd1ef50847cb006d3363621bb719f4d42fd95761b3ea1ec59c7f33a3" # {"$imagepolicy": "flux-system:health-exporter"}
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
