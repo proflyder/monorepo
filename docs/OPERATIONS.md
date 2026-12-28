@@ -31,8 +31,8 @@ Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
 `backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the
 target's documented command; a UI-only target (HA backup) prints `manual`.
 `backup:status` compares the last success of every item (each guest archive, the
-offsite metric, both bb files, the OpenBao CronJob) with a 30 hour limit, the
-same as the alerts, and fails on a missing or older one. Cluster targets take
+offsite metric, both bb files, the OpenBao CronJob) with a 30 hour limit, copies
+of T3 threads with 3 days, the same as the alerts, and fails on a missing or older one. Cluster targets take
 the admin kubeconfig through fnox and the tunnel, like `mise run kubectl`.
 Restore is not automated; the output names the `restore_doc`.
 
@@ -147,6 +147,13 @@ interactive CLI in the pod with the same environment as turns. Details:
 | copies of T3 threads | `projects/home/backup/t3/README.md` |
 | code-index | `solutions/code-index/README.md` |
 | tests | `TESTING.md` |
+
+## Copies of T3 threads
+
+Get a copy from the K3s node or from Google Drive
+([commands](../projects/home/backup/t3/README.md#get-a-copy-for-a-restore)) and
+[restore it on the Mac](../projects/home/node/THREAD-BACKUP.md#restore). It needs
+the private key from the owner's password manager.
 
 ## code-index
 

@@ -107,6 +107,10 @@ fn a_node_from_an_ended_session_says_why_no_copy_leaves() {
     contained_without_accounts(test, |lab| {
         installed(lab);
         let (_, public) = keys(lab);
+        let refused = lab.hub(&["backup", "init", "--public-key", &public]);
+        assert!(!refused.succeeded);
+        assert!(refused.text.contains("open it again"), "{}", refused.text);
+        lab.hub(&["backup", "status"]).expect("server    none");
         for name in ["sender_ed25519", "sender_ed25519.pub"] {
             let path = lab.root.path(THREAD_BACKUP).join(name);
             std::fs::write(path, HOST_KEY).expect("key");

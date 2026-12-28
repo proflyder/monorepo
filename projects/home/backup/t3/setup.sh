@@ -22,7 +22,16 @@ install -o root -g root -m 0644 "$HERE/receive.py" "$HERE/keep.py" "$HERE/README
 install -o root -g root -m 0644 "$HERE/authorized_keys" "$STATE/home/.ssh/authorized_keys"
 install -o root -g root -m 0644 "$HERE"/t3-backup.{service,path,timer} /etc/systemd/system/
 
+install -o root -g root -m 0644 "$HERE/60-inotify.conf" /etc/sysctl.d/60-inotify.conf
+sysctl --quiet --load=/etc/sysctl.d/60-inotify.conf
+
 systemctl daemon-reload
-systemctl enable --now t3-backup.path t3-backup.timer
+systemctl enable t3-backup.path t3-backup.timer
+for unit in t3-backup.path t3-backup.timer; do
+  if ! systemctl restart "$unit" || ! systemctl is-active --quiet "$unit"; then
+    echo "setup: $unit does not run, see: systemctl status $unit" >&2
+    exit 1
+  fi
+done
 systemctl start t3-backup.service
 echo "host key: $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"

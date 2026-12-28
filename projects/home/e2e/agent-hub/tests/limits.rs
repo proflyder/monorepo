@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use agent_hub_e2e::app::{Manner, RecordingApp};
@@ -20,11 +21,12 @@ use hub_transport::tls::Secured;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval};
 
 const RELAY_KIB: u64 = 64 * 1024;
 const ADDED_ROUND_TRIP: Duration = Duration::from_millis(10);
 const USABLE: Duration = Duration::from_secs(1);
+const BETWEEN_STRANGERS: Duration = Duration::from_millis(20);
 const SPARE_DESCRIPTORS: usize = 4;
 
 struct Lab {
@@ -171,20 +173,22 @@ async fn a_handshake_that_never_continues_gives_its_place_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_session_finds_a_place_while_many_others_begin() {
-    const BEGINNING: usize = 200;
+    const STREAMS_PER_NODE: usize = 64;
     const SESSIONS: usize = 20;
     let lab = lab(Manner::Echo).await;
     let mut stream = lab.open(&laptop()).await;
     let calm = lab.relay.usage();
     let hello: Arc<[u8]> = recorded_hello(&lab.node.id()).await.into();
-    let mut beginning = JoinSet::new();
-    for _ in 0..BEGINNING {
-        beginning.spawn(begin_again_and_again(
-            lab.relay.ports.clients,
-            hello.clone(),
-        ));
-    }
-    tokio::time::sleep(USABLE).await;
+    let begun = Arc::new(AtomicUsize::new(0));
+    let beginning = tokio::spawn(keep_beginning(
+        lab.relay.ports.clients,
+        hello,
+        begun.clone(),
+    ));
+    eventually("strangers want every place", PATIENCE, async || {
+        begun.load(Ordering::Relaxed) > 2 * STREAMS_PER_NODE
+    })
+    .await;
     let client = Channels::new(TcpDialers, signer(phone().seed), PATIENCE).expect("client");
     let endpoint = Endpoint {
         node_key: lab.node.key,
@@ -192,22 +196,31 @@ async fn a_new_session_finds_a_place_while_many_others_begin() {
     };
     let app = AppId::parse(APP).expect("app");
     for _ in 0..SESSIONS {
+        let asked = Instant::now();
         let opened = client.open_app(&endpoint, &app).await;
+        assert!(asked.elapsed() < USABLE, "{:?}", asked.elapsed());
         echo(&mut opened.expect("a session").stream, b"a new session").await;
         assert!(round_trip(&mut stream).await < USABLE);
     }
-    beginning.shutdown().await;
+    beginning.abort();
+    assert!(beginning.await.expect_err("still going on").is_cancelled());
     lab.settles_at(calm.descriptors).await;
 }
 
-async fn begin_again_and_again(relay: SocketAddr, hello: Arc<[u8]>) {
+async fn keep_beginning(relay: SocketAddr, hello: Arc<[u8]>, begun: Arc<AtomicUsize>) {
+    let mut pace = interval(BETWEEN_STRANGERS);
+    pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut open = JoinSet::new();
     loop {
-        if let Ok(mut started) = TcpStream::connect(relay).await
-            && started.write_all(&hello).await.is_ok()
-        {
-            let _end = started.read_to_end(&mut Vec::new()).await;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        pace.tick().await;
+        let (hello, begun) = (hello.clone(), begun.clone());
+        open.spawn(async move {
+            let mut started = TcpStream::connect(relay).await.expect("relay");
+            if started.write_all(&hello).await.is_ok() {
+                begun.fetch_add(1, Ordering::Relaxed);
+                let _end = started.read_to_end(&mut Vec::new()).await;
+            }
+        });
     }
 }
 

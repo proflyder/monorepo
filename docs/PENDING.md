@@ -294,7 +294,8 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Mac node.** The owner installed 0.1.64 on 2026-12-27; an agent created files
       (`projects/home/node/MAC.md`). Not checked: Codex there, sleep of the
       computer with an open grant, the notification at the end of a turn, access away
-      from home, a forced failed update, `remove` and autostart with the real launchd.
+      from home, a forced failed update, `remove`. launchd runs the node there; not checked
+      with it: logout and login, and a restart of the Mac.
 - [ ] **Windows node.** The owner installed 0.1.66 on 2026-12-27; Codex and a second agent
       created files, and an approval from the phone works
       (`projects/home/node/WINDOWS.md`). Not checked: sleep of the computer with an open
@@ -304,11 +305,11 @@ Each stage is its own PR with its own checks; software facts are in
       is tested with a fake T3. Next, on the Mac: switch it on, enrol one assistant,
       start a task in a new working copy and in the project folder, open the access
       from the phone, restart the Mac, revoke.
-- [ ] **Copies of T3 threads.** Receiver (`projects/home/backup/t3`) and sender
-      (`hub backup`, `projects/home/node/THREAD-BACKUP.md`) are not installed. Next: update the
-      Mac node, make the keys, the OpenBao path, `admin:t3-backup-install`, a first copy, a
-      restore with the real key by the owner, then the alerts. The copy of
-      the bb server stays until that restore has worked. The Windows node has no copy.
+- [ ] **Copies of T3 threads.** The receiver runs on the K3s node, and the first real copy
+      arrived and is on Google Drive (`projects/home/backup/t3`,
+      `projects/home/node/THREAD-BACKUP.md`). Not checked: a restore with the owner's key and the
+      import into T3. The copy of the bb server stays until both have worked. The Windows node
+      has no copy.
 - [ ] **Guard on a real node.** `hub-guard` is tested on macOS with a relay on
       loopback. Next: run it on Linux under its systemd unit, suspend a laptop
       with an open stream, and enrol a phone with real key attestation. The node

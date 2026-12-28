@@ -33,7 +33,9 @@ Do this in a terminal that no agent reads and that does not record its output.
 1. `keygen` shows the private key once. Save it in the password manager, then press Enter:
    the screen is cleared and the public key stays. The private key is never written to the disk.
 2. `init` takes the public key and prints the SSH key of the sender. The server needs it for
-   its [installation](../backup/t3/README.md#install).
+   its [installation](../backup/t3/README.md#install). In a terminal opened before the last
+   login `ssh-keygen` cannot find the account. `init` then asks to quit the terminal app, open
+   it again and repeat the command; the public key is already saved.
 3. `check-key` asks for the key from the password manager and opens a local test file with it.
    After the first copy it opens the real one, so run it again then.
 
@@ -72,8 +74,7 @@ The last one means that another program has the sender key, unless the node was 
 that day.
 
 A node started by hand outlives a logout, and macOS then no longer tells `ssh` who the owner
-is. The status says that the
-login session has ended; `hub stop` and `hub start` fix it.
+is. The status says that the login session has ended; `hub stop` and `hub start` fix it.
 
 ## Restore
 

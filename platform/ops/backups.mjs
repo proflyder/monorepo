@@ -17,6 +17,8 @@ export const REQUIRED_FIELDS = [
 
 export const DAILY_LIMIT_HOURS = 30;
 
+export const THREADS_LIMIT_HOURS = 72;
+
 export function newestArchives(stdout) {
   const newest = {};
   for (const { vmid, ctime } of JSON.parse(stdout)) {
@@ -25,18 +27,26 @@ export function newestArchives(stdout) {
   return newest;
 }
 
-export function offsiteSuccess(stdout) {
+function lastSuccess(stdout, prefix, item, timestamp) {
   const metric = (name) => {
-    const match = new RegExp(`^home_offsite_backup_${name} (\\S+)$`, "m").exec(stdout);
+    const match = new RegExp(`^${prefix}_${name} (\\S+)$`, "m").exec(stdout);
     if (!match) {
-      throw new Error(`metric home_offsite_backup_${name} is missing`);
+      throw new Error(`metric ${prefix}_${name} is missing`);
     }
     return Number(match[1]);
   };
   if (metric("last_run_success") !== 1) {
     throw new Error("the last run failed");
   }
-  return { offsite: metric("last_success_timestamp_seconds") };
+  return { [item]: metric(timestamp) };
+}
+
+export function offsiteSuccess(stdout) {
+  return lastSuccess(stdout, "home_offsite_backup", "offsite", "last_success_timestamp_seconds");
+}
+
+export function threadCopies(stdout) {
+  return lastSuccess(stdout, "home_t3_backup", "copy", "last_copy_timestamp_seconds");
 }
 
 export function fileTimes(stdout) {
@@ -146,6 +156,26 @@ export const TARGETS = [
       "check; it reads data from Drive and loads the uplink. " +
       "`restic snapshots` is a lighter alternative.",
     restore_doc: "docs/OPERATIONS.md#offsite-backup-google-drive-and-restic",
+  },
+  {
+    id: "t3-threads",
+    title: "Copies of T3 threads from the Mac, mirrored to Google Drive",
+    schedule: "daily while the Mac node runs; 7 daily and 4 weekly copies",
+    where: "K3s node (ssh alias k3s)",
+    status: {
+      ssh: "k3s",
+      shell: "cat /var/lib/node-exporter-textfile/t3_backup.prom",
+      successes: threadCopies,
+      expected: ["copy"],
+      maxAgeHours: THREADS_LIMIT_HOURS,
+    },
+    run: null,
+    manual_note: "Only the Mac can make a copy: run `~/AgentHub/hub backup now` there.",
+    verify: null,
+    verify_note:
+      "The server cannot decrypt a copy. `~/AgentHub/hub backup check-key` on the Mac " +
+      "asks for the private key and opens the last one.",
+    restore_doc: "docs/OPERATIONS.md#copies-of-t3-threads",
   },
   {
     id: "bb-db",

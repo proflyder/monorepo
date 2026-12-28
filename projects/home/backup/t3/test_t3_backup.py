@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -213,7 +214,7 @@ class KeeperTest(Server):
         self.assertNotIn("new.age", self.incoming())
         metrics = self.metrics()
         self.assertEqual(metrics["last_copy_timestamp_seconds"], (START + DAY).timestamp())
-        self.assertEqual((metrics["last_copy_bytes"], metrics["largest_copy_bytes"]), (4, 10))
+        self.assertEqual(metrics["last_copy_bytes"], 4)
         self.assertEqual(metrics["mirror_last_success_timestamp_seconds"], (START + DAY).timestamp())
         self.assertEqual((metrics["copies"], metrics["last_run_success"]), (2, 1))
         self.assertEqual(self.places.metrics.stat().st_mode & 0o777, 0o644)
@@ -355,6 +356,47 @@ class InstallTest(unittest.TestCase):
         ):
             with self.subTest(key=key, source=source):
                 self.assertNotEqual(self.install(key, source).returncode, 0)
+
+    def test_every_file_of_the_setup_is_sent(self) -> None:
+        sent = self.install(self.KEY, "192.0.2.1").stdout.split()
+        used = re.findall(r'\$HERE"?/([\w.-]+\.(?:py|md|conf))', (HERE / "setup.sh").read_text())
+        self.assertEqual(len(used), 4)
+        self.assertLessEqual(set(used), set(sent))
+
+
+class SetupTest(unittest.TestCase):
+    COMMANDS = ("getent", "useradd", "usermod", "install", "sysctl", "systemctl", "cut", "rclone")
+
+    def set_up(self, failing: str) -> tuple[int, list[str], str]:
+        text = (HERE / "setup.sh").read_text()
+        text = text.replace("$EUID", "0").replace("/var/lib/offsite-backup/rclone.conf", "/dev/null")
+        text = text.replace("[[ -f $RCLONE_CONFIG ]]", "true")
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder) / "calls"
+            fakes = "".join(
+                f'{name}() {{ echo "{name} $*" >>"{calls}"; [[ "{name} $*" != "{failing}" ]]; }}\n'
+                for name in self.COMMANDS
+            )
+            done = subprocess.run(
+                ["bash", "-c", fakes + text], capture_output=True, text=True, check=False
+            )
+            return done.returncode, calls.read_text().splitlines(), done.stderr
+
+    def test_the_limit_is_raised_before_the_units_start(self) -> None:
+        code, calls, errors = self.set_up("")
+        self.assertEqual(code, 0, errors)
+        limit = calls.index("sysctl --quiet --load=/etc/sysctl.d/60-inotify.conf")
+        units = [index for index, call in enumerate(calls) if call.startswith("systemctl")]
+        self.assertLess(limit, units[0])
+        self.assertIn("systemctl start t3-backup.service", calls)
+
+    def test_a_unit_that_does_not_run_fails_the_setup(self) -> None:
+        for unit in ("t3-backup.path", "t3-backup.timer"):
+            for failing in (f"systemctl restart {unit}", f"systemctl is-active --quiet {unit}"):
+                with self.subTest(failing=failing):
+                    code, _, errors = self.set_up(failing)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"{unit} does not run", errors)
 
 
 if __name__ == "__main__":

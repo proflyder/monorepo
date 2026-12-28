@@ -90,6 +90,79 @@ spec:
               36 часов. Проверить расписание automatic backup в HA и
               доступность агента `hassio.local`.
 
+        - alert: T3BackupStale
+          expr: time() - home_t3_backup_last_copy_timestamp_seconds > 3 * 86400
+          for: 10m
+          labels:
+            severity: warning
+            component: backup
+          annotations:
+            summary: "Нет свежей копии тредов T3"
+            description: >-
+              Последняя копия тредов T3 старше трёх дней. На Mac посмотреть
+              `hub backup status`: там написана причина. Если Mac был выключен,
+              копия придёт сама после `hub start`.
+
+        - alert: T3BackupStale
+          expr: absent(home_t3_backup_last_copy_timestamp_seconds)
+          for: 2h
+          labels:
+            severity: warning
+            component: backup
+          annotations:
+            summary: "Нет метрики копий тредов T3"
+            description: >-
+              На K3s-узле нет метрики последней копии больше двух часов.
+              Проверить `t3-backup.timer`, `/var/lib/t3-backup/kept` и
+              textfile-коллектор node-exporter.
+
+        - alert: T3BackupFailed
+          expr: >-
+            home_t3_backup_last_run_success == 0
+            or time() - home_t3_backup_last_run_timestamp_seconds > 3 * 3600
+          for: 3h
+          labels:
+            severity: warning
+            component: backup
+          annotations:
+            summary: "Приём или зеркало копий T3 не работает"
+            description: >-
+              Ежечасный запуск `t3-backup.service` на K3s-узле несколько часов
+              неуспешен или не происходит. Смотреть
+              `journalctl -u t3-backup.service`, место на диске и доступ к
+              Google Drive.
+
+        - alert: T3BackupShrunk
+          expr: >-
+            home_t3_backup_last_copy_bytes
+            < 0.5 * max_over_time(home_t3_backup_last_copy_bytes[3d])
+          for: 10m
+          labels:
+            severity: warning
+            component: backup
+          annotations:
+            summary: "Копия тредов T3 стала намного меньше"
+            description: >-
+              Последняя копия меньше половины самой большой за три дня. Если
+              проекты из списка не убирали и треды не удаляли, проверить на Mac
+              `hub backup plan` и `hub backup check-key`. Через три дня алерт
+              гаснет сам.
+
+        - alert: T3BackupSecondUpload
+          expr: time() - home_t3_backup_second_upload_timestamp_seconds < 86400
+          for: 0m
+          labels:
+            severity: warning
+            component: backup
+          annotations:
+            summary: "Вторая копия тредов T3 за день"
+            description: >-
+              Ключом отправителя пытались положить ещё одну копию за тот же
+              день, она не принята. Если Mac-узел в этот день не
+              переустанавливали, ключ утёк: на Mac удалить
+              `~/AgentHub/thread-backup/sender_ed25519`, повторить
+              `hub backup init` и установить новый ключ на сервер.
+
         - alert: PveNodeExporterDown
           expr: up{job="pve-node"} == 0 or absent(up{job="pve-node"})
           for: 15m
