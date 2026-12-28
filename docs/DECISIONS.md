@@ -101,18 +101,13 @@ decision changes, update this file and `STATE.md`.
     `input_select.ricardo_voice_profile`, changed only explicitly (voice,
     dashboard, Android). Never inferred from the phrase or time, no automatic
     return; it affects only free speech. A read error is a refusal, not a guess.
-26. **The personal assistant sees only the personal bb profile.** The gateway
-    filters work and unknown projects so they look non-existent. Spawning an
-    agent is prepare, confirmation, confirm (TTL 90 s).
-27. **Work speech goes only to the work instance, fail-closed.** bb errors never
+26. **The personal assistant sees only personal agent projects.** Work and
+    unknown projects look non-existent. Spawning an agent is prepare,
+    confirmation, confirm (TTL 90 s).
+27. **Work speech goes only to the work instance, fail-closed.** Errors never
     fall back to the personal one.
-28. **Home services reach bb only through the plugin and an SSH forced
-    command.** The plugin's HTTP listens on loopback on CT 103 (token plus
-    HMAC); `mcp-gateway` uses SSH with a restricted key, pinned `known_hosts` and
-    a forced command. The route through bb Connect is closed.
-29. **bb's built-in MCP is not used for voice:** it is all-or-nothing and cannot
-    restrict projects or profile or return a short refusal. A thin plugin with
-    an explicit contract replaces it.
+28. **Superseded by 96.**
+29. **Superseded by 96.**
 30. **Own credential provider instead of Windows autologon.** The firmware
     cannot tell WoL from the power button, so HA authorises logon with a one-time
     grant issued before WoL. Without a grant the normal PIN logon applies.
@@ -446,7 +441,7 @@ decision changes, update this file and `STATE.md`.
 73. **Instance work content comes from an external workspace, not the
     monorepo.** The monorepo holds only the shared agent-host mechanics.
     Everything about the instance's purpose (instructions, MCP servers, tool
-    policy, prompts, skills, egress domains, default bb project) arrives at
+    policy, prompts, skills, egress domains) arrives at
     runtime from a cloned git repository (`workspace`) and the OpenBao secrets
     `k8s/agent-host-<instance>/{workspace,mcp-env}`. The overlay
     `.agent-host/instance.yaml` only extends the base config and passes the same
@@ -454,11 +449,8 @@ decision changes, update this file and `STATE.md`.
     invalid overlay is not applied: the instance runs on the base and reports it
     in `/health` and to the owner. Tokens live only in the instance secret: git
     gets its token through askpass, the CLI only as environment variables the
-    overlay references as `${NAME}`. bb limits thread control from the
-    assistant, not the client: each instance has its own SSH key with forced
-    command `bb-dispatch --client <id>`, its own HMAC secret and profile list in
-    the `home-dispatcher` plugin; the thread's machine comes from the profile
-    policy in `profiles`.
+    overlay references as `${NAME}`. Access to
+    agents is limited outside of the instance, by the node (90, 96).
 74. **Assistant chats have one store in the agent-host instance.** Sessions,
     messages, attachments and chat events live in the instance SQLite (crate
     `home-chat`); the app (through the mcp-gateway proxy), Telegram and voice
@@ -562,18 +554,8 @@ decision changes, update this file and `STATE.md`.
     provenance subject) stay because self-update, TCC permissions and the logon
     provider depend on them; a rename would need a two-phase release. Details:
     `solutions/bulb/engine/docs/WALLPAPERS.md`.
-83. **Voice does not write to a fixed bb work thread (2026-12).** The work
-    profile already goes to `agent-host-work` (`work=assistant`), so the
-    `thread` route in mcp-gateway, `MCP_BB_DISPATCHER_THREAD_ID`, the plugin
-    setting `dispatcherThreadId` and that thread's nightly compaction
-    (`compactAt`, schedule `dispatcher-compaction`) were removed. The proactive
-    answer feed (`updates` in the plugin and the `bb-dispatch` bridge,
-    `/v1/voice/updates`, the voice-proxy poller) went too: it read only that
-    thread. Personal agent mode works without it: the utterance returns
-    `threadId`/`afterSeq`, the proxy fetches a late answer through
-    `/v1/voice/result`, and plugin thread compaction stays threshold-based in
-    `send`. The old `thread` route value is no longer parsed; leftover
-    `MCP_BB_DISPATCHER_THREAD_ID` and `VOICE_UPDATES*` are ignored.
+83. **Superseded by 96.** Voice still has no fixed work thread and no proactive
+    answer feed.
 84. **The wallpaper engine core is a crate without Bulb; wallpaper packages
     (2026-12).** `wallpaper-engine` (`solutions/bulb/engine/core`) does not
     depend on crate `bulb`; Bulb is crate `bulb-wallpaper`, and the
@@ -696,3 +678,14 @@ decision changes, update this file and `STATE.md`.
     sign-in sessions and every project). The owner names each project, a new one is not
     copied. The sender is a part of the Mac node instead of an own launchd job, so it runs only
     while the node does.
+96. **The agent hub and T3 Code replace bb (2026-12).** Assistants, voice and the app
+    start agents in T3 Code on a node through the agent hub, and the owner reads the same
+    threads in the T3 app. Before that a bb server on CT 103 ran them: two plugins split the
+    profiles, and home services reached it through an SSH forced command. Why: access from
+    outside went through the cloud of bb, and the split between personal and work depended
+    on plugin code with its own keys. The hub has a blind relay at home, and the node
+    decides what each client may reach (90 to 92). Given up: an agent server that is always
+    on (a sleeping Mac starts no agents), profiles with their own logins on one machine, the
+    old threads (they were not moved) and the way back, because the bb code is deleted and
+    not kept behind a switch. The nightly full export is gone too: T3 copies cover only the
+    projects the owner names (95). Supersedes 28, 29 and 83.

@@ -15,7 +15,6 @@ restic before it leaves the K3s node:
 | `ha_bridge` | `ledger.json` from the ha-bridge PVC |
 | `vaultwarden` | online SQLite copy of the vault + tar of attachments, sends and the JWT key |
 | `ha` | newest automatic HA backup, already encrypted by Home Assistant |
-| `bb` | full `bb server export` from CT 103 (bb.db, auth secret, plugins, attachments), optional |
 
 OpenBao seal/recovery keys are **not** in this backup. The script refuses any
 file whose name matches `*seal*`, `*recovery*` or `*.key`. Recovery keys and the
@@ -38,12 +37,6 @@ RCLONE_CONFIG=/var/lib/offsite-backup/rclone.conf
 # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_DEFAULT_REGION
 HA_URL=http://192.0.2.28:8123
 HA_TOKEN_FILE=/etc/offsite-backup/ha.token
-# bb server export pulled over ssh (optional; without BB_SSH_TARGET the
-# source is skipped). The key is restricted on CT 103 to one forced command:
-#   tar -C /var/backups/bb -cf - bb-server-export.tgz
-BB_SSH_TARGET=root@192.0.2.30
-BB_SSH_KEY_FILE=/etc/offsite-backup/bb_ssh_key
-BB_SSH_KNOWN_HOSTS=/etc/offsite-backup/bb_known_hosts
 # optional overrides:
 # OPENBAO_SNAPSHOT_DIR=/srv/k3s/volumes/openbao-backups
 # K3S_STORAGE_DIR=/srv/k3s/runtime/storage
@@ -55,16 +48,9 @@ BB_SSH_KNOWN_HOSTS=/etc/offsite-backup/bb_known_hosts
 # RESTIC_MAINTENANCE_WEEKDAY=6
 # MAX_STAGING_BYTES=2147483648   # refuse uploads above this
 # MAX_REPO_BYTES=5368709120      # fail (and alert) when the repository grows past this
-# BB_SSH_TIMEOUT_SECONDS=900     # ssh pull timeout
 ```
 
-When `BB_SSH_TARGET` is empty, the `bb` source is skipped and a message is
-written to the journal; the other sources are unaffected. The remote archive is
-downloaded as a tar stream, the inner file is checked with `gzip -t`, and the
-gzip is unpacked before upload: restic deduplicates the uncompressed
-`bb/bb-server-export.tar` better across days. The source age comes from the
-tar member mtime and is checked with `MAX_SOURCE_AGE_HOURS` like every other
-source.
+Unknown keys in the env file are ignored.
 
 PVC paths are resolved at runtime by the `_<namespace>_<pvc>` suffix; the
 generated `pvc-<uid>_...` name is never hard-coded. The HA backup list is read
@@ -86,14 +72,12 @@ mise run admin:offsite-install
 mise run admin:offsite-install -- --run-now
 ```
 
-The installer streams the env file, restic password, HA token, optional
-rclone config and the `bb` ssh key/known_hosts over ssh stdin (fnox provides
+The installer streams the env file, restic password, HA token and optional
+rclone config over ssh stdin (fnox provides
 them from OpenBao as `OFFSITE_*_FILE`, see `docs/SECRETS.md`; without fnox it
 falls back to `secrets/home/offsite-*`), runs `restic init` only when
 `restic cat config` fails, and enables `offsite-backup.timer` (daily 04:45
-local, `Persistent=true`). The `bb` key is authorised on CT 103 by
-`install-bb.sh --offsite-pubkey FILE --offsite-from ADDRESS`
-(`projects/home/proxmox/bb/README.md`).
+local, `Persistent=true`).
 
 Manual checks on the node:
 
@@ -162,12 +146,8 @@ new `rclone authorize` on the same Google account.
      the database into its PVC, run `PRAGMA integrity_check`.
    - `ha-bridge/ledger.json` → stop ha-bridge, copy into its PVC.
    - `home-assistant/backup_*.tar` → HA onboarding "restore from backup".
-   - `bb/bb-server-export.tar` → bb server restore:
-     `gzip -c bb-server-export.tar > bb-server-export.tgz`, then
-     `bb server import bb-server-export.tgz --data-dir <dir>`; stop the old
-     server first, run `bb server allow-connect`, and verify threads/plugins.
-     The export contains bb.db, the auth secret, plugin data and attachments,
-     so a bare `bb.db` is not enough for a full restore.
+   - Snapshots taken before the removal of bb also hold `bb/bb-server-export.tar`; plain
+     `restic restore` still returns it.
 
 6. Rotate the restic password (`restic key add`, then remove the old key) and
    update `/etc/offsite-backup/restic.password` plus the offline copy.

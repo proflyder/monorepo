@@ -1481,27 +1481,6 @@ export const config = {
     },
 
     {
-      id: "bb-home-dispatcher",
-      platform: "js",
-      title: "solutions/bb-home-dispatcher (bb home dispatcher plugin)",
-      paths: ["solutions/bb-home-dispatcher/**"],
-      js: {
-        tests: ["solutions/bb-home-dispatcher/tests"],
-      },
-    },
-
-    {
-      id: "bb-profiles",
-      platform: "js",
-      title: "solutions/bb-profiles (bb work/personal profiles plugin)",
-      paths: ["solutions/bb-profiles/**"],
-      js: {
-        tests: ["solutions/bb-profiles/tests"],
-        typecheck: "solutions/bb-profiles",
-      },
-    },
-
-    {
       id: "agent-host",
       platform: "bazel",
       title: "solutions/agent-host (Rust assistant host over a CLI agent) + instance deployments",

@@ -48,8 +48,6 @@ row here.
 | `infra/ssh/currency-bot-vps` | SSH to the currency bot VPS | secrets:pull |
 | `infra/ssh/ha-addon` | SSH key of the HA SSH add-on | secrets:pull |
 | `infra/ssh/komp` | SSH to the Windows PC (dev key) and its host key | secrets:pull |
-| `infra/ssh/mcp-gateway-bb-dispatch` | public key of the MCP gateway bb dispatch key | owner |
-| `infra/ssh/offsite-bb` | offsite pull key for the bb server export | owner (offsite install) |
 | `infra/ssh/proxmox-admin` | SSH to PVE, K3s, HAOS: key, known_hosts, ~/.ssh/home-lab/config | secrets:pull |
 | `infra/ssh/station` | SSH key for the station (root) | secrets:pull |
 | `infra/ssh/wsl` | SSH key for WSL on the Windows PC | secrets:pull |
@@ -72,7 +70,7 @@ row here.
 | `k8s/flux-system/git-deploy-key-write` | Flux image automation deploy key with write access (`identity`, `known_hosts`), pushes only `deploy/home-apps` | ESO → flux-system (`flux-pins-write`) |
 | `k8s/flux-system/receiver-token` | token of the Flux Receiver `deploy-now` (field `token`) | ESO → flux-system (`flux-receiver-token`) |
 | `k8s/home-assistant/station-updater` | station updater: `ha_token`, `entity_id`, `motion_allow` | ESO → home-assistant (`station-updater`) |
-| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
+| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, NodePorts, `HA_URL`; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | runtime HelmRelease private values without tokens (node, storage, STT/TTS and exporter workloads) | ESO → flux-system (runtime-values, valuesFrom) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | work agent-host API bearer key (key, 32+ random chars): API clients and the post-upgrade smoke | ESO → agent-host-work (SecretStore openbao, agent-host-api) |
@@ -82,8 +80,6 @@ row here.
 | `k8s/agent-host-personal/mcp` | personal agent-host MCP bearers: home_token (HA long-lived token), music_token (Music Assistant token), infra_token (mcp-gateway MCP token) | ESO → agent-host-personal (SecretStore openbao, agent-host-mcp) |
 | `k8s/agent-host-work/workspace` | work agent-host workspace git repository: url (HTTPS, no credentials), token (read-only, used only through the git askpass helper) | ESO → agent-host-work (SecretStore openbao, agent-host-workspace) |
 | `k8s/agent-host-work/mcp-env` | work agent-host MCP header values: any KEY → value map, referenced by name from the workspace overlay headers; passed only to the CLI process | ESO → agent-host-work (SecretStore openbao, agent-host-mcp-env, mounted as files) |
-| `k8s/agent-host-work/bb-ssh` | work agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-work), known_hosts (CT 103 host key) | ESO → agent-host-work (SecretStore openbao, agent-host-bb-ssh) |
-| `k8s/agent-host-personal/bb-ssh` | personal agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-personal), known_hosts (CT 103 host key) | ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh) |
 | `k8s/home-assistant/assistant-keys` | agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key) | ESO → home-assistant (assistant-keys: voice-proxy upstream table, mcp-gateway assistant directory) |
 | `k8s/home-assistant/assistant-telegram` | personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram); token also sends currency-bot alerts | ESO → home-assistant (mcp-gateway-telegram), currency-bot (currency-bot-telegram) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
@@ -92,7 +88,6 @@ row here.
 | `k8s/home-assistant/chat-alerts` | bearer of the Alertmanager webhook into the app chat (mcp-gateway `/v1/chat/alerts`) | ESO → home-assistant (`mcp-gateway-chat-alerts`), monitoring (`alertmanager-telegram`) |
 | `k8s/home-assistant/intercom` | intercom signaling: station device token; phones use their app token | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-auth` | MCP gateway bearer | ESO → home-assistant |
-| `k8s/home-assistant/mcp-gateway-bb-ssh` | SSH key + known_hosts for bb dispatch from the MCP gateway | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-voice` | voice tool bearer of the MCP gateway | ESO → home-assistant |
 | `k8s/home-assistant/phone-push` | FCM service account (Firebase Cloud Messaging API Admin) for phone-push | ESO → home-assistant |
 | `k8s/home-assistant/scheduler-auth` | app access tokens seed (app_tokens, sha256 only), legacy token (mama), service_token (with transient service_token_previous), WireGuard peer-sync bearer (vpn_sync_token) and VPN profile settings (vpn.json) | ESO → home-assistant |

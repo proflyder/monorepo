@@ -56,8 +56,6 @@ CLOUDFLARE_ENV_FILE = { provider = "infra_cloudflare", value = "workers/cloudfla
 OFFSITE_ENV_FILE = { provider = "infra_backup", value = "offsite/offsite_backup_env", as_file = true }
 OFFSITE_RESTIC_PASSWORD_FILE = { provider = "infra_backup", value = "offsite/offsite_restic_password", as_file = true }
 OFFSITE_HA_TOKEN_FILE = { provider = "infra_backup", value = "offsite/offsite_ha_token", as_file = true }
-OFFSITE_BB_KEY_FILE = { provider = "infra_ssh", value = "offsite-bb/offsite_bb_key", as_file = true }
-OFFSITE_BB_KNOWN_HOSTS_FILE = { provider = "infra_ssh", value = "offsite-bb/offsite_bb_known_hosts", as_file = true }
 
 [profiles.t3-backup.secrets]
 T3_BACKUP_SENDER_KEY_FILE = { provider = "infra_backup", value = "t3-threads/sender_public_key", as_file = true }

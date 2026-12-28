@@ -149,11 +149,6 @@ Facts: `STATE.md`; network and port access: `NETWORK.md`; OpenBao paths:
 - The assistant owns no alarm or timer state; local commands must work when it
   is down.
 - The MA MCP server is experimental; full access is enabled deliberately.
-- bb is not published: its API listens on loopback on CT 103 and is reached
-  only through the `home-dispatcher` plugin (plugin token plus HMAC) behind an
-  SSH forced command with its own key and pinned `known_hosts`. The token and
-  HMAC stay on the CT; the gateway never sees the plugin key and gets no shell.
-  The plugin route through bb Connect is closed (401).
 - The voice profile (personal/work) is switched only by hand and read from HA
   as the source of truth; a read error is a refusal, not a guess. In the work
   profile free speech never goes to the personal instance (fail-closed). The
@@ -166,7 +161,7 @@ Facts: `STATE.md`; network and port access: `NETWORK.md`; OpenBao paths:
   its own targets and tasks and has no call that approves or answers for the
   owner. The locked work instance starts only `agents.target`.
 - Speech text is not logged by voice-proxy or the gateway (only route, profile,
-  thread id and length); bb dispatcher prompts and message texts are not logged.
+  thread id and length); agent prompts and message texts are not logged.
 - The wallpaper HUD (`GET /v1/system/hud` in mcp-gateway) is read-only. The
   wallpaper gets its own app token with only the `system` module, revocable
   without touching the phone. The token sits in plain text in the Wallpaper

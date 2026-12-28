@@ -49,16 +49,6 @@ export function threadCopies(stdout) {
   return lastSuccess(stdout, "home_t3_backup", "copy", "last_copy_timestamp_seconds");
 }
 
-export function fileTimes(stdout) {
-  return Object.fromEntries(
-    stdout
-      .trim()
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/))
-      .map(([file, seconds]) => [path.posix.basename(file), Number(seconds)]),
-  );
-}
-
 export function cronJobSuccess(stdout) {
   return { snapshot: Date.parse(stdout.trim()) / 1000 };
 }
@@ -92,7 +82,7 @@ export function freshness(status, stdout, now = Date.now()) {
 export const TARGETS = [
   {
     id: "pve-vzdump",
-    title: "Proxmox nightly vzdump of guests 100/101/102/103",
+    title: "Proxmox nightly vzdump of guests 100/101/102",
     schedule: "daily 04:00 (PVE job `nightly`)",
     where: "PVE (ssh alias pve)",
     status: {
@@ -101,7 +91,7 @@ export const TARGETS = [
         "pvesh get /nodes/$(hostname -s)/storage/backup/content " +
         "--content backup --output-format json",
       successes: newestArchives,
-      expected: ["100", "101", "102", "103"],
+      expected: ["100", "101", "102"],
       maxAgeHours: DAILY_LIMIT_HOURS,
     },
     run: {
@@ -110,7 +100,7 @@ export const TARGETS = [
     },
     run_note:
       "The documented command for one guest; replace 101 with the VMID you need " +
-      "(100 HAOS, 101 K3s, 102 VPN, 103 bb). The nightly job does all of them.",
+      "(100 HAOS, 101 K3s, 102 VPN). The nightly job does all of them.",
     verify: null,
     verify_note:
       "Verify by restoring into a new VMID without network (`--unique`, net0 off), " +
@@ -176,30 +166,6 @@ export const TARGETS = [
       "The server cannot decrypt a copy. `~/AgentHub/hub backup check-key` on the Mac " +
       "asks for the private key and opens the last one.",
     restore_doc: "docs/OPERATIONS.md#copies-of-t3-threads",
-  },
-  {
-    id: "bb-db",
-    title: "BB server SQLite + full `bb server export` (CT 103)",
-    schedule: "daily 03:30 (bb-db-backup.timer on CT 103)",
-    where: "BB server CT 103 (ssh alias pve → pct exec 103)",
-    status: {
-      ssh: "pve",
-      shell:
-        "pct exec 103 -- stat -c '%n %Y' " +
-        "/var/backups/bb/bb.db /var/backups/bb/bb-server-export.tgz",
-      successes: fileTimes,
-      expected: ["bb.db", "bb-server-export.tgz"],
-      maxAgeHours: DAILY_LIMIT_HOURS,
-    },
-    run: {
-      ssh: "pve",
-      shell: "pct exec 103 -- systemctl start bb-db-backup.service",
-    },
-    verify: {
-      ssh: "pve",
-      shell: 'pct exec 103 -- sqlite3 /var/backups/bb/bb.db "PRAGMA integrity_check;"',
-    },
-    restore_doc: "docs/REBUILD.md#4a-bb-server-ct-103",
   },
   {
     id: "scheduler-db",

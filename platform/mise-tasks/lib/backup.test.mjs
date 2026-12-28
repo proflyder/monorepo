@@ -65,7 +65,6 @@ test("backup: documented targets are present", () => {
     "ha-supervisor",
     "offsite-restic",
     "t3-threads",
-    "bb-db",
     "scheduler-db",
     "openbao-raft",
   ]) {
@@ -153,17 +152,17 @@ test("backup: resolveTargets defaults, expands all and rejects unknown ids", () 
   );
   assert.throws(() => resolveTargets(TARGETS, []), /name a target/);
   assert.deepEqual(
-    resolveTargets(TARGETS, ["bb-db,pve-vzdump"]).map((target) => target.id),
-    ["pve-vzdump", "bb-db"],
+    resolveTargets(TARGETS, ["scheduler-db,pve-vzdump"]).map((target) => target.id),
+    ["pve-vzdump", "scheduler-db"],
   );
   assert.deepEqual(resolveTargets(TARGETS, ["all"]), TARGETS);
   assert.throws(() => resolveTargets(TARGETS, ["nope"]), /unknown target/);
-  assert.throws(() => resolveTargets(TARGETS, ["all", "bb-db"]), /cannot be combined/);
+  assert.throws(() => resolveTargets(TARGETS, ["all", "scheduler-db"]), /cannot be combined/);
 });
 
 test("backup: parseBackupArgs rejects unknown flags", () => {
-  assert.deepEqual(parseBackupArgs(["bb-db", "--yes", "--dry-run"]), {
-    targets: ["bb-db"],
+  assert.deepEqual(parseBackupArgs(["scheduler-db", "--yes", "--dry-run"]), {
+    targets: ["scheduler-db"],
     yes: true,
     dryRun: true,
     help: false,
@@ -233,13 +232,13 @@ test("backup: status reports ok/fail/manual and exits non-zero on failure", () =
     return { code: runStatus([id], { spawn, stdout, now, ...opts() }), text: stdout.text() };
   };
 
-  const fresh = probe("pve-vzdump", archives({ 100: 8, 101: 8, 102: 8, 103: 8 }));
+  const fresh = probe("pve-vzdump", archives({ 100: 8, 101: 8, 102: 8 }));
   assert.equal(fresh.code, 0);
   assert.match(fresh.text, /\[ok\] {3}pve-vzdump: 100: 2026-12-23T04:00Z \(8h ago\)/);
 
-  const oneStale = probe("pve-vzdump", archives({ 100: 8, 101: 720, 102: 8 }));
+  const oneStale = probe("pve-vzdump", archives({ 100: 8, 101: 720 }));
   assert.equal(oneStale.code, 1);
-  assert.match(oneStale.text, /\[fail\] pve-vzdump: 101: .*720h ago\), limit 30h; 103: no successful backup/);
+  assert.match(oneStale.text, /\[fail\] pve-vzdump: 101: .*720h ago\), limit 30h; 102: no successful backup/);
 
   const prom = (success, age) =>
     `# HELP x\nhome_offsite_backup_last_success_timestamp_seconds ${hoursAgo(age)}\n` +
@@ -256,19 +255,14 @@ test("backup: status reports ok/fail/manual and exits non-zero on failure", () =
   assert.equal(probe("t3-threads", threads(1, 73)).code, 1);
   assert.match(probe("t3-threads", threads(0, 1)).text, /the last run failed/);
 
-  const files = (db, tgz) =>
-    `/var/backups/bb/bb.db ${hoursAgo(db)}\n/var/backups/bb/bb-server-export.tgz ${hoursAgo(tgz)}\n`;
-  assert.equal(probe("bb-db", files(9, 9)).code, 0);
-  assert.match(probe("bb-db", files(9, 50)).text, /\[fail\] bb-db: bb-server-export\.tgz/);
-
   assert.equal(probe("openbao-raft", "2026-12-23T03:17:20Z").code, 0);
   assert.equal(probe("openbao-raft", "2026-12-01T03:17:20Z").code, 1);
   assert.match(probe("openbao-raft", "").text, /snapshot: no successful backup/);
 
   const failStdout = buffer();
   const failSpawn = fakeSpawn([{ status: 1, stderr: "ssh: connect failed\n" }]);
-  assert.equal(runStatus(["bb-db"], { spawn: failSpawn, stdout: failStdout, ...opts() }), 1);
-  assert.match(failStdout.text(), /\[fail\] bb-db: ssh: connect failed/);
+  assert.equal(runStatus(["offsite-restic"], { spawn: failSpawn, stdout: failStdout, ...opts() }), 1);
+  assert.match(failStdout.text(), /\[fail\] offsite-restic: ssh: connect failed/);
   assert.match(failStdout.text(), /1 fail/);
 
   const manualStdout = buffer();
@@ -380,7 +374,7 @@ test("backup: verify executes only documented checks after --yes", async () => {
   const spawn = fakeSpawn([{ status: 0 }, { status: 1 }]);
   const stdout = buffer();
   assert.equal(
-    await runVerify(["bb-db,offsite-restic", "--yes"], {
+    await runVerify(["scheduler-db,offsite-restic", "--yes"], {
       spawn,
       stdout,
       ...opts(),

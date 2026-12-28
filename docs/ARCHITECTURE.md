@@ -20,11 +20,10 @@ router/DNS 192.0.2.1
   │ LAN 192.0.2.0/24
   ├─ Proxmox PVE .26 — Ethernet / Wi-Fi 4addr uplink
   │    ├─ HAOS VM 100 .28 — HA + MA + Matter add-ons
-  │    ├─ K3s VM 101 .27 — Traefik, OpenBao, ESO, STT/TTS,
-  │    │                    agent-host, scheduler, currency-bot, observability
-  │    └─ CT 103 bb .30 — bb server, SQLite, profiles/home-dispatcher plugins
+  │    └─ K3s VM 101 .27 — Traefik, OpenBao, ESO, STT/TTS,
+  │                         agent-host, scheduler, currency-bot, observability
   ├─ Station Midi .13 — Pulsar, ESPHome, Sendspin
-  └─ Mac .11 — DHCP, workstation (bb threads)
+  └─ Mac .11 — DHCP, workstation, agent node (T3 Code)
 ```
 
 - PVE is the hypervisor; VMs get L2 through `vmbr0`.
@@ -52,24 +51,16 @@ router/DNS 192.0.2.1
   Prometheus/Alertmanager/Loki/Kubernetes and a confirmed rollout restart.
   Assistants (agent-host) have no Kubernetes API access of their own; all of it
   goes through the gateway (ClusterIP, Bearer, no ingress). It also hosts the
-  `bb.read`/`bb.act` groups for personal agent threads and the voice route
-  `/v1/voice/*`; it reaches bb only through an SSH forced command to CT 103, or
-  the personal assistant when `MCP_AGENT_WORK=assistant`.
-- Agents start in bb or, after the switch, in T3 Code on an agent hub node
-  (`agents.backend` of each agent-host instance). Each instance is its own hub
+  agent tools for personal threads and the voice route `/v1/voice/*`; agent
+  calls go to the personal assistant.
+- Agents start in T3 Code on an agent hub node. Each instance is its own hub
   client with the role `assistant`; the gateway is not one. On a Mac or Windows
   node, which the owner runs, assistants share the T3 Code of the owner, and
   their threads are in the owner's T3 app. A Linux node gives them a separate one.
-- The bb server (CT 103) holds bb and its SQLite and publishes no inbound
-  ports. Home services touch bb only through the `profiles` plugin (work/personal
-  isolation, provider and machine allowlist) and `home-dispatcher` (eight
-  methods for voice and assistants). Threads and agents run on bb machines; voice
-  writes only to agent-mode threads of the personal profile that the plugin
-  created. There is no fixed work thread and no `updates` feed (decision 83).
-- The Mac handles control, tests and recovery, and is a bb machine.
-- agent-hub (`solutions/agent-hub`) is planned as the own way to agent machines:
+- The Mac handles control, tests and recovery, and is an agent hub node.
+- agent-hub (`solutions/agent-hub`) is the own way to agent machines:
   connector, blind relay in K3s, guard on each node (decisions 90 to 92). Open parts
-  are in `PENDING.md`; only the relay runs, without nodes, and bb stays in use.
+  are in `PENDING.md`.
 
 ## Flows
 
@@ -86,7 +77,7 @@ router/DNS 192.0.2.1
    ```text
    profile unreadable          → «Не могу подтвердить профиль.» (spoken refusal)
    work                        → agent-host-work
-   personal + agent mode       → bb home-dispatcher → active thread
+   personal + agent mode       → agent-host-personal → agent hub → active thread
    personal                    → agent-host-personal (the speaker session) → Piper Puriso
    ```
 
@@ -228,8 +219,8 @@ merge of a PR that touches Pulsar
 - OpenBao: raft and backups on separate PVs, audit to stdout and Loki; the live
   seal key is Secret `openbao-seal`, recovery keys are with the owner, not on
   disk.
-- bb: SQLite and plugin data on CT 103 (`/home/bb/.bb-machines/<host>/`); the
-  restorable artifact is `bb server export` (`/var/backups/bb`).
+- Agent threads: T3 Code on each node; the Mac sends a daily encrypted copy of
+  chosen projects (`projects/home/backup/t3/README.md`).
 - Application secrets: OpenBao through ESO.
 - Recovery: `REBUILD.md`, `KUBERNETES-OPERATIONS.md`.
 
@@ -240,7 +231,6 @@ merge of a PR that touches Pulsar
   `NETWORK.md`.
 - Offsite backup and the external dead-man switch are live; a verified disaster
   restore on clean hardware has not been done.
-- The bb API is not published: the home reaches it only through the plugin and
-  an SSH forced command. The voice profile is switched by hand and never
+- The voice profile is switched by hand and never
   inferred from speech.
 - The station is a single unit with no factory or recovery image.

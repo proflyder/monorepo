@@ -1,22 +1,21 @@
 # Proxmox bootstrap
 
 The Proxmox host and its guests: VM 100 `haos`, VM 101 K3s, CT 102 `vpn`,
-CT 103 `bb`, CT 104 `node`. Facts (versions, addresses, resources): `docs/STATE.md`; real
+CT 104 `node`. Facts (versions, addresses, resources): `docs/STATE.md`; real
 addresses: `secrets/NETWORK.md`; physical install and recovery:
 `docs/INSTALL-PROXMOX.md` and `docs/REBUILD.md`.
 
 | Path | Contents |
 |---|---|
 | [vpn/](vpn/README.md) | CT 102: ocserv and WireGuard |
-| [bb/](bb/README.md) | CT 103: bb server |
 | [node/](node/README.md) | CT 104: agent node |
 | [wifi-uplink/](wifi-uplink/README.md) | Wi-Fi 4-address/WDS uplink for `vmbr0` with Ethernet fallback |
 | `terraform/` | VMs 100 and 101 (`prevent_destroy`) |
 | `cloud-init.yaml` | public part of the K3s cloud-init (the private part adds the SSH key); keeps SSH host keys when the instance ID changes |
 | `authorize.sh HOST KEY KNOWN_HOSTS` | run interactively from the Mac after installing PVE: ssh-copy-id of a dedicated key; check the fingerprint on the physical console |
 | `bootstrap-host.sh` | no-subscription repository, disables enterprise/Ceph feeds, simulates the upgrade (the upgrade and reboot are separate steps) |
-| `set-startup-order.sh` | startup order 1/2/3 for HAOS, K3s, bb (runs as root: the PVE API needs `Sys.Modify`, which the API user lacks) |
-| `versions.sh` | CT template and Node.js versions |
+| `set-startup-order.sh` | startup order 1/2 for HAOS and K3s (runs as root: the PVE API needs `Sys.Modify`, which the API user lacks) |
+| `versions.sh` | CT template version |
 
 ## Terraform
 

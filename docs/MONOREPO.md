@@ -24,8 +24,6 @@ solutions/                reusable solutions
   agent-hub/              remote access to own agent machines: contracts, relay, guard, connector
   code-index/             local code search over git projects (Rust CLI)
   heartbeat/              external dead-man switch (Cloudflare Worker)
-  bb-home-dispatcher/     bb plugin: voice command executor
-  bb-profiles/            bb plugin: isolated profiles
 
 packages/                 shared code and contracts
 projects/                 compositions and deployment
@@ -56,7 +54,6 @@ Rule: decision 35; services: decision 41.
 | `projects/mobile/android`, `platform/android/tools` | Kotlin (Views, Metro DI, single Activity) |
 | `solutions/bulb` | Rust core and C ABI; Android glue in Kotlin plus C JNI (`rules_android_ndk`); JS web player |
 | `solutions/heartbeat` | JavaScript ES modules (Cloudflare Workers, no npm) |
-| bb plugins | JavaScript/TypeScript |
 | CI glue (`platform/ci`, `platform/quality`) | JavaScript (`node --test`, no npm) |
 | HA config | YAML |
 | host glue | shell, Python stdlib |
@@ -105,9 +102,6 @@ Connect JSON/binary and gRPC-Web; there is no separate REST API. See `GRPC.md`.
 - `solutions/ha-bridge`: executor adapter. `ha-bridge` leases `queue=home`,
   `ha-control` leases `queue=control` and owns the Home catalogue,
   `ha-scenario` leases `scenario`. It never owns schedules.
-- bb plugins are not services: profile and allowlist live only in
-  `bb-profiles`; the dispatcher's HTTP route is loopback and only an SSH forced
-  command exposes it (decision 28).
 - `projects/mobile/android` manages server state and does not own schedules.
 - `projects/*`: composition, env, K3s manifests, systemd.
 

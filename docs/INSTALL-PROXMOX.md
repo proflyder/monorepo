@@ -8,7 +8,7 @@ recovery data live in `secrets/`.
 
 - SATA SSD `/dev/sda1` ext4 `pve-backup` is mounted at `/mnt/pve/backup` (fstab
   by UUID, `nofail`) as PVE storage `backup` (dir, content backup,
-  `is_mountpoint`) with the `nightly` job (vzdump 100,101,102,103 at 04:00). A
+  `is_mountpoint`) with the `nightly` job (vzdump 100,101,102 at 04:00). A
   PVE reinstall does not touch this disk: pick only `nvme0n1` in the installer.
 - VMs use UEFI, the guest agent, startup order 1/2.
 - Terraform: `projects/home/proxmox/terraform/`; state is root-only on PVE.

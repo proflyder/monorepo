@@ -120,13 +120,13 @@ rewritten. One list of rules:
 
 The primary thread owns planning, architecture, decomposition, coordination,
 review and acceptance. Research, implementation and test runs are delegated
-only to BB child threads (`bb thread spawn --parent-self`), also when the user
+only to T3 Code child threads (the T3 tool `delegate_task`), also when the user
 asks for Codex workers. No in-process subagents or other delegation.
 
-- A worker (`bb status` shows a parent) never spawns or hands its task to
+- A worker (a thread started with `delegate_task`) never spawns or hands its task to
   another thread or model, whatever its provider. Too large means report back.
-- Default worker: provider `claude-code`, model `claude-opus-5-6`,
-  `--reasoning-level low`, `--permission-mode full`.
+- Default worker: provider `claudeAgent`, model `claude-opus-5-6`, effort
+  `low`; the permission mode is inherited from the parent.
 - Any other model or a higher reasoning level needs explicit approval for that
   task; first explain why the default is not enough. A timeout, failure or
   quota limit is not approval.
@@ -135,9 +135,10 @@ asks for Codex workers. No in-process subagents or other delegation.
   report (findings, changed files, checks, blockers). Workers read the
   applicable `AGENTS.md` and current sources and keep other sessions' work and
   the Git, privacy, Pulsar and device rules.
-- Spawn with explicit project, environment, provider and model. Reuse one
-  environment for sequential work on a shared checkout; separate worktrees
-  when isolation is needed. Ignored files (secrets, local tools, build output)
+- Spawn with an explicit title, isolation, provider, model and effort. Sequential
+  work may share the parent's checkout (`isolation: shared`); use `worktree` when
+  isolation is needed. A new worktree starts at the parent's commit, so the worker
+  first creates its branch from `origin/develop`. Ignored files (secrets, local tools, build output)
   are not copied into worktrees.
 - One write worker per shared checkout; parallel research is fine; concurrent
   writers need disjoint files or isolation.
@@ -146,4 +147,4 @@ asks for Codex workers. No in-process subagents or other delegation.
   blocker instead of switching model or taking over. The primary may edit
   orchestration instructions and run review and integration checks itself.
 
-Spawn command and the forbidden list: `.claude/skills/spawn-worker/`.
+Spawn call, cleanup and the forbidden list: `.claude/skills/spawn-worker/`.
