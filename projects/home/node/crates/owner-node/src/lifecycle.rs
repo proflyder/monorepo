@@ -160,7 +160,7 @@ impl Lifecycle<'_> {
         NodeConfig::load(&self.root.path(CONFIG))
     }
 
-    fn start_with_current_files(&self) -> anyhow::Result<()> {
+    pub(crate) fn start_with_current_files(&self) -> anyhow::Result<()> {
         let config = self.config()?;
         write(self.root, self.system, &config)?;
         self.control.start(&config)

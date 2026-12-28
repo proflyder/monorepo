@@ -29,6 +29,10 @@ pub trait Control {
     fn stop(&self) -> anyhow::Result<()>;
     fn agents(&self) -> anyhow::Result<usize>;
     fn take_token(&self, token: &str) -> anyhow::Result<()>;
+
+    fn leave_the_system(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 pub struct Background<'a>(pub &'a Root);
@@ -47,12 +51,8 @@ impl Control for Background<'_> {
                 .stdout(log.try_clone()?)
                 .stderr(log),
         )?;
-        if let Err(error) = self.healthy(config, &mut child) {
-            self.stop()
-                .with_context(|| format!("a part failed ({error:#}) and the rest did not stop"))?;
-            return Err(error.context("everything is stopped again"));
-        }
-        Ok(())
+        let started = self.healthy(config, Some(&mut child));
+        Self::or_stop(started, || self.stop())
     }
 
     fn stop(&self) -> anyhow::Result<()> {
@@ -101,6 +101,17 @@ impl Control for Background<'_> {
 }
 
 impl Background<'_> {
+    pub(crate) fn or_stop(
+        started: anyhow::Result<()>,
+        stop: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let Err(error) = started else {
+            return Ok(());
+        };
+        stop().with_context(|| format!("a part failed ({error:#}) and the rest did not stop"))?;
+        Err(error.context("everything is stopped again"))
+    }
+
     fn end_leftovers(&self) -> anyhow::Result<()> {
         let record = Record::load(self.0)?;
         if record != Record::default() {
@@ -121,10 +132,18 @@ impl Background<'_> {
         Ok(true)
     }
 
-    fn healthy(&self, config: &NodeConfig, child: &mut Child) -> anyhow::Result<()> {
+    pub(crate) fn healthy(
+        &self,
+        config: &NodeConfig,
+        mut child: Option<&mut Child>,
+    ) -> anyhow::Result<()> {
         let started = Instant::now();
         while let Err(error) = self.once(config) {
-            if let Some(status) = child.try_wait()? {
+            let ended = match &mut child {
+                Some(child) => child.try_wait()?,
+                None => None,
+            };
+            if let Some(status) = ended {
                 #[cfg(windows)]
                 ensure!(
                     !crate::system::supervision::was_refused(status),

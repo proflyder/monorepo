@@ -1,0 +1,41 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_binary(
+    name = "node-launcher",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    platform = "//platform/bazel/zig:aarch64_macos",
+    rustc_flags = [
+        "-Ccodegen-units=1",
+        "-Cdebug-assertions=off",
+        "-Cdebuginfo=0",
+        "-Copt-level=z",
+        "-Coverflow-checks=off",
+        "-Cpanic=abort",
+        "-Cstrip=symbols",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    platform = "//platform/bazel/zig:aarch64_macos",
+    targets = [":node-launcher"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    platform = "//platform/bazel/zig:aarch64_macos",
+    targets = [":node-launcher"],
+)

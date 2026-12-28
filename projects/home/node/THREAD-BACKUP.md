@@ -71,7 +71,8 @@ three days without a copy, and a day on which the server already had a copy from
 The last one means that another program has the sender key, unless the node was reinstalled
 that day.
 
-After a logout macOS no longer tells `ssh` who the owner is. The status then says that the
+A node started by hand outlives a logout, and macOS then no longer tells `ssh` who the owner
+is. The status says that the
 login session has ended; `hub stop` and `hub start` fix it.
 
 ## Restore

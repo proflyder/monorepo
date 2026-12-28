@@ -294,7 +294,7 @@ Each stage is its own PR with its own checks; software facts are in
 - [ ] **Mac node.** The owner installed 0.1.64 on 2026-12-27; an agent created files
       (`projects/home/node/MAC.md`). Not checked: Codex there, sleep of the
       computer with an open grant, the notification at the end of a turn, access away
-      from home, a forced failed update and `remove`.
+      from home, a forced failed update, `remove` and autostart with the real launchd.
 - [ ] **Windows node.** The owner installed 0.1.66 on 2026-12-27; Codex and a second agent
       created files, and an approval from the phone works
       (`projects/home/node/WINDOWS.md`). Not checked: sleep of the computer with an open
