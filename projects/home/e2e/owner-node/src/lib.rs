@@ -90,6 +90,7 @@ pub struct Lab {
     port: u16,
 }
 
+#[derive(Debug)]
 pub struct Answer {
     pub succeeded: bool,
     pub text: String,

@@ -132,23 +132,33 @@ impl Supervisor<'_> {
         Ok(())
     }
 
-    async fn follow_the_switch(&mut self) -> anyhow::Result<()> {
-        let wanted = Switch::read(self.root)? != Switch::Off;
-        let of_the_assistant = |kept: &Kept| Part::ASSISTANT.contains(&kept.part);
-        if wanted == self.parts.iter().any(of_the_assistant) {
+    async fn follow_the_switches(&mut self) -> anyhow::Result<()> {
+        let assistant = Switch::read(self.root)? != Switch::Off;
+        self.keep(&Part::ASSISTANT, assistant).await?;
+        #[cfg(unix)]
+        self.keep(&Part::BACKUP, crate::backup::is_on(self.root))
+            .await?;
+        Ok(())
+    }
+
+    async fn keep(&mut self, parts: &[Part], wanted: bool) -> anyhow::Result<()> {
+        let is_one = |kept: &Kept| parts.contains(&kept.part);
+        if wanted == self.parts.iter().any(is_one) {
             return Ok(());
         }
         if wanted {
-            self.parts.extend(Part::ASSISTANT.map(Kept::new));
+            self.parts.extend(parts.iter().copied().map(Kept::new));
             return Ok(());
         }
         let (ended, kept) = std::mem::take(&mut self.parts)
             .into_iter()
-            .partition(of_the_assistant);
+            .partition(is_one);
         self.parts = kept;
-        for (mut child, group) in ended.into_iter().filter_map(|part| part.running) {
-            group.end(self.root, Part::Tasks).await?;
-            child.wait()?;
+        for Kept { part, running, .. } in ended {
+            if let Some((mut child, group)) = running {
+                group.end(self.root, part).await?;
+                child.wait()?;
+            }
         }
         self.save()
     }
@@ -172,7 +182,7 @@ impl Supervisor<'_> {
                 self.session_ended = session_ended().await.or(self.session_ended);
                 asked = Some(Instant::now());
             }
-            self.follow_the_switch().await?;
+            self.follow_the_switches().await?;
             for index in 0..self.parts.len() {
                 if self.parts[index].tend(self.root, &self.config).await? {
                     self.save()?;

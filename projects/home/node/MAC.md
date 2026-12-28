@@ -60,6 +60,7 @@ T3 does not offer a machine without a project. Add the first one on the Mac:
 | `lock`, `unlock` | closes all grants and refuses new ones; allows them again |
 | `rollback --discard-newer-history` | returns to the version and the T3 databases before the last update, once |
 | `assistant …` | lets an assistant start agents here, see [below](#the-assistant) |
+| `backup …` | sends encrypted copies of chosen T3 threads to the home server, see [THREAD-BACKUP.md](THREAD-BACKUP.md) |
 | `remove` | stops and deletes `~/AgentHub` and the autostart file. Then take the node off the relay and off the phone |
 
 `remove` refuses while `t3/worktrees` has working copies, because they may hold unsaved
@@ -251,6 +252,7 @@ gets a permission error.
 - `watch` waits on a pipe from the supervisor. When the supervisor is killed the pipe
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
+- `thread-backup/on` is the switch of the copies. The supervisor follows it in the same way.
 - `assistant/` holds the switch, the allow list and the state of the second adapter. The
   supervisor reads the switch twice a second. A damaged switch counts as "off is not finished":
   the guard offers nothing, and `assistant off` completes it.

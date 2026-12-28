@@ -1,0 +1,60 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//projects/home/node/crates/node-release:node_release",
+    "@crates//:age",
+    "@crates//:anyhow",
+    "@crates//:jiff",
+    "@crates//:rusqlite",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tar",
+    "@crates//:zeroize",
+    "@crates//:zstd",
+]
+
+rust_library(
+    name = "thread_backup",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = "0.1.0",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = ["//projects/home/backup/t3:receive.py"],
+    crate = ":thread_backup",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    tags = ["no-sandbox"],
+    deps = DEPS + ["@crates//:tempfile"],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+TARGETS = [
+    ":thread_backup",
+    ":unit_tests",
+]
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = TARGETS,
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = TARGETS,
+)

@@ -26,4 +26,5 @@ tar -xzf "$DIST/checks.tar.gz" -C "$work/checks"
 FAKE_T3_BIN="$work/checks/fake-t3" HUB_RELAY_BIN="$work/checks/hub-relay" OWNER_NODE_BIN="$work/bin/mac-node" \
   HUB_GUARD_BIN="$work/bin/hub-guard" T3_ADAPTER_BIN="$work/bin/t3-adapter" \
   NODE_LAUNCHER_BIN="$work/bin/node-launcher" "$work/checks/owner_node_tests"
+"$work/checks/thread-backup-unit_tests"
 python3 -m unittest discover -s . -p 'test_mac_*.py' -v

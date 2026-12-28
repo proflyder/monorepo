@@ -693,4 +693,6 @@ decision changes, update this file and `STATE.md`.
     because the archive is already encrypted and does not deduplicate. Rejected: the
     server fetching from the Mac (it would need access to a working machine), `rclone sync`
     (its login also reaches the restic repository) and a copy of the T3 database (it holds
-    sign-in sessions and every project).
+    sign-in sessions and every project). The owner names each project, a new one is not
+    copied. The sender is a part of the Mac node instead of an own launchd job, so it runs only
+    while the node does.

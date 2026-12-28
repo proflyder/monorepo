@@ -28,7 +28,12 @@ case "${1:-linux-x64}" in
     PROGRAMS+=("$CRATES/node-launcher:node-launcher")
     suffix=""
     flags=(-c opt --platforms=//platform/bazel/zig:aarch64_macos)
-    checks=(//projects/home/e2e/owner-node:owner_node_tests //projects/home/e2e/owner-node:fake-t3 "$HUB/crates/hub-relay:hub-relay")
+    checks=(
+      "$CRATES/thread-backup:unit_tests"
+      //projects/home/e2e/owner-node:owner_node_tests
+      //projects/home/e2e/owner-node:fake-t3
+      "$HUB/crates/hub-relay:hub-relay"
+    )
     ;;
   win32-x64)
     product=windows-node-bundle

@@ -1,4 +1,6 @@
 pub mod assistant;
+#[cfg(unix)]
+pub mod backup;
 pub mod check;
 pub mod config;
 pub mod control;

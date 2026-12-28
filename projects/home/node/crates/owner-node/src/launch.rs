@@ -32,10 +32,13 @@ pub enum Part {
     Revocations,
     TasksPairing,
     Tasks,
+    Backup,
 }
 
 impl Part {
     pub const ASSISTANT: [Self; 2] = [Self::TasksPairing, Self::Tasks];
+
+    pub const BACKUP: [Self; 1] = [Self::Backup];
 
     pub const ALWAYS: [Self; 5] = [
         Self::Guard,
@@ -55,6 +58,7 @@ impl Part {
             Self::Revocations => "revocations",
             Self::TasksPairing => "tasks-pairing",
             Self::Tasks => "tasks",
+            Self::Backup => "backup",
         }
     }
 }
@@ -152,6 +156,7 @@ pub fn launch(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<La
         Part::Pairing => own_program(root, "serve-pairing")?,
         Part::TasksPairing => own_program(root, "serve-tasks-pairing")?,
         Part::Revocations => own_program(root, "keep-revocations")?,
+        Part::Backup => own_program(root, "keep-backup")?,
     })
 }
 
@@ -183,7 +188,9 @@ pub fn prepare(part: Part, root: &Root, config: &NodeConfig) -> anyhow::Result<(
             private_directory(&root.path(TASKS_STATE))?;
             ensure_present(root)
         }
-        Part::Guard | Part::Pairing | Part::TasksPairing | Part::Revocations => Ok(()),
+        Part::Guard | Part::Pairing | Part::TasksPairing | Part::Revocations | Part::Backup => {
+            Ok(())
+        }
     }
 }
 
@@ -246,7 +253,7 @@ pub(crate) mod tests {
     #[test]
     fn every_program_and_every_path_is_in_the_own_folder() {
         let (_directory, root) = installed_root();
-        for part in Part::ALWAYS.into_iter().chain(Part::ASSISTANT) {
+        for part in [&Part::ALWAYS[..], &Part::ASSISTANT, &Part::BACKUP].concat() {
             let launch = launch(part, &root, &example()).expect("launch");
             assert!(launch.program.starts_with(root.base()));
             for argument in launch.arguments.iter().map(Path::new) {

@@ -1,0 +1,25 @@
+[package]
+name = "thread-backup"
+description = "Encrypted daily copy of chosen T3 threads for a server that cannot read it"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+age = { workspace = true }
+anyhow = { workspace = true }
+jiff = { workspace = true }
+node-release = { path = "../node-release" }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tar = { workspace = true }
+zeroize = { workspace = true }
+zstd = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -2,6 +2,7 @@
 
 mod assistant;
 mod autostart;
+mod backup;
 
 use std::process::Command;
 
