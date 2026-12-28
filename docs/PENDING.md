@@ -286,6 +286,10 @@ Each stage is its own PR with its own checks; software facts are in
       loopback only. Next: check reconnect times over Wi-Fi and WireGuard with
       packet loss, and that the relay sees source addresses behind its service;
       otherwise all guards share one failure limit.
+- [ ] **Relay limit on new connections.** The relay caps unfinished and failed handshakes per
+      source address, but not how many new connections one address opens over time.
+      Next: add that limit in `hub-relay`. It needs real source addresses behind the
+      service, see the item above.
 - [ ] **Mac node.** The owner installed 0.1.64 on 2026-12-27; an agent created files
       (`projects/home/node/MAC.md`). Not checked: Codex there, sleep of the
       computer with an open grant, the notification at the end of a turn, access away

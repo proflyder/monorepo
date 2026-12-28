@@ -27,15 +27,6 @@ packages/rust/home-chat/src/testdata/contract/voice.json  chat contract fixtures
 packages/rust/home-chat/src/tests.rs  tests over Russian chat/markdown rendering
 solutions/agent-host/crates/agent-host/src/agents.rs  refusals shown to the Russian user
 solutions/agent-host/crates/agent-work-hub/src/failure.rs  refusals shown to the Russian user
-solutions/bb-home-dispatcher/README.md  doc quoting functional Russian speech, glossed in English
-solutions/bb-home-dispatcher/contract/answers.json  fixture of the plugin's Russian speech
-solutions/bb-home-dispatcher/lib/clients.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/dispatcher.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/errors.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/lib/schema.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/server.js  voice dispatcher prompt and speech in Russian
-solutions/bb-home-dispatcher/tests/contract.test.js  tests over Russian dispatcher text
-solutions/bb-home-dispatcher/tests/dispatcher.test.js  tests over Russian dispatcher text
 solutions/mcp-gateway/crates/home-clients/src/alertmanager.rs  tests with Russian alert summaries
 packages/rust/home-ha/src/lib.rs  HA entity names and spoken confirmation in Russian
 packages/rust/home-proto/src/scheduler.rs  test with a multibyte Cyrillic string

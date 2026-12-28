@@ -204,7 +204,7 @@ service works is in its module README.
   `currency.home.<domain>`. The personal assistant answers rate questions,
   `/rates [day|week|month]` and `/currency_check` through the mcp-gateway
   `currency_*` tools. No VPS runs services.
-- mcp-gateway (`solutions/mcp-gateway`): groups `infra.*`, `time`,
+- mcp-gateway (`solutions/mcp-gateway`): groups `infra.*`, `agents.*`, `time`,
   `phone`, `currency`, voice routes `/v1/voice/*`, app APIs `/v1/system/*` and
   `/v1/chat/*`. Agent calls go to the personal assistant, which starts agents
   through the agent hub.

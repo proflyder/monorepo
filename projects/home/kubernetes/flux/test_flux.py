@@ -15,8 +15,7 @@ VERSIONS = (K8S / "versions.sh").read_text()
 CONTROLLERS = {"source-controller", "kustomize-controller", "helm-controller"}
 FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN",
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
-APP_SETTINGS = {"BB_CT_IP", "BB_PROJECT_ENGLISH_NOTES",
-                "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
+APP_SETTINGS = {"CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
                 "HAOS_IP", "HA_URL", "HUB_CLIENT_NODE_PORT",
                 "HUB_GUARD_NODE_PORT", "INTERCOM_NODE_PORT", "LAN_CIDR",
                 "NODE_LAN_IP", "PVE_IP", "SCHEDULER_NODE_PORT", "STATION_IP",
