@@ -59,6 +59,10 @@ OFFSITE_HA_TOKEN_FILE = { provider = "infra_backup", value = "offsite/offsite_ha
 OFFSITE_BB_KEY_FILE = { provider = "infra_ssh", value = "offsite-bb/offsite_bb_key", as_file = true }
 OFFSITE_BB_KNOWN_HOSTS_FILE = { provider = "infra_ssh", value = "offsite-bb/offsite_bb_known_hosts", as_file = true }
 
+[profiles.t3-backup.secrets]
+T3_BACKUP_SENDER_KEY_FILE = { provider = "infra_backup", value = "t3-threads/sender_public_key", as_file = true }
+T3_BACKUP_FROM = { provider = "infra_backup", value = "t3-threads/allowed_from" }
+
 [profiles.station.secrets]
 STATION_HOST = { provider = "infra_station", value = "access/station_host_txt" }
 HA_TOKEN_FILE = { provider = "k8s_home_assistant", value = "ha-bridge-ha/token", as_file = true }
