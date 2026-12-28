@@ -1904,7 +1904,7 @@ scenario_run:
                 'button': ['unavailable'],
               }.get(domain, []) -%}
           {%- if offline_states and states(entry) in offline_states -%}
-          {%- set seen.offline = seen.offline + [state_attr(entry, 'friendly_name') | default(entry, true) | string | trim] -%}
+          {%- set seen.offline = seen.offline + [state_attr(entry, 'friendly_name') | default(entry, true) | string | regex_replace(' +Light *$', '') | trim] -%}
           {%- endif -%}
           {%- endif -%}
           {%- endfor -%}

@@ -65,7 +65,7 @@ class ScenarioRunResultTests(unittest.TestCase):
 class ScenarioOfflineDeviceTests(unittest.TestCase):
     NAMES = {
         "light.strip": "Лента",
-        "light.lamp": "Лампа",
+        "light.lamp": "Лампа  Light",
         "switch.fan": "Вентилятор",
         "script.evening": "Вечер",
         "scene.movie": "Кино",

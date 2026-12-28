@@ -231,6 +231,8 @@ Traps:
   `light`, `switch` and `script`. Change both together.
 - Synthetic entries (`toggle.*`, `volume.*`, `action.*`) are not HA entities, so
   the script cannot check them. They count as reachable; the executor checks them.
+- The Xiaomi integration names a light «Лампа  Light». The script drops the trailing
+  `Light`, because the name is spoken.
 - With `continueOnError: false` the executor stops at the first offline device,
   so later reachable devices do not switch either. Both seeded scenarios set `true`.
 - HA notices a lost device only on its next poll. Just after a power cut the
