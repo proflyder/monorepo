@@ -23,6 +23,6 @@ configMapGenerator:
       - prompt-app.md=instance/prompts/app.md
       - skill-report.md=instance/skills/report/SKILL.md
       - skill-alert.md=instance/skills/alert/SKILL.md
-      - bb-targets.yaml=../../mcp-gateway/manifests/bb-targets.yaml
+      - agent-names.yaml=../../mcp-gateway/manifests/agent-names.yaml
     options:
       disableNameSuffixHash: true

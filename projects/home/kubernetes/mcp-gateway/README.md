@@ -12,14 +12,14 @@ webhook and the Android system dashboard.
   `prune: disabled`).
 - Applied by Flux (`Kustomization/app-mcp-gateway`, path `manifests/`): image
   digest `MCP_GATEWAY_IMAGE` from `deploy/home-apps`, `${…}` from
-  `Secret/flux-app-settings`. `catalog.yaml`, `bb-targets.yaml` and
+  `Secret/flux-app-settings`. `catalog.yaml`, `agent-names.yaml` and
   `assistants.yaml` become the content-hashed ConfigMap
   `mcp-gateway-catalog-<hash>`: the gateway reads it once at start, so every
   change rolls the pod.
 - RBAC and ExternalSecrets are part of the same Flux set.
 - CI units: `mcp-gateway` (crate + image) and `mcp-gateway-deploy`
-  (`test_deploy.py`, catalog ↔ RBAC contract). The tracked catalog and bb
-  allow-list are also loaded by the Rust validators in
+  (`test_deploy.py`, catalog ↔ RBAC contract). The tracked catalog and agent
+  names are also loaded by the Rust validators in
   `//solutions/mcp-gateway/crates/mcp-gateway:deploy_contract_tests`.
 
 ## Catalog and RBAC
@@ -57,7 +57,7 @@ HelmRelease.
   modules `system`/`chat`; `/v1/assistant/*` needs module `chat`;
   `/v1/instances` lists only what the token may use.
 - Egress: kube-API 6443, monitoring 9090/9093/3100, catalog checks on
-  `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, agent-host instances `:8642`, DNS, and 443 to any
+  `${LAN_CIDR}`, agent-host instances `:8642`, DNS, and 443 to any
   destination for Telegram (no stable ranges).
 
 ## Secrets
@@ -71,22 +71,18 @@ OpenBao paths (procedure and map — `docs/SECRETS.md`), all under
 | `mcp-gateway-voice` (`token`) | voice proxy → `/v1/voice/*`; rejected on `/mcp` and vice versa |
 | `assistant-telegram` (`token`, `owner_id`) | personal assistant bot used as sender; `owner_id` is the fixed report recipient. Missing keys keep `mcp-gateway-telegram` not Ready (fail closed) |
 | `ha-bridge-ha` (`token`) | HA REST checks, shared with ha-bridge |
-| `mcp-gateway-bb-ssh` (`id_ed25519`, `known_hosts`) | dedicated key accepted by the bb host only for the forced command (`projects/home/proxmox/bb/README.md`); host key verified once, then pinned |
 | `scheduler-auth`, `chat-alerts` (`token`) | time tools / service-token, chat alerts webhook (forwarded to the default instance); app tokens come from the scheduler snapshot |
 | `assistant-keys` (`work`, `personal`) | API keys of the assistant instances for the chat proxy, panel and history migration |
 
 Generate new tokens with `openssl rand -hex 32` straight into OpenBao; never
 print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
-`HAOS_IP`, `STATION_IP`, `BB_CT_IP`, `BB_PROJECT_STATION_LAB`,
-`BB_PROJECT_ENGLISH_NOTES`.
+`HAOS_IP`, `STATION_IP`, `PVE_IP`, `VPN_CT_IP`.
 
-`MCP_AGENT_WORK` is `assistant`: agent calls go to the personal instance over the
-existing `:8642` route. `bb` is the way back.
-
-Agent groups: only `profile == personal` threads are ever exposed. Voice routes come
+Agent calls go to the personal instance over the existing `:8642` route, so only the
+targets given to that instance are ever visible. Voice routes come
 from `MCP_VOICE_PROFILE_ROUTES` (`personal=assistant_agent_mode,work=assistant`):
 `work` speech goes to the work instance and never falls back to the personal one.
-Enable in order: bb host bridge → OpenBao keys → `flux-app-settings` keys →
+Enable in order: OpenBao keys → `flux-app-settings` keys →
 voice proxy pointed at the Service.
 
 ## Checks

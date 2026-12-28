@@ -7,7 +7,7 @@ pub const STRICT_SECTIONS: [&str; 6] = [
     "mcp_servers",
     "toolsets",
     "egress",
-    "bb",
+    "agents",
 ];
 const MAX_IGNORED: usize = 64;
 

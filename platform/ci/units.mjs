@@ -694,11 +694,10 @@ export const config = {
       paths: [
         "solutions/mcp-gateway/**",
         "solutions/agent-host/crates/agent-work/**",
-        "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
         "platform/deploy-rs/**",
-        "packages/rust/bb-targets/**",
+        "packages/rust/agent-names/**",
         "packages/rust/home-telegram/**",
         "packages/rust/home-tls/**",
         "packages/rust/home-contracttest/**",
@@ -719,7 +718,7 @@ export const config = {
       bazel: {
         roots: ["//packages/rust", "//solutions/mcp-gateway"],
         test_targets: [
-          "//packages/rust/bb-targets:unit_tests",
+          "//packages/rust/agent-names:unit_tests",
           "//solutions/mcp-gateway/crates/home-clients:unit_tests",
           "//packages/rust/home-telegram:unit_tests",
           "//packages/rust:clippy",
@@ -1112,7 +1111,7 @@ export const config = {
         "projects/home/kubernetes/agent-host/work/**",
         "projects/home/kubernetes/agent-host/personal/**",
         "projects/home/kubernetes/agent-host/README.md",
-        "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
+        "projects/home/kubernetes/mcp-gateway/manifests/agent-names.yaml",
       ],
       python: {
         suites: ["projects/home/kubernetes/agent-host/chart"],
@@ -1503,8 +1502,8 @@ export const config = {
         "solutions/agent-hub/crates/hub-protocol/**",
         "solutions/agent-hub/crates/hub-transport/**",
         "packages/rust/android-attestation/**",
-        "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
-        "packages/rust/bb-targets/**",
+        "projects/home/kubernetes/mcp-gateway/manifests/agent-names.yaml",
+        "packages/rust/agent-names/**",
         "platform/bazel/oci/**",
       ],
       deploy: {

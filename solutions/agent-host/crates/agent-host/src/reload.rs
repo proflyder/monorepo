@@ -78,7 +78,12 @@ fn prompt_files(config: &InstanceConfig, dir: &Path) -> Vec<PathBuf> {
                 .chain(&channel.extra_prompt_files)
                 .cloned()
         }))
-        .chain(config.bb_spawn.targets_file.clone())
+        .chain(
+            config
+                .agents
+                .iter()
+                .filter_map(|agents| agents.names_file.clone()),
+        )
         .chain(skills)
         .filter(|path| path.starts_with(dir))
         .collect::<BTreeSet<_>>()

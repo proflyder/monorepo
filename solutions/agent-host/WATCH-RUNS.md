@@ -77,7 +77,7 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
   poll and the watch chat share channel `watch-<id>`, so banning it in phases
   would also ban it in the chat; a poll that calls `watch_run` on itself gets
   `busy`.
-- Built-in servers (`watches`, `tracks`, `bb`) join the server list of every
+- Built-in servers (`watches`, `tracks`, `agents`) join the server list of every
   channel whose policy allows at least one of their tools, even when the
   channel sets its own `mcp_servers` (including `[]`): the channel list only
   limits configured servers. To remove a built-in server from a channel use
@@ -89,7 +89,7 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
 ### Config reload
 
 - Every 10 s `ConfigReload` compares the config file and the prompt files that
-  live next to it: persona, context files, channel prompts, the bb targets file
+  live next to it: persona, context files, channel prompts, the agent names file
   and the enabled skills. Files from the workspace are covered by the overlay
   fingerprint.
 - The new config is built with the code used at start (`base::Base::load`):

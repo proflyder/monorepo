@@ -1,8 +1,6 @@
 pub mod agents;
 pub mod app;
 pub mod assistants;
-pub mod bb;
-pub mod bb_work;
 pub mod chat;
 pub mod checks;
 pub mod config;
@@ -17,7 +15,7 @@ pub mod push;
 pub mod scheduler;
 pub mod server;
 pub mod shared_chat;
-pub mod ssh;
+pub mod spawn;
 pub mod system;
 pub mod tools;
 pub mod voice;

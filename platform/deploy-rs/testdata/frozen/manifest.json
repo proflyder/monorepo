@@ -275,17 +275,11 @@
         "BUILD_ID=0123456789ab",
         "--set",
         "MCP_GATEWAY_IMAGE=ghcr.io/proflyder/mcp-gateway@sha256:6666666666666666666666666666666666666666666666666666666666666666",
-        "--set",
-        "BB_CT_IP=192.0.2.30",
-        "--set",
-        "BB_PROJECT_STATION_LAB=proj_0000000000000001",
-        "--set",
-        "BB_PROJECT_ENGLISH_NOTES=proj_0000000000000003",
         "input/deployment.yaml",
         "input/network-policies.yaml",
         "input/servicemonitor.yaml",
         "input/catalog.yaml",
-        "input/bb-targets.yaml"
+        "input/agent-names.yaml"
       ],
       "cwd": "cases/render-mcp-gateway",
       "status": "implemented",
@@ -293,8 +287,8 @@
       "stdout": "expected/stdout",
       "outputs": [
         {
-          "path": "out/bb-targets.yaml",
-          "golden": "expected/out/bb-targets.yaml"
+          "path": "out/agent-names.yaml",
+          "golden": "expected/out/agent-names.yaml"
         },
         {
           "path": "out/catalog.yaml",

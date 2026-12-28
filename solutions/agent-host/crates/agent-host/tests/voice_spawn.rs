@@ -3,13 +3,16 @@ use std::sync::{Arc, Mutex};
 
 use agent_host::InstanceConfig;
 use agent_host::agents::Agents;
-use agent_host::bb_tools::{BbTools, Bridge};
-use agent_host::config::BbDefaults;
-use agent_host::runner::BoxFuture;
+use agent_host::config::AgentsConfig;
+use agent_work::{
+    AgentOption, AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError,
+    WorkFuture, WorkList, WorkResult, WorkStatus,
+};
 use serde_json::{Value, json};
 
 const OPUS: &str = "claude-opus-5-6";
 const SONNET: &str = "claude-sonnet-5-6";
+const DEEPSEEK: &str = "opencode-go/deepseek-v4.1-flash";
 
 fn repo_file(variable: &str, relative: &str) -> PathBuf {
     std::env::var(variable).map_or_else(
@@ -22,110 +25,116 @@ fn repo_file(variable: &str, relative: &str) -> PathBuf {
     )
 }
 
-fn personal() -> InstanceConfig {
-    let mut config = InstanceConfig::load(&repo_file(
+fn personal() -> AgentsConfig {
+    let config = InstanceConfig::load(&repo_file(
         "PERSONAL_INSTANCE_CONFIG",
         "projects/home/kubernetes/agent-host/personal/instance/agent.yaml",
     ))
     .expect("personal config");
-    config.bb_spawn.targets_file = Some(repo_file(
-        "BB_TARGETS_FILE",
-        "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
+    let mut agents = config.agents.expect("agents block");
+    agents.names_file = Some(repo_file(
+        "AGENT_NAMES_FILE",
+        "projects/home/kubernetes/mcp-gateway/manifests/agent-names.yaml",
     ));
-    config
+    agents
 }
 
 #[derive(Default)]
-struct LiveBridge {
-    spawns: Mutex<Vec<Value>>,
+struct LiveNode {
+    starts: Mutex<Vec<StartWork>>,
 }
 
-fn model(name: &str, levels: &[&str]) -> Value {
-    json!({ "model": name, "defaultReasoningLevel": levels[0], "reasoningLevels": levels })
+fn unused<'a, T>() -> WorkFuture<'a, T> {
+    Box::pin(async { Err(WorkError::new("unused", "unused")) })
 }
 
-fn project(id: &str, name: &str) -> Value {
-    json!({
-        "projectId": id,
-        "name": name,
-        "profile": "personal",
-        "providers": [
-            { "providerId": "codex", "models": [model("gpt-default", &["medium", "low"])] },
-            { "providerId": "claude-code", "models": [
-                model(SONNET, &["high", "medium", "low"]),
-                model(OPUS, &["high", "medium", "low"]),
-            ] },
-            { "providerId": "acp-opencode", "models": [
-                model("opencode-go/other", &["low"]),
-                model("opencode-go/deepseek-v4.1-flash", &["low", "high"]),
-            ] },
-        ],
-    })
-}
-
-impl Bridge for LiveBridge {
-    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            let result = if request["method"] == "targets" {
-                json!({ "projects": [
-                    project("proj_desktop", "Desktop"),
-                    project("${BB_PROJECT_STATION_LAB}", "Monorepo"),
-                    project("proj_site", "someone.github.io"),
-                ] })
-            } else {
-                self.spawns
-                    .lock()
-                    .expect("spawns")
-                    .push(request["params"].clone());
-                json!({ "threadId": "thr_1" })
-            };
-            Ok(json!({ "ok": true, "result": result }))
-        })
+fn offer(provider: &str, model: &str, efforts: &[&str]) -> AgentOption {
+    AgentOption {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        efforts: efforts.iter().map(|level| (*level).to_owned()).collect(),
     }
 }
 
-fn tools(bridge: &Arc<LiveBridge>) -> Agents {
-    let config = personal();
-    let bb = config.bb.expect("bb block");
-    let threads = BbTools::with_lock(
-        Arc::clone(bridge) as Arc<dyn Bridge>,
-        bb.defaults,
-        bb.locked,
-    )
-    .with_spawn(&config.bb_spawn);
-    Agents::new(threads, "token".into())
+fn project(alias: &str) -> Target {
+    Target {
+        id: alias.to_owned(),
+        name: alias.to_owned(),
+        agents: vec![
+            offer("claude-code", OPUS, &["low", "medium", "high"]),
+            offer("claude-code", SONNET, &["low", "medium", "high"]),
+            offer("codex", "gpt-default", &["low", "medium"]),
+            offer("acp-opencode", DEEPSEEK, &["low", "high"]),
+        ],
+    }
 }
 
-async fn start(args: Value) -> Result<Value, String> {
-    let bridge = Arc::new(LiveBridge::default());
-    tools(&bridge)
+impl AgentWork for LiveNode {
+    fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+        Box::pin(async { Ok(["desktop", "monorepo", "site"].map(project).to_vec()) })
+    }
+
+    fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
+        self.starts.lock().expect("starts").push(request);
+        Box::pin(async {
+            Ok(Started {
+                id: "task-1".to_owned(),
+                repeated: false,
+                detail: Value::Null,
+            })
+        })
+    }
+
+    fn status<'a>(&'a self, _: &'a str) -> WorkFuture<'a, WorkStatus> {
+        unused()
+    }
+
+    fn result<'a>(&'a self, _: &'a str, _: i64) -> WorkFuture<'a, WorkResult> {
+        unused()
+    }
+
+    fn send(&self, _: SendWork) -> WorkFuture<'_, Sent> {
+        unused()
+    }
+
+    fn stop<'a>(&'a self, _: &'a str) -> WorkFuture<'a, Value> {
+        unused()
+    }
+}
+
+impl WorkList for LiveNode {
+    fn list(&self, _: ListWork) -> WorkFuture<'_, Value> {
+        unused()
+    }
+}
+
+async fn start_with(settings: &AgentsConfig, args: Value) -> Result<StartWork, String> {
+    let node = Arc::new(LiveNode::default());
+    let hub = Arc::clone(&node) as Arc<dyn WorkList>;
+    Agents::new(Some(hub), settings, "token".into())
         .call_tool("agent_thread_start", &args)
         .await?;
-    let mut spawns = bridge.spawns.lock().expect("spawns");
-    assert_eq!(spawns.len(), 1);
-    Ok(spawns.remove(0))
+    let mut starts = node.starts.lock().expect("starts");
+    assert_eq!(starts.len(), 1);
+    Ok(starts.remove(0))
 }
 
-fn target(spawn: &Value) -> [&str; 4] {
-    ["projectId", "providerId", "model", "reasoningLevel"]
-        .map(|key| spawn[key].as_str().unwrap_or_default())
+async fn start(args: Value) -> Result<StartWork, String> {
+    start_with(&personal(), args).await
 }
 
 #[tokio::test]
-async fn the_failed_voice_request_now_reaches_the_right_target() {
-    let spawn = start(json!({
+async fn a_voice_request_reaches_the_right_target_with_the_worker_rules() {
+    let started = start(json!({
         "project": "монорепе",
         "prompt": "проверь ридми",
         "title": "Проверить ридми",
     }))
     .await
-    .expect("spawn");
-    assert_eq!(
-        target(&spawn),
-        ["${BB_PROJECT_STATION_LAB}", "claude-code", OPUS, "low"]
-    );
-    assert_eq!(spawn["title"], "Проверить ридми");
-    let prompt = spawn["prompt"].as_str().expect("prompt");
+    .expect("start");
+    assert_eq!(started.target.as_deref(), Some("monorepo"));
+    assert_eq!(started.title.as_deref(), Some("Проверить ридми"));
+    let prompt = started.text;
     assert!(prompt.starts_with("проверь ридми\n\nПравила:"), "{prompt}");
     assert!(prompt.contains("запуск других агентов"), "{prompt}");
     assert_eq!(prompt.matches("Правила:").count(), 1, "{prompt}");
@@ -133,127 +142,87 @@ async fn the_failed_voice_request_now_reaches_the_right_target() {
 
 #[tokio::test]
 async fn instance_rules_replace_the_shared_ones() {
-    let mut spawn = personal().bb_spawn;
-    spawn.prompt_rules = Some(" own rules\n".into());
-    let bridge = Arc::new(LiveBridge::default());
-    let threads = BbTools::new(
-        Arc::clone(&bridge) as Arc<dyn Bridge>,
-        BbDefaults::default(),
-    )
-    .with_spawn(&spawn);
-    Agents::new(threads, "token".into())
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "project": "monorepo", "prompt": "x" }),
-        )
-        .await
-        .expect("spawn");
-    let spawns = bridge.spawns.lock().expect("spawns");
-    assert_eq!(spawns[0]["prompt"], "x\n\nown rules");
+    let settings = AgentsConfig {
+        prompt_rules: Some(" own rules\n".into()),
+        ..personal()
+    };
+    let order = json!({ "project": "monorepo", "prompt": "x" });
+    let started = start_with(&settings, order).await.expect("start");
+    assert_eq!(started.text, "x\n\nown rules");
 }
 
 #[tokio::test]
 async fn spoken_projects_resolve_or_are_refused_with_the_available_names() {
     for (spoken, id) in [
-        ("монорепа", "${BB_PROJECT_STATION_LAB}"),
-        ("манарепу", "${BB_PROJECT_STATION_LAB}"),
-        ("станции", "${BB_PROJECT_STATION_LAB}"),
-        ("блямбу", "${BB_PROJECT_STATION_LAB}"),
-        ("сайте", "proj_site"),
-        ("компе", "proj_desktop"),
+        ("монорепа", "monorepo"),
+        ("манарепу", "monorepo"),
+        ("станции", "monorepo"),
+        ("блямбу", "monorepo"),
+        ("сайте", "site"),
+        ("компе", "desktop"),
     ] {
-        let spawn = start(json!({ "project": spoken, "prompt": "x" }))
+        let started = start(json!({ "project": spoken, "prompt": "x" }))
             .await
             .expect(spoken);
-        assert_eq!(spawn["projectId"], id, "{spoken}");
+        assert_eq!(started.target.as_deref(), Some(id), "{spoken}");
     }
-    let refused = start(json!({ "project": "погода", "prompt": "x" }))
-        .await
-        .expect_err("refused");
-    assert!(
-        refused.contains("not available")
-            && refused.contains("Desktop, Monorepo, someone.github.io"),
-        "{refused}"
-    );
+    for absent in ["погода", "английские заметки"] {
+        let refused = start(json!({ "project": absent, "prompt": "x" }))
+            .await
+            .expect_err("refused");
+        assert!(
+            refused.contains("not available") && refused.contains("desktop, monorepo, site"),
+            "{refused}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn spoken_agents_and_efforts_pick_the_provider_and_its_own_model() {
-    for (args, expected) in [
-        (
-            json!({ "model": "сонетом" }),
-            ["claude-code", SONNET, "low"],
-        ),
-        (json!({ "model": "клод" }), ["claude-code", OPUS, "low"]),
-        (
-            json!({ "model": "кодексом" }),
-            ["codex", "gpt-default", "low"],
-        ),
-        (
-            json!({ "provider": "codex" }),
-            ["codex", "gpt-default", "low"],
-        ),
+async fn spoken_agents_and_efforts_pick_what_the_node_offers() {
+    let order = |mut args: Value| {
+        args["project"] = json!("монорепа");
+        args["prompt"] = json!("x");
+        args
+    };
+    for (args, provider, model, effort) in [
+        (json!({ "model": "сонетом" }), "claude-code", SONNET, None),
+        (json!({ "model": "клод" }), "claude-code", OPUS, None),
+        (json!({ "model": "кодексом" }), "codex", "gpt-default", None),
+        (json!({ "provider": "codex" }), "codex", "gpt-default", None),
         (
             json!({ "provider": "дипсик", "reasoning_level": "серьёзно" }),
-            ["acp-opencode", "opencode-go/deepseek-v4.1-flash", "high"],
-        ),
-        (
-            json!({ "provider": "acp-opencode" }),
-            ["acp-opencode", "opencode-go/deepseek-v4.1-flash", "low"],
+            "acp-opencode",
+            DEEPSEEK,
+            Some("high"),
         ),
         (
             json!({ "model": OPUS, "reasoning_level": "на среднем" }),
-            ["claude-code", OPUS, "medium"],
+            "claude-code",
+            OPUS,
+            Some("medium"),
         ),
     ] {
-        let mut request = args.clone();
-        request["project"] = json!("монорепа");
-        request["prompt"] = json!("x");
-        let spawn = start(request).await.expect("spawn");
-        assert_eq!(target(&spawn)[1..], expected, "{args}");
+        let agent = start(order(args.clone())).await.expect("start").agent;
+        assert_eq!(agent.provider.as_deref(), Some(provider), "{args}");
+        assert_eq!(agent.model.as_deref(), Some(model), "{args}");
+        assert_eq!(agent.effort.as_deref(), effort, "{args}");
     }
     for args in [
         json!({ "provider": "codex", "model": "опус" }),
         json!({ "model": "чайник" }),
         json!({ "provider": "codex", "reasoning_level": "high" }),
     ] {
-        let mut request = args.clone();
-        request["project"] = json!("монорепа");
-        request["prompt"] = json!("x");
-        assert!(start(request).await.is_err(), "{args}");
+        assert!(start(order(args.clone())).await.is_err(), "{args}");
     }
 }
 
 #[tokio::test]
-async fn a_configured_project_is_never_matched_by_sound() {
-    let tools = BbTools::new(
-        Arc::new(LiveBridge::default()),
-        BbDefaults {
-            project: Some("монорепа".into()),
-            ..BbDefaults::default()
-        },
-    )
-    .with_spawn(&personal().bb_spawn);
-    let error = tools.pinned_target().await.expect_err("exact names only");
-    assert!(error.contains("not available"), "{error}");
-}
-
-#[tokio::test]
 async fn a_missing_names_file_keeps_exact_names_working() {
-    let mut spawn = personal().bb_spawn;
-    spawn.targets_file = Some("/nonexistent/bb-targets.yaml".into());
-    let bridge = Arc::new(LiveBridge::default());
-    let threads = BbTools::new(
-        Arc::clone(&bridge) as Arc<dyn Bridge>,
-        BbDefaults::default(),
-    )
-    .with_spawn(&spawn);
-    let tools = Agents::new(threads, "token".into());
-    tools
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "project": "monorepo", "prompt": "x" }),
-        )
-        .await
-        .expect("exact name");
+    let settings = AgentsConfig {
+        names_file: Some("/nonexistent/agent-names.yaml".into()),
+        ..personal()
+    };
+    let order = json!({ "project": "Monorepo", "prompt": "x" });
+    let started = start_with(&settings, order).await.expect("exact name");
+    assert_eq!(started.text, "x");
 }

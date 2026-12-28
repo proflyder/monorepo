@@ -1,9 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use agent_host::agents::{Agents, HUB_NOT_READY, tool_list};
-use agent_host::bb_tools::{BbTools, Bridge};
-use agent_host::config::{Backend, BbDefaults};
-use agent_host::runner::BoxFuture;
+use agent_host::config::AgentsConfig;
 use agent_host::store::Store;
 use agent_host::work_tools;
 use agent_work::{
@@ -13,124 +11,27 @@ use agent_work::{
 use agent_work_hub::Failure;
 use serde_json::{Value, json};
 
-#[derive(Default)]
-struct RecordingBridge {
-    requests: Mutex<Vec<Value>>,
-}
-
-fn answer(method: &str) -> Value {
-    match method {
-        "targets" => json!({ "projects": [{
-            "projectId": "proj_1",
-            "name": "Lab",
-            "profile": "personal",
-            "providers": [{ "providerId": "claude-code", "models": [{
-                "model": "model-x",
-                "defaultReasoningLevel": "high",
-                "reasoningLevels": ["low", "high"],
-            }] }],
-        }] }),
-        "status" => json!({ "threads": [
-            { "threadId": "thr_1", "status": "idle", "extra": null },
-        ] }),
-        other => json!({ "threadId": "thr_1", "method": other, "extra": [1, null] }),
+fn settings(target: Option<&str>, locked: bool) -> AgentsConfig {
+    AgentsConfig {
+        listen: "127.0.0.1:0".to_owned(),
+        hub_state_dir: "hub".into(),
+        relay: None,
+        target: target.map(str::to_owned),
+        locked,
+        names_file: None,
+        prompt_rules: None,
+        monitor_interval_s: 60,
     }
 }
 
-impl Bridge for RecordingBridge {
-    fn call(&self, mut request: Value) -> BoxFuture<'_, Result<Value, String>> {
-        let method = request["method"].as_str().unwrap_or_default().to_owned();
-        if let Some(key) = request["params"].get_mut("idempotencyKey") {
-            assert_eq!(key.as_str().map(str::len), Some(36));
-            *key = json!("<key>");
-        }
-        self.requests.lock().expect("requests").push(request);
-        Box::pin(async move { Ok(json!({ "ok": true, "result": answer(&method) })) })
-    }
-}
-
-async fn call(name: &str, args: Value) -> (Result<Value, String>, Vec<Value>) {
-    let bridge = Arc::new(RecordingBridge::default());
-    let threads = BbTools::new(
-        Arc::clone(&bridge) as Arc<dyn Bridge>,
-        BbDefaults {
-            reasoning_level: Some("low".into()),
-            ..BbDefaults::default()
-        },
-    );
-    let tools = Agents::new(threads, "token".into());
-    let result = tools.call_tool(name, &args).await;
-    let requests = std::mem::take(&mut *bridge.requests.lock().expect("requests"));
-    (result, requests)
-}
-
-#[tokio::test]
-async fn bb_gets_the_same_requests_and_its_answers_pass_unchanged() {
-    let thread = json!({ "threadId": "thr_1" });
-    let status = json!({ "method": "status", "params": { "limit": 100 } });
-    let cases = [
-        (
-            "agent_thread_start",
-            json!({ "project": " lab ", "prompt": " fix it\nnow ", "machine": "node", "model": 5 }),
-            vec![
-                json!({ "method": "targets", "params": {} }),
-                json!({ "method": "spawn", "params": {
-                    "profile": "personal",
-                    "projectId": "proj_1",
-                    "providerId": "claude-code",
-                    "model": "model-x",
-                    "reasoningLevel": "low",
-                    "title": "fix it",
-                    "prompt": "fix it\nnow",
-                    "idempotencyKey": "<key>",
-                    "machine": "node",
-                } }),
-            ],
-            answer("spawn"),
-        ),
-        (
-            "agent_thread_status",
-            json!({ "thread_id": "thr_1" }),
-            vec![status],
-            answer("status")["threads"][0].clone(),
-        ),
-        (
-            "agent_thread_send",
-            json!({ "thread_id": "thr_1", "text": " go on " }),
-            vec![json!({ "method": "send", "params": {
-                "threadId": "thr_1", "text": "go on", "idempotencyKey": "<key>",
-            } })],
-            answer("send"),
-        ),
-        (
-            "agent_thread_result",
-            json!({ "thread_id": "thr_1", "after_seq": 9 }),
-            vec![
-                json!({ "method": "turn_result", "params": { "threadId": "thr_1", "afterSeq": 9 } }),
-            ],
-            answer("turn_result"),
-        ),
-        (
-            "agent_thread_stop",
-            json!({ "thread_id": "thr_1" }),
-            vec![json!({ "method": "stop", "params": thread })],
-            answer("stop"),
-        ),
-        (
-            "agent_threads",
-            json!({ "recent_hours": 24 }),
-            vec![json!({ "method": "status", "params": { "limit": 20, "recentHours": 24 } })],
-            answer("status"),
-        ),
-    ];
-    for (name, args, requests, result) in cases {
-        assert_eq!(call(name, args).await, (Ok(result), requests), "{name}");
-    }
+fn agents(work: &Arc<FakeWork>, target: Option<&str>, locked: bool) -> Agents {
+    let hub = Arc::clone(work) as Arc<dyn WorkList>;
+    Agents::new(Some(hub), &settings(target, locked), "token".into())
 }
 
 #[tokio::test]
 async fn refusals_keep_their_words_and_reach_nobody() {
-    let long = "x".repeat(bb_targets::MAX_PROMPT_BYTES + 1);
+    let long = "x".repeat(agent_names::MAX_PROMPT_BYTES + 1);
     for (name, args, words) in [
         (
             "agent_thread_start",
@@ -139,13 +40,8 @@ async fn refusals_keep_their_words_and_reach_nobody() {
         ),
         (
             "agent_thread_start",
-            json!({ "project": "lab", "prompt": long }),
-            "prompt is too long",
-        ),
-        (
-            "agent_thread_start",
             json!({ "prompt": "x" }),
-            "project is required: no default project is configured",
+            "project is required",
         ),
         ("agent_thread_status", json!({}), "thread_id is required"),
         (
@@ -155,13 +51,8 @@ async fn refusals_keep_their_words_and_reach_nobody() {
         ),
         (
             "agent_thread_send",
-            json!({ "thread_id": "thr_1", "text": " " }),
+            json!({ "thread_id": "task", "text": " " }),
             "text is required",
-        ),
-        (
-            "agent_thread_send",
-            json!({ "thread_id": "thr_1", "text": long }),
-            "text is too long",
         ),
         (
             "agent_thread_result",
@@ -171,26 +62,22 @@ async fn refusals_keep_their_words_and_reach_nobody() {
         ("agent_thread_stop", json!({}), "thread_id is required"),
         (
             "agent_thread_approve",
-            json!({ "thread_id": "thr_1" }),
+            json!({ "thread_id": "task" }),
             "unknown tool agent_thread_approve",
         ),
-        (
-            "agent_thread_answer",
-            json!({ "thread_id": "thr_1" }),
-            "unknown tool agent_thread_answer",
-        ),
     ] {
-        assert_eq!(
-            call(name, args).await,
-            (Err(words.to_owned()), Vec::new()),
-            "{name}"
-        );
+        let work = Arc::new(FakeWork::default());
+        let answer = agents(&work, None, false).call_tool(name, &args).await;
+        assert_eq!(answer, Err(words.to_owned()), "{name}");
+        assert!(work.calls.lock().expect("calls").is_empty(), "{name}");
     }
-    let (missing, _) = call("agent_thread_status", json!({ "thread_id": "thr_2" })).await;
-    assert_eq!(
-        missing,
-        Err("thread thr_2 is not visible to this instance".to_owned())
-    );
+    let work = Arc::new(FakeWork::default());
+    let order = json!({ "project": "lab", "prompt": long });
+    let refused = agents(&work, None, false)
+        .call_tool("agent_thread_start", &order)
+        .await;
+    assert_eq!(refused, Err("prompt is too long".to_owned()));
+    assert_eq!(*work.calls.lock().expect("calls"), ["targets"]);
 }
 
 #[derive(Default)]
@@ -315,46 +202,9 @@ async fn the_tools_work_with_any_implementation_and_offer_no_approval() {
 }
 
 #[tokio::test]
-async fn bb_fills_the_typed_answers() {
-    let tools = BbTools::new(Arc::new(RecordingBridge::default()), BbDefaults::default());
-    let work: &dyn AgentWork = &*tools;
-    let targets = work.targets().await.expect("targets");
-    assert_eq!(
-        (targets[0].id.as_str(), targets[0].name.as_str()),
-        ("proj_1", "Lab")
-    );
-    let status = work.status("thr_1").await.expect("status");
-    assert_eq!(status.state, WorkState::Finished);
-    let request = StartWork {
-        target: Some("lab".to_owned()),
-        text: "fix".to_owned(),
-        idempotency_key: "k".repeat(36),
-        ..StartWork::default()
-    };
-    assert_eq!(work.start(request).await.expect("start").id, "thr_1");
-}
-
-fn on_hub(
-    bridge: &Arc<RecordingBridge>,
-    work: Option<Arc<dyn WorkList>>,
-    locked: bool,
-    target: Option<&str>,
-) -> Agents {
-    let threads = BbTools::with_lock(
-        Arc::clone(bridge) as Arc<dyn Bridge>,
-        BbDefaults::default(),
-        locked,
-    );
-    Agents::new(threads, "token".into())
-        .with_hub(work, target.map(str::to_owned))
-        .starting_in(Backend::Hub)
-}
-
-#[tokio::test]
-async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
-    let bridge = Arc::new(RecordingBridge::default());
+async fn the_hub_gets_the_tool_calls() {
     let work = Arc::new(FakeWork::default());
-    let tools = on_hub(&bridge, Some(work.clone()), false, None);
+    let tools = agents(&work, None, false);
     let started = tools
         .call_tool(
             "agent_thread_start",
@@ -387,21 +237,19 @@ async fn a_chosen_hub_gets_the_tool_calls_and_bb_gets_none() {
             "list 100 Some(24)"
         ]
     );
-    assert!(bridge.requests.lock().expect("requests").is_empty());
 }
 
 #[tokio::test]
 async fn the_agent_the_owner_names_is_one_the_node_offers() {
-    let bridge = Arc::new(RecordingBridge::default());
-    let start = async |agents: Vec<AgentOption>, model: &str, effort: &str| {
+    let start = async |offers: Vec<AgentOption>, model: &str, effort: &str| {
         let work = Arc::new(FakeWork {
-            agents,
+            agents: offers,
             ..FakeWork::default()
         });
         let order = json!({
             "project": "lab", "prompt": "fix", "model": model, "reasoning_level": effort,
         });
-        let answer = on_hub(&bridge, Some(work.clone()), false, None)
+        let answer = agents(&work, None, false)
             .call_tool("agent_thread_start", &order)
             .await;
         let chosen = work.chosen.lock().expect("chosen").pop();
@@ -433,9 +281,8 @@ async fn the_agent_the_owner_names_is_one_the_node_offers() {
 
 #[tokio::test]
 async fn a_locked_instance_starts_only_its_own_project_on_the_hub() {
-    let bridge = Arc::new(RecordingBridge::default());
     let work = Arc::new(FakeWork::default());
-    let tools = on_hub(&bridge, Some(work.clone()), true, Some("lab"));
+    let tools = agents(&work, Some("lab"), true);
     for (key, value) in [
         ("project", "other"),
         ("provider", "p"),
@@ -457,7 +304,7 @@ async fn a_locked_instance_starts_only_its_own_project_on_the_hub() {
         *work.calls.lock().expect("calls"),
         ["start Some(\"lab\") fix"]
     );
-    let nowhere = on_hub(&bridge, Some(work), true, None);
+    let nowhere = agents(&work, None, true);
     let refused = nowhere
         .call_tool("agent_thread_start", &json!({ "prompt": "fix" }))
         .await;
@@ -465,9 +312,8 @@ async fn a_locked_instance_starts_only_its_own_project_on_the_hub() {
 }
 
 #[tokio::test]
-async fn an_unenrolled_hub_refuses_and_never_falls_back_to_bb() {
-    let bridge = Arc::new(RecordingBridge::default());
-    let tools = on_hub(&bridge, None, false, None);
+async fn an_unenrolled_hub_refuses_every_call() {
+    let tools = Agents::new(None, &settings(None, false), "token".into());
     for name in [
         "agent_threads",
         "agent_thread_start",
@@ -480,18 +326,16 @@ async fn an_unenrolled_hub_refuses_and_never_falls_back_to_bb() {
         let refused = tools.call_tool(name, &args).await;
         assert_eq!(refused, Err(HUB_NOT_READY.to_owned()), "{name}");
     }
-    assert!(bridge.requests.lock().expect("requests").is_empty());
 }
 
 #[tokio::test]
 async fn the_tasks_of_the_hub_keep_the_titles_they_were_started_with() {
-    let bridge = Arc::new(RecordingBridge::default());
     let work = Arc::new(FakeWork {
         rows: json!({ "threads": [{ "threadId": "task" }, { "threadId": "old" }] }),
         ..FakeWork::default()
     });
     let store = Arc::new(Store::in_memory().expect("store"));
-    let tools = on_hub(&bridge, Some(work), false, None).with_titles(store);
+    let tools = agents(&work, None, false).with_titles(store);
     let order = json!({ "project": "lab", "prompt": "fix", "title": "Fix the alarm" });
     tools
         .call_tool("agent_thread_start", &order)
@@ -507,14 +351,21 @@ async fn the_tasks_of_the_hub_keep_the_titles_they_were_started_with() {
 }
 
 #[test]
-fn no_text_of_the_tools_names_the_backend() {
-    for backend in [Backend::Bb, Backend::Hub] {
-        for locked in [true, false] {
-            let listed = tool_list(backend, locked).to_string().to_lowercase();
-            assert!(!listed.contains("bb"), "{listed}");
+fn the_start_tool_asks_for_a_confirmation_and_hides_what_is_locked() {
+    let start = |locked: bool| {
+        let listed = tool_list(locked);
+        let tools = listed.as_array().expect("tools");
+        let start = tools.iter().find(|t| t["name"] == "agent_thread_start");
+        start.expect("start tool").clone()
+    };
+    for locked in [true, false] {
+        let description = start(locked)["description"].to_string();
+        assert!(description.contains("only after the owner explicitly confirmed"));
+        assert_eq!(description.contains("locked"), locked, "{description}");
+        let properties = &start(locked)["inputSchema"]["properties"];
+        for key in ["project", "model", "reasoning_level"] {
+            assert_eq!(properties.get(key).is_none(), locked, "{key}");
         }
+        assert!(properties.get("machine").is_none());
     }
-    let hub = tool_list(Backend::Hub, false).to_string();
-    assert!(hub.contains("reasoning_level"), "{hub}");
-    assert!(!hub.contains("machine id"), "{hub}");
 }

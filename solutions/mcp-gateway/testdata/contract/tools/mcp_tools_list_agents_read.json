@@ -1,6 +1,6 @@
 {
   "name": "mcp_tools_list_agents_read",
-  "description": "MCP tools/list with only bb.read: a single read-only agent_status tool.",
+  "description": "MCP tools/list with only agents.read: a single read-only agent_status tool.",
   "compare": "semantic",
   "steps": [
     {
@@ -107,7 +107,7 @@
                   "openWorldHint": false,
                   "readOnlyHint": true
                 },
-                "description": "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
+                "description": "Short summary of the running agent threads that the assistant started. Returns a short Russian speech line plus structured thread details.",
                 "inputSchema": {
                   "additionalProperties": false,
                   "type": "object"

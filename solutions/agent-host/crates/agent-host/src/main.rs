@@ -151,12 +151,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             )
         }
         Command::HubEnrol { config } => {
-            let agents = InstanceConfig::load(&config)?.agents;
-            let state_dir = agents
-                .hub_state_dir
-                .ok_or_else(|| anyhow::anyhow!("agents.hub_state_dir is not set"))?;
+            let agents = InstanceConfig::load(&config)?
+                .agents
+                .ok_or_else(|| anyhow::anyhow!("the instance has no agents block"))?;
             restrict_file_mode();
-            let state = agent_work_hub::HubState::open(&state_dir, agents.relay.as_deref())?;
+            let state =
+                agent_work_hub::HubState::open(&agents.hub_state_dir, agents.relay.as_deref())?;
             let mut input = std::io::BufReader::new(std::io::stdin());
             agent_work_hub::enrol(&state, &mut input, &mut std::io::stdout()).await?;
             Ok(ExitCode::SUCCESS)

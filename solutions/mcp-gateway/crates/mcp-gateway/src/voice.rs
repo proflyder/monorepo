@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use agent_names::normalize;
 use agent_work::{AgentWork, SendWork, WorkResult, WorkState};
 use axum::Router;
 use axum::body::Bytes;
@@ -14,7 +15,6 @@ use voice_contract::{
     ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest, UtteranceResponse,
 };
 
-use crate::bb;
 use crate::domain::clock::Clock;
 use crate::domain::state::AgentMode;
 use crate::metrics::SharedMetrics;
@@ -269,7 +269,7 @@ async fn utterance(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> 
         return write(
             StatusCode::TOO_MANY_REQUESTS,
             UtteranceResponse {
-                route: Route::Bb,
+                route: Route::Agent,
                 ok: None,
                 thread_id: None,
                 after_seq: None,
@@ -330,7 +330,7 @@ async fn send(
             write(
                 StatusCode::OK,
                 UtteranceResponse {
-                    route: Route::Bb,
+                    route: Route::Agent,
                     ok: Some(false),
                     thread_id: Some(thread_id.to_owned()),
                     after_seq: None,
@@ -343,7 +343,7 @@ async fn send(
             write(
                 StatusCode::OK,
                 UtteranceResponse {
-                    route: Route::Bb,
+                    route: Route::Agent,
                     ok: Some(true),
                     thread_id: Some(thread_id.to_owned()),
                     after_seq: Some(result.cursor),
@@ -418,12 +418,12 @@ async fn result(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Res
             tokio::time::sleep(handler.poll_interval).await;
             continue;
         }
-        handler.observe("result", "", turn.state.as_bb(), &request.thread_id, 0);
+        handler.observe("result", "", turn.state.as_str(), &request.thread_id, 0);
         let text = (!turn.text.is_empty()).then(|| turn.text.clone());
         return write(
             StatusCode::OK,
             ResultResponse {
-                status: turn.state.as_bb().to_owned(),
+                status: turn.state.as_str().to_owned(),
                 speech: Some(turn_speech(&turn)),
                 text,
                 completed_seq: turn.cursor,
@@ -463,7 +463,7 @@ fn wait_seconds(duration: Duration) -> i64 {
 }
 
 fn normalize_profile(raw: &str) -> Option<&'static str> {
-    match bb::normalize(raw).as_str() {
+    match normalize(raw).as_str() {
         "" | "personal" | "личный" | "личный профиль" => Some(PROFILE_PERSONAL),
         "work" | "рабочий" | "рабочий профиль" => Some(PROFILE_WORK),
         _ => None,
@@ -471,7 +471,7 @@ fn normalize_profile(raw: &str) -> Option<&'static str> {
 }
 
 fn is_exit(text: &str) -> bool {
-    let normalized = bb::normalize(text);
+    let normalized = normalize(text);
     EXIT_PHRASES.contains(&normalized.as_str())
 }
 

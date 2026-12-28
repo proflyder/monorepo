@@ -1345,22 +1345,3 @@ services:
     restart:
       allowed: false
     description: Удалённый вход в домашнюю LAN (ocserv, пароль и TOTP). Перезапуск только вручную в Proxmox.
-
-  - id: bb-host
-    title: BB Host
-    group: Платформа
-    host_title: BB CT 103
-    aliases:
-      ru: [биби хост, сервер агентов]
-      en: [bb host, agents host]
-    kind: external
-    checks:
-      - type: tcp
-        label: SSH моста
-        host: ${BB_CT_IP}
-        port: 22
-    logs:
-      source: none
-    restart:
-      allowed: false
-    description: Хост bb и forced-command моста для bb.read/bb.act. Входящих портов, кроме SSH, не публикует.

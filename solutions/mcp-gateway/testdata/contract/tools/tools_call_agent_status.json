@@ -109,7 +109,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Работают 1 тредов: Личный тред.\",\n  \"details\": {\n    \"threads\": [\n      {\n        \"id\": \"thr_personal\",\n        \"title\": \"Личный тред\",\n        \"project\": \"Station Lab\",\n        \"projectId\": \"proj_personal\",\n        \"profile\": \"personal\",\n        \"status\": \"running\",\n        \"runtimeSeconds\": null\n      }\n    ],\n    \"total\": 1\n  }\n}",
+                "text": "{\n  \"speech\": \"Работают 1 тредов: Личный тред.\",\n  \"details\": {\n    \"threads\": [\n      {\n        \"id\": \"thr_personal\",\n        \"title\": \"Личный тред\",\n        \"project\": \"Station Lab\",\n        \"status\": \"running\",\n        \"runtimeSeconds\": null\n      }\n    ],\n    \"total\": 1\n  }\n}",
                 "type": "text"
               }
             ]
@@ -189,7 +189,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Сервер агентов недоступен.\",\n  \"details\": {\n    \"code\": \"bridge_error\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Сервер агентов недоступен.\",\n  \"details\": {\n    \"code\": \"assistant_unavailable\"\n  }\n}",
                 "type": "text"
               }
             ]

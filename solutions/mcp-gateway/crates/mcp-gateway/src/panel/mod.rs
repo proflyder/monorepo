@@ -12,7 +12,7 @@ use axum::http::{Response, StatusCode, header};
 use axum::routing::get;
 use serde::Serialize;
 
-use crate::bb::Thread;
+use crate::agents::Thread;
 use crate::domain::state::AgentMode;
 
 use catalog::{CatalogApi, Skills, Toolsets};

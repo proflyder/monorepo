@@ -10,33 +10,55 @@ use super::catalog::{CatalogApi, Skill, UpstreamList, UpstreamToolset};
 use super::history::{Health, HistoryApi, HistoryError, RelayClient};
 use super::model::{self, MessagePage, MessageRow, SessionList};
 use super::{Panel, Sources};
-use agent_work::WorkList;
+use agent_work::{
+    AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError, WorkFuture,
+    WorkList, WorkResult, WorkStatus,
+};
 
-use crate::bb::{BbFuture, Dispatcher, Runner};
-use crate::bb_work::BbWork;
 use crate::domain::state::AgentMode;
-use crate::ssh::Answer;
 use crate::tools::BoxFuture;
 
-struct FixedRunner(Value);
+struct FixedList(Result<Value, WorkError>);
 
-impl Runner for FixedRunner {
-    fn run<'a>(&'a self, _payload: &'a [u8]) -> BbFuture<'a, Result<Answer, crate::ssh::Error>> {
-        let stdout = serde_json::to_vec(&self.0).expect("json");
-        Box::pin(async move {
-            Ok(Answer {
-                stdout,
-                exit_code: Some(0),
-            })
-        })
+fn unused<T: Send + 'static>() -> WorkFuture<'static, T> {
+    Box::pin(async { Err(WorkError::new("unused", "unused")) })
+}
+
+impl AgentWork for FixedList {
+    fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
+        unused()
+    }
+
+    fn start(&self, _request: StartWork) -> WorkFuture<'_, Started> {
+        unused()
+    }
+
+    fn status<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, WorkStatus> {
+        unused()
+    }
+
+    fn result<'a>(&'a self, _id: &'a str, _after: i64) -> WorkFuture<'a, WorkResult> {
+        unused()
+    }
+
+    fn send(&self, _request: SendWork) -> WorkFuture<'_, Sent> {
+        unused()
+    }
+
+    fn stop<'a>(&'a self, _id: &'a str) -> WorkFuture<'a, Value> {
+        unused()
     }
 }
 
-fn bb(answer: Value) -> Arc<dyn WorkList> {
-    Arc::new(BbWork::new(Arc::new(Dispatcher::new(
-        Arc::new(FixedRunner(answer)),
-        std::time::Duration::from_secs(1),
-    ))))
+impl WorkList for FixedList {
+    fn list(&self, _query: ListWork) -> WorkFuture<'_, Value> {
+        let listed = self.0.clone();
+        Box::pin(async { listed })
+    }
+}
+
+fn listing(listed: Result<Value, WorkError>) -> Arc<dyn WorkList> {
+    Arc::new(FixedList(listed))
 }
 
 #[derive(Default)]
@@ -92,13 +114,12 @@ fn message(id: i64, role: &str, content: &Value, timestamp: f64) -> Value {
 }
 
 #[tokio::test]
-async fn agents_list_only_personal_threads_with_status() {
-    let answer = json!({"ok": true, "result": {"threads": [
-        {"threadId": "thr_1", "title": "Fix lights", "projectName": "Lab", "profile": "personal", "status": "active", "runtimeSeconds": 42, "updatedAt": 9},
-        {"threadId": "thr_2", "title": "Work", "projectName": "Job", "profile": "work", "status": "idle"},
-        {"threadId": "thr_3", "title": null, "projectName": "Notes", "profile": "personal", "status": "waiting", "runtimeSeconds": null}
-    ]}});
-    let agents = panel(Some(bb(answer)), None).agents().await;
+async fn agents_are_listed_with_their_status() {
+    let answer = json!({"threads": [
+        {"threadId": "thr_1", "title": "Fix lights", "project": "Lab", "status": "active", "runtimeSeconds": 42, "updatedAt": 9},
+        {"threadId": "thr_3", "title": null, "project": "Notes", "status": "waiting", "runtimeSeconds": null}
+    ]});
+    let agents = panel(Some(listing(Ok(answer))), None).agents().await;
     assert!(agents.available);
     let ids: Vec<&str> = agents
         .agents
@@ -113,10 +134,15 @@ async fn agents_list_only_personal_threads_with_status() {
 }
 
 #[tokio::test]
-async fn agents_are_unavailable_without_a_bridge_or_on_a_refusal() {
+async fn agents_are_unavailable_without_a_server_or_on_a_refusal() {
     assert!(!panel(None, None).agents().await.available);
-    let refused = json!({"ok": false, "code": "bridge_error", "speech": "нет"});
-    assert!(!panel(Some(bb(refused)), None).agents().await.available);
+    let refused = WorkError::new("assistant_unavailable", "нет");
+    assert!(
+        !panel(Some(listing(Err(refused))), None)
+            .agents()
+            .await
+            .available
+    );
 }
 
 #[tokio::test]
@@ -217,7 +243,7 @@ async fn voice_reports_health_and_recent_exchanges_with_latency() {
             json!({"data": [
                 {"id": "api-aa", "last_active": 50.0},
                 {"id": "app_chat", "last_active": 60.0},
-                {"id": "api-bb", "last_active": 40.0}
+                {"id": "api-older", "last_active": 40.0}
             ]}),
         )]),
         messages: HashMap::from([
@@ -230,7 +256,7 @@ async fn voice_reports_health_and_recent_exchanges_with_latency() {
                 ]}),
             ),
             (
-                "api-bb",
+                "api-older",
                 json!({"data": [
                     message(7, "user", &json!("какая погода"), 40.0),
                     {"id": 8, "role": "assistant", "content": "", "timestamp": 45.0, "finish_reason": "error"}

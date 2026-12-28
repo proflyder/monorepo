@@ -92,7 +92,7 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
         raw_speech
     };
 
-    if matches!(response.route, Route::Bb | Route::Local) {
+    if matches!(response.route, Route::Agent | Route::Local) {
         if response.ok == Some(false) {
             return Decision::local(
                 profile,
@@ -100,14 +100,14 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
                 "gateway_failed",
             );
         }
-        if response.route == Route::Bb {
+        if response.route == Route::Agent {
             if let (Some(thread_id), Some(after_seq)) = (response.thread_id, response.after_seq)
                 && !trim_space(&thread_id).is_empty()
             {
                 let mut decision = Decision::local(
                     profile,
                     ensure_not_question(&speech, SPEECH_AGENTS_DOWN),
-                    "bb",
+                    "agent",
                 );
                 decision.announcement = Some(Announcement {
                     thread_id,
@@ -125,7 +125,7 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
         return Decision::local(
             profile,
             ensure_not_question(&speech, SPEECH_AGENTS_DOWN),
-            "bb",
+            "agent",
         );
     }
 
@@ -198,27 +198,27 @@ mod tests {
     }
 
     #[test]
-    fn bb_route_is_spoken_and_announced_later() {
+    fn agent_route_is_spoken_and_announced_later() {
         let decision = decide(
             Some(Profile::Work),
-            ok(UtteranceResponse::bb("thr_work", 42, true, "Передал.")),
+            ok(UtteranceResponse::agent("thr_work", 42, true, "Передал.")),
         );
         assert!(decision.handled);
         assert_eq!(decision.speech.as_deref(), Some("Передал."));
-        assert_eq!(decision.outcome, "bb");
+        assert_eq!(decision.outcome, "agent");
         let announcement = decision.announcement.expect("announcement");
         assert_eq!(announcement.thread_id, "thr_work");
         assert_eq!(announcement.after_seq, 42);
     }
 
     #[test]
-    fn bb_route_without_thread_or_seq_is_still_spoken_locally() {
-        let mut response = UtteranceResponse::bb("", 0, true, "Передал.");
+    fn agent_route_without_thread_or_seq_is_still_spoken_locally() {
+        let mut response = UtteranceResponse::agent("", 0, true, "Передал.");
         response.thread_id = None;
         let decision = decide(Some(Profile::Work), ok(response));
         assert!(decision.handled);
         assert!(decision.announcement.is_none());
-        assert_eq!(decision.outcome, "bb");
+        assert_eq!(decision.outcome, "agent");
     }
 
     #[test]
@@ -239,7 +239,7 @@ mod tests {
     fn ok_false_is_never_forwarded() {
         let decision = decide(
             Some(Profile::Personal),
-            ok(UtteranceResponse::bb(
+            ok(UtteranceResponse::agent(
                 "thr_work",
                 1,
                 false,

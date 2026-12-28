@@ -24,7 +24,7 @@ In `tools/` one file is one live scenario: steps share an MCP session and the
 test's `with_before_step` hook mutates the fake world between calls (alerts,
 signals, errors, agent mode, clock).
 
-`voice/` runs with a fake bb dispatcher and a deterministic clock. Bodies are
+`voice/` runs with a fake assistant and a deterministic clock. Bodies are
 compared structurally (`exact`): the voice API is the project's own JSON, not
 MCP SDK frames. `speech` texts and `completedSeq` are part of the contract;
 `completedSeq` is the voice-proxy reply queue idempotency key.

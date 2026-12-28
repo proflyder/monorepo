@@ -11,9 +11,9 @@ docs/STATE.md  doc quoting functional Russian (wake word, token name, spoken ref
 docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/audit/STA4.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering
-packages/rust/bb-targets/src/lib.rs  Russian voice grammar: case endings, aliases and tests over them
-packages/rust/bb-targets/src/offer.rs  Russian voice grammar: case endings, aliases and tests over them
-packages/rust/bb-targets/src/spoken.rs  Russian voice grammar: case endings, aliases and tests over them
+packages/rust/agent-names/src/lib.rs  Russian voice grammar: case endings, aliases and tests over them
+packages/rust/agent-names/src/offer.rs  Russian voice grammar: case endings, aliases and tests over them
+packages/rust/agent-names/src/spoken.rs  Russian voice grammar: case endings, aliases and tests over them
 packages/rust/home-app-auth/README.md  doc quoting the legacy token name, glossed in English
 packages/rust/home-app-auth/src/lib.rs  access module names shown to the Russian user
 packages/rust/home-chat/src/alerts.rs  Telegram alert text in Russian
@@ -42,9 +42,9 @@ packages/rust/home-proto/src/scheduler.rs  test with a multibyte Cyrillic string
 packages/rust/home-telegram/src/lib.rs  tests over Russian Telegram HTML escaping
 packages/rust/voice-contract/src/lib.rs  tests over the Russian voice request contract
 platform/deploy-rs/src/assist.rs  smoke-check phrase spoken to the Russian assistant
-platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/expected/out/bb-targets.yaml  frozen render fixtures containing Russian catalog text
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/expected/out/agent-names.yaml  frozen render fixtures containing Russian catalog text
 platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/expected/out/catalog.yaml  frozen render fixtures containing Russian catalog text
-platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/input/bb-targets.yaml  frozen render fixtures containing Russian catalog text
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/input/agent-names.yaml  frozen render fixtures containing Russian catalog text
 platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/input/catalog.yaml  frozen render fixtures containing Russian catalog text
 platform/mise-tasks/lib/backup.mjs  accepts a Russian yes/da confirmation at the CLI prompt
 platform/mise-tasks/lib/backup.test.mjs  test over the Russian confirmation prompt
@@ -99,7 +99,7 @@ projects/home/kubernetes/agent-hub/manifests/prometheusrule.yaml  alert summary 
 projects/home/kubernetes/ha-config-sync/manifests/prometheusrule.yaml  alert summary and description text sent to the owner in Russian
 projects/home/kubernetes/ha-config-sync/test_manifests.py  test asserting Russian alert text
 projects/home/kubernetes/mcp-gateway/manifests/assistants.yaml  assistant context and voice-matched aliases in Russian
-projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml  assistant context and voice-matched aliases in Russian
+projects/home/kubernetes/mcp-gateway/manifests/agent-names.yaml  assistant context and voice-matched aliases in Russian
 projects/home/kubernetes/mcp-gateway/manifests/catalog.yaml  assistant context and voice-matched aliases in Russian
 projects/home/kubernetes/mcp-gateway/test_deploy.py  test asserting Russian assistant manifest content
 projects/home/kubernetes/observability/rules/prometheusrule-alertmanager.yaml  alert summary and description text sent to the owner in Russian
@@ -279,7 +279,6 @@ solutions/agent-host/README.md  doc quoting functional Russian markers and sessi
 solutions/agent-host/WATCHES.md  doc quoting functional Russian markers and session names, glossed in English
 solutions/agent-host/config.home.example.yaml  command description shown to the Russian user
 solutions/agent-host/crates/agent-host/src/alert_relay.rs  Telegram and CLI bot text shown to the Russian owner
-solutions/agent-host/crates/agent-host/src/bb_tools.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_rpc/mod.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_rpc/protocol.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs  Telegram and CLI bot text shown to the Russian owner
@@ -351,7 +350,7 @@ solutions/heartbeat/src/decide.test.js  default site name and Russian plural for
 solutions/heartbeat/src/worker.test.js  default site name and Russian plural forms for the Telegram text
 solutions/mcp-gateway/README.md  doc quoting functional Russian aliases and titles, glossed in English
 solutions/mcp-gateway/crates/mcp-gateway/src/assistants.rs  infra assistant speech, tool descriptions and labels in Russian
-solutions/mcp-gateway/crates/mcp-gateway/src/bb.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/agents.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/checks.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/domain/catalog.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/domain/report.rs  infra assistant speech, tool descriptions and labels in Russian
@@ -367,7 +366,7 @@ solutions/mcp-gateway/crates/mcp-gateway/src/push.rs  infra assistant speech, to
 solutions/mcp-gateway/crates/mcp-gateway/src/scheduler.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/shared_chat/tests.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/system/tests.rs  infra assistant speech, tool descriptions and labels in Russian
-solutions/mcp-gateway/crates/mcp-gateway/src/tools/bb.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/agents.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/tools/currency.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/tools/infra_fix.rs  infra assistant speech, tool descriptions and labels in Russian
 solutions/mcp-gateway/crates/mcp-gateway/src/tools/infra_read.rs  infra assistant speech, tool descriptions and labels in Russian

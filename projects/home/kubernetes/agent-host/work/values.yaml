@@ -7,11 +7,8 @@ secretEnv:
   - {name: AGENT_HOST_WORKSPACE_URL, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_URL}
   - {name: AGENT_HOST_WORKSPACE_TOKEN, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_TOKEN}
   - {name: AGENT_HOST_WORKSPACE_BRANCH, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_BRANCH}
-env:
-  - {name: BB_SSH_ADDR, value: "${BB_CT_IP}:22"}
 secretVolumes:
   - {name: mcp-env, secret: agent-host-mcp-env, mountPath: /run/secrets/agent-host/mcp-env}
-  - {name: bb-ssh, secret: agent-host-bb-ssh, mountPath: /run/secrets/agent-host/bb-ssh}
 smoke:
   enabled: true
   keySecret: agent-host-api
@@ -27,11 +24,6 @@ networkPolicy:
     - ipBlock:
         cidr: ${NODE_LAN_IP}/32
   extraEgress:
-    - to:
-        - ipBlock:
-            cidr: ${BB_CT_IP}/32
-      ports:
-        - {protocol: TCP, port: 22}
     - to:
         - ipBlock:
             cidr: ${NODE_LAN_IP}/32

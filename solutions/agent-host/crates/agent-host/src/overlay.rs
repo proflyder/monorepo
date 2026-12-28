@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{BbDefaults, InstanceConfig, McpServer, RunnerConfig};
+use crate::config::{InstanceConfig, McpServer, RunnerConfig};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,8 +24,6 @@ pub struct Overlay {
     pub skills: OverlaySkills,
     #[serde(default)]
     pub egress_hosts: Vec<String>,
-    #[serde(default)]
-    pub bb: Option<BbDefaults>,
     #[serde(default)]
     pub agents: OverlayAgents,
     #[serde(default)]
@@ -261,25 +259,11 @@ pub fn merge(
             }
         }
     }
-    if let Some(defaults) = &overlay.bb {
-        let Some(bb) = &mut config.bb else {
-            return Err("bb needs a bb block in the instance".into());
+    if let Some(target) = &overlay.agents.target {
+        let Some(agents) = &mut config.agents else {
+            return Err("agents needs an agents block in the instance".into());
         };
-        let merged = &mut bb.defaults;
-        for (target, value) in [
-            (&mut merged.project, &defaults.project),
-            (&mut merged.provider, &defaults.provider),
-            (&mut merged.model, &defaults.model),
-            (&mut merged.reasoning_level, &defaults.reasoning_level),
-            (&mut merged.machine, &defaults.machine),
-        ] {
-            if value.is_some() {
-                target.clone_from(value);
-            }
-        }
-    }
-    if overlay.agents.target.is_some() {
-        config.agents.target.clone_from(&overlay.agents.target);
+        agents.target = Some(target.clone());
     }
     config.watches.extend(overlay.watches.iter().cloned());
     config.write_tools.merge(&overlay.write_tools);

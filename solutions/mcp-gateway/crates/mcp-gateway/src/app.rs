@@ -10,7 +10,6 @@ use tokio::net::TcpListener;
 use agent_work::WorkList;
 
 use crate::agents::AssistantWork;
-use crate::bb::{self, BbApi, BbResolver, Dispatcher};
 use crate::checks;
 use crate::config::Config;
 use crate::domain::catalog::Catalog;
@@ -19,8 +18,8 @@ use crate::domain::state::{AgentMode, KeyedStore, PendingStore};
 use crate::metrics::Metrics;
 use crate::server;
 use crate::server::AccessBinding;
-use crate::ssh::{Options as SshOptions, SshRunner};
-use crate::tools::bb::{BbActGroup, BbReadGroup};
+use crate::spawn::{Resolver, SpawnAction};
+use crate::tools::agents::{AgentActGroup, AgentReadGroup};
 use crate::tools::infra_fix::FixGroup;
 use crate::tools::infra_read::ReadGroup;
 use crate::tools::infra_report::ReportGroup;
@@ -134,33 +133,11 @@ pub async fn run() -> anyhow::Result<()> {
             None
         };
 
-    let bb_targets = if config.bb_targets_file.is_empty() {
-        None
-    } else {
-        Some(Arc::new(
-            BbResolver::load(&config.bb_targets_file).map_err(anyhow::Error::msg)?,
-        ))
-    };
-    let bb: Option<Arc<dyn BbApi>> = if config.bb_address.is_empty() {
-        None
-    } else {
-        let runner = SshRunner::new(SshOptions {
-            address: config.bb_address.clone(),
-            user: config.bb_user.clone(),
-            key_file: std::path::PathBuf::from(&config.bb_key_file),
-            known_hosts_file: std::path::PathBuf::from(&config.bb_known_hosts_file),
-            timeout: Some(config.bb_timeout),
-        });
-        Some(Arc::new(Dispatcher::new(
-            Arc::new(runner),
-            config.bb_timeout,
-        )))
-    };
-
-    let assistant_work = config
-        .agents_by_assistant
-        .then(|| assistant_work(&config))
-        .transpose()?;
+    let agent_names = non_empty(&config.agent_names_file)
+        .map(|path| Resolver::load(&path).map(Arc::new))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let agent_work = assistant_work(&config)?;
 
     let deps = Arc::new(Deps {
         catalog,
@@ -195,41 +172,34 @@ pub async fn run() -> anyhow::Result<()> {
         status_timeout: config.status_timeout,
         report_timeout: config.report_timeout,
         log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(config.log_byte_cap)),
-        bb,
-        bb_targets,
-        bb_pending: Arc::new(KeyedStore::<bb::SpawnAction>::new(
-            config.pending_ttl,
-            clock,
-        )),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work,
+        agent_work: agent_work.clone(),
+        agent_names,
+        pending_spawn: Arc::new(KeyedStore::<SpawnAction>::new(config.pending_ttl, clock)),
+        agent_mode: Arc::new(AgentMode::new()),
         currency,
     });
 
-    let voice = if config.voice_token.is_empty() {
-        None
-    } else {
-        let work = deps
-            .agent_work()
-            .expect("the voice route configuration requires agent work");
-        Some(voice::router(voice::Options {
-            work,
-            routes: config.voice_routes.clone(),
-            mode: Arc::clone(&deps.bb_mode),
-            metrics: Arc::clone(&metrics),
-            clock: Arc::clone(&deps.clock),
-            limiter: Arc::new(voice::TokenBucket::production()),
-            poll_interval: Duration::from_secs(1),
-            max_wait: voice::DEFAULT_MAX_WAIT,
-        }))
-    };
+    let voice = agent_work
+        .filter(|_| !config.voice_token.is_empty())
+        .map(|work| {
+            voice::router(voice::Options {
+                work,
+                routes: config.voice_routes.clone(),
+                mode: Arc::clone(&deps.agent_mode),
+                metrics: Arc::clone(&metrics),
+                clock: Arc::clone(&deps.clock),
+                limiter: Arc::new(voice::TokenBucket::production()),
+                poll_interval: Duration::from_secs(1),
+                max_wait: voice::DEFAULT_MAX_WAIT,
+            })
+        });
 
     let registry = Registry::new(vec![
         Arc::new(ReadGroup::new(Arc::clone(&deps))),
         Arc::new(FixGroup::new(Arc::clone(&deps))),
         Arc::new(ReportGroup::new(Arc::clone(&deps))),
-        Arc::new(BbReadGroup::new(Arc::clone(&deps))),
-        Arc::new(BbActGroup::new(Arc::clone(&deps))),
+        Arc::new(AgentReadGroup::new(Arc::clone(&deps))),
+        Arc::new(AgentActGroup::new(Arc::clone(&deps))),
         Arc::new(crate::tools::time::TimeGroup::new(Arc::clone(&deps))),
         Arc::new(PhoneGroup::new(Arc::clone(&deps))),
         Arc::new(crate::tools::currency::CurrencyGroup::new(Arc::clone(
@@ -342,15 +312,21 @@ pub async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn assistant_work(config: &Config) -> anyhow::Result<Arc<dyn WorkList>> {
+fn assistant_work(config: &Config) -> anyhow::Result<Option<Arc<dyn WorkList>>> {
     let entry = config
         .assistants
         .iter()
         .flat_map(|directory| &directory.entries)
-        .find(|entry| entry.agents)
-        .context("MCP_AGENT_WORK=assistant needs MCP_APP_API and an assistant with agents: true")?;
+        .find(|entry| entry.agents);
+    let Some(entry) = entry else {
+        anyhow::ensure!(
+            !config.needs_agents(),
+            "agent groups and the voice route need MCP_APP_API and an assistant with agents: true"
+        );
+        return Ok(None);
+    };
     let work = AssistantWork::new(&entry.upstream).map_err(anyhow::Error::msg)?;
-    Ok(Arc::new(work))
+    Ok(Some(Arc::new(work)))
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -382,10 +358,10 @@ fn start_panel(
         .map_err(anyhow::Error::msg)?;
     let relay = Arc::new(relay);
     Ok(Arc::new(crate::panel::Panel::new(crate::panel::Sources {
-        agents: deps.agent_work().filter(|_| agents),
+        agents: deps.agent_work.clone().filter(|_| agents),
         history: Some(Arc::clone(&relay) as Arc<dyn crate::panel::history::HistoryApi>),
         catalog: Some(relay as Arc<dyn crate::panel::catalog::CatalogApi>),
-        mode: Arc::clone(&deps.bb_mode),
+        mode: Arc::clone(&deps.agent_mode),
     })))
 }
 

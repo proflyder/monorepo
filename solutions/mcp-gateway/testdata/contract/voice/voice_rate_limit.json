@@ -44,7 +44,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "route": "bb",
+          "route": "agent",
           "speech": "Слишком часто, подожди немного."
         }
       }

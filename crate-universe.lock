@@ -1,5 +1,5 @@
 {
-  "checksum": "7b8870539f05ecbb5598872bb2a92f4ba1dcaab53fd76accb8286c11358c1f14",
+  "checksum": "e8da660f57d2990e593d9a29a402781ff939564b3812883a23be9ec0307afc7a",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -934,6 +934,37 @@
         {
           "Library": {
             "crate_name": "agent_hub_e2e",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "agent-names 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde-saphyr 2.1.1",
+            "target": "serde_saphyr"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "agent_names",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "agent-names",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "agent_names",
             "crate_root": "src/lib.rs"
           }
         }
@@ -2549,37 +2580,6 @@
         }
       ],
       "version": "0.1.10"
-    },
-    "bb-targets 0.1.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
-          },
-          {
-            "id": "serde-saphyr 2.1.1",
-            "target": "serde_saphyr"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "bb_targets",
-      "license": "AGPL-3.0-only",
-      "license_ids": [
-        "AGPL-3.0"
-      ],
-      "name": "bb-targets",
-      "repository": null,
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "bb_targets",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.0"
     },
     "bcrypt-pbkdf 0.11.0": {
       "common_attrs": {
@@ -16537,10 +16537,6 @@
             "target": "rusqlite"
           },
           {
-            "id": "russh 0.65.1",
-            "target": "russh"
-          },
-          {
             "id": "rustls 0.23.46",
             "target": "rustls"
           },
@@ -17789,6 +17785,19 @@
           }
         }
       ],
+      "version": "0.1.0"
+    },
+    "node-launcher 0.1.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "node-launcher",
+      "repository": null,
+      "targets": [],
       "version": "0.1.0"
     },
     "node-release 0.1.0": {
@@ -40721,10 +40730,10 @@
   "workspace_members": {
     "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
     "agent-hub-e2e 0.1.0": "projects/home/e2e/agent-hub",
+    "agent-names 0.1.0": "packages/rust/agent-names",
     "agent-work 0.1.0": "solutions/agent-host/crates/agent-work",
     "agent-work-hub 0.1.0": "solutions/agent-host/crates/agent-work-hub",
     "android-attestation 0.1.0": "packages/rust/android-attestation",
-    "bb-targets 0.1.0": "packages/rust/bb-targets",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",
     "bulb 0.3.2": "solutions/bulb",
     "bulb-engine 0.1.0": "solutions/bulb/engine",
@@ -40772,6 +40781,7 @@
     "node-admin 0.1.0": "projects/home/node/crates/node-admin",
     "node-egress 0.1.0": "projects/home/node/crates/node-egress",
     "node-gitcred 0.1.0": "projects/home/node/crates/node-gitcred",
+    "node-launcher 0.1.0": "projects/home/node/crates/node-launcher",
     "node-release 0.1.0": "projects/home/node/crates/node-release",
     "node-testing 0.1.0": "projects/home/node/crates/node-testing",
     "owner-node 0.1.0": "projects/home/node/crates/owner-node",

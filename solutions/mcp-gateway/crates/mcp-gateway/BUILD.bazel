@@ -7,8 +7,7 @@ PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
     "//solutions/agent-host/crates/agent-work:agent_work",
-    "//packages/rust/bb-targets:bb_targets",
-    "//packages/rust/forced-ssh:forced_ssh",
+    "//packages/rust/agent-names:agent_names",
     "//packages/rust/home-app-auth:home_app_auth",
     "//packages/rust/home-chat:home_chat",
     "//packages/rust/home-config:home_config",
@@ -33,7 +32,6 @@ DEPS = [
     "@crates//:reqwest",
     "@crates//:rmcp",
     "@crates//:rusqlite",
-    "@crates//:russh",
     "@crates//:rustls",
     "@crates//:serde",
     "@crates//:serde_json",
@@ -92,7 +90,6 @@ rust_test(
     size = "small",
     srcs = ["tests/contract.rs"],
     data = [
-        "//solutions/bb-home-dispatcher:contract_answers",
         "//solutions/mcp-gateway/testdata:contract_server",
         "//solutions/mcp-gateway/testdata:contract_tools",
         "//solutions/mcp-gateway/testdata:vectors",

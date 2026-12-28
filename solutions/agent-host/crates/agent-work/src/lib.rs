@@ -131,7 +131,7 @@ pub trait WorkList: AgentWork {
 
 impl WorkState {
     #[must_use]
-    pub fn from_bb(status: &str) -> Self {
+    pub fn parse(status: &str) -> Self {
         match status {
             "starting" => Self::Starting,
             "running" => Self::Running,
@@ -143,7 +143,7 @@ impl WorkState {
     }
 
     #[must_use]
-    pub fn as_bb(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Starting => "starting",
             Self::Running => "running",
@@ -157,13 +157,13 @@ impl WorkState {
 
 impl From<String> for WorkState {
     fn from(status: String) -> Self {
-        Self::from_bb(&status)
+        Self::parse(&status)
     }
 }
 
 impl From<WorkState> for String {
     fn from(state: WorkState) -> Self {
-        state.as_bb().to_owned()
+        state.as_str().to_owned()
     }
 }
 
@@ -172,7 +172,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_bb_status_survives_the_way_through_the_trait() {
+    fn a_status_survives_the_way_through_the_trait() {
         for status in [
             "starting",
             "running",
@@ -182,8 +182,8 @@ mod tests {
             "",
             "archived",
         ] {
-            assert_eq!(WorkState::from_bb(status).as_bb(), status);
+            assert_eq!(WorkState::parse(status).as_str(), status);
         }
-        assert_eq!(WorkState::from_bb("idle"), WorkState::Finished);
+        assert_eq!(WorkState::parse("idle"), WorkState::Finished);
     }
 }

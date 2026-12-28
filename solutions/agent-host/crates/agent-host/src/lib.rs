@@ -2,7 +2,6 @@ pub mod agents;
 pub mod alert_relay;
 pub mod api;
 pub mod base;
-pub mod bb_tools;
 pub mod cards;
 pub mod cli;
 pub mod cli_rpc;
@@ -165,9 +164,8 @@ pub async fn compact_all(config: &InstanceConfig, dry_run: bool) -> anyhow::Resu
     Ok(compaction::render(&assessments))
 }
 
-fn open_hub(config: &InstanceConfig) -> Option<Arc<dyn agent_work::WorkList>> {
-    let directory = config.agents.hub_state_dir.as_ref()?;
-    let opened = agent_work_hub::HubState::open(directory, config.agents.relay.as_deref())
+fn open_hub(agents: &config::AgentsConfig) -> Option<Arc<dyn agent_work::WorkList>> {
+    let opened = agent_work_hub::HubState::open(&agents.hub_state_dir, agents.relay.as_deref())
         .and_then(|state| agent_work_hub::HubWork::open(&state));
     match opened {
         Ok(work) => Some(Arc::new(work)),
@@ -213,19 +211,13 @@ pub async fn serve(
         ));
     }
     let mut spawner = None;
-    if let (Some(bb), Some(token)) = (config.bb.clone(), tokens.agents) {
-        let bridge = bb_tools::SshBridge::from_env(&bb).map_err(|error| anyhow::anyhow!(error))?;
-        let threads =
-            bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked)
-                .with_spawn(&config.bb_spawn);
+    if let (Some(settings), Some(token)) = (&config.agents, tokens.agents) {
         let tools = Arc::new(
-            agents::Agents::new(threads, token)
-                .with_hub(open_hub(&config), config.agents.target.clone())
-                .starting_in(config.agents.backend)
+            agents::Agents::new(open_hub(settings), settings, token)
                 .with_titles(Arc::clone(&store)),
         );
         spawner = Some(Arc::clone(&tools));
-        let listener = tokio::net::TcpListener::bind(&bb.listen).await?;
+        let listener = tokio::net::TcpListener::bind(&settings.listen).await?;
         let stopping = stop.clone();
         tokio::spawn(async move {
             let _ = axum::serve(listener, tools.router())
@@ -269,9 +261,9 @@ pub async fn serve(
                 watch::system_clock(),
             )?;
             let _first = host.tracks.set(Arc::clone(&tracks));
-            if let Some(bb) = &config.bb {
+            if let Some(agents) = &config.agents {
                 Arc::clone(&tracks)
-                    .spawn_monitor(Duration::from_secs(bb.monitor_interval_s), stop.clone());
+                    .spawn_monitor(Duration::from_secs(agents.monitor_interval_s), stop.clone());
             }
             let listener = tokio::net::TcpListener::bind(&settings.listen).await?;
             let router = Arc::clone(&tracks).router();

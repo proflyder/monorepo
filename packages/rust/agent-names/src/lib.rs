@@ -13,19 +13,9 @@ pub const MAX_PROMPT_BYTES: usize = 12 * 1024;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TargetEntry {
     #[serde(default)]
-    pub project: String,
-    #[serde(default)]
-    pub hub_target: Option<String>,
+    pub id: String,
     #[serde(default)]
     pub aliases: Vec<String>,
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub effort: Option<String>,
-    #[serde(default)]
-    pub title_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -39,7 +29,7 @@ pub struct AgentEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct BbTargets {
+pub struct AgentNames {
     #[serde(default)]
     pub targets: Vec<TargetEntry>,
     #[serde(default)]
@@ -68,50 +58,35 @@ pub struct Refusal {
 impl TargetEntry {
     #[must_use]
     pub fn names(&self, project: Project<'_>) -> bool {
-        if self.hub_target.as_deref() == Some(project.id) {
-            return true;
-        }
-        if let Some(suffix) = self.project.strip_prefix('*') {
-            return project
-                .name
-                .trim()
-                .to_lowercase()
-                .ends_with(&suffix.to_lowercase());
-        }
-        project.id.trim() == self.project || normalize(project.name) == normalize(&self.project)
+        project.id.trim() == self.id || normalize(project.name) == normalize(&self.id)
     }
 }
 
-impl BbTargets {
+impl AgentNames {
     pub fn parse(data: &[u8]) -> Result<Self, String> {
         let mut file: Self =
-            serde_saphyr::from_slice(data).map_err(|error| format!("bb targets: {error}"))?;
+            serde_saphyr::from_slice(data).map_err(|error| format!("agent names: {error}"))?;
         if file.targets.is_empty() {
-            return Err("bb targets: at least one target is required".to_owned());
+            return Err("agent names: at least one target is required".to_owned());
         }
         file.prompt_rules = file.prompt_rules.trim().to_owned();
         for entry in &mut file.targets {
-            entry.project = entry.project.trim().to_owned();
-            entry.hub_target = trimmed(entry.hub_target.take());
-            entry.provider = trimmed(entry.provider.take());
-            entry.model = trimmed(entry.model.take());
-            entry.effort = trimmed(entry.effort.take());
-            entry.title_prefix = trimmed(entry.title_prefix.take());
-            if entry.project.trim_start_matches('*').is_empty() {
-                return Err("bb targets: project is required".to_owned());
+            entry.id = entry.id.trim().to_owned();
+            if entry.id.is_empty() {
+                return Err("agent names: a target needs an id".to_owned());
             }
         }
         for agent in &mut file.agents {
             agent.provider = agent.provider.trim().to_owned();
             agent.model = trimmed(agent.model.take());
             if agent.provider.is_empty() {
-                return Err("bb targets: an agent needs a provider".to_owned());
+                return Err("agent names: an agent needs a provider".to_owned());
             }
         }
         check_aliases(
             file.targets
                 .iter_mut()
-                .map(|entry| (entry.project.clone(), &mut entry.aliases)),
+                .map(|entry| (entry.id.clone(), &mut entry.aliases)),
         )?;
         check_aliases(file.agents.iter_mut().map(|agent| {
             let label = agent.model.as_ref().unwrap_or(&agent.provider).clone();
@@ -137,27 +112,25 @@ impl BbTargets {
         Ok(prompt)
     }
 
-    pub fn project(
-        &self,
-        live: &[Project<'_>],
-        spoken: &str,
-    ) -> Result<(usize, Option<&TargetEntry>), Refusal> {
-        let entry_of =
-            |project: Project<'_>| self.targets.iter().find(|entry| entry.names(project));
+    pub fn project(&self, live: &[Project<'_>], spoken: &str) -> Result<usize, Refusal> {
         if let Some(index) = live.iter().position(|project| project.id == spoken.trim()) {
-            return Ok((index, entry_of(live[index])));
+            return Ok(index);
         }
         let named = live
             .iter()
             .enumerate()
             .map(|(index, project)| (index, project.name));
         let aliased = live.iter().enumerate().flat_map(|(index, project)| {
-            entry_of(*project).into_iter().flat_map(move |entry| {
-                entry
-                    .aliases
-                    .iter()
-                    .map(move |alias| (index, alias.as_str()))
-            })
+            self.targets
+                .iter()
+                .find(|entry| entry.names(*project))
+                .into_iter()
+                .flat_map(move |entry| {
+                    entry
+                        .aliases
+                        .iter()
+                        .map(move |alias| (index, alias.as_str()))
+                })
         });
         let absent = self
             .targets
@@ -171,7 +144,7 @@ impl BbTargets {
                     .map(move |alias| (live.len() + index, alias.as_str()))
             });
         match best_match(spoken, named.chain(aliased).chain(absent)) {
-            Match::One(index) if index < live.len() => Ok((index, entry_of(live[index]))),
+            Match::One(index) if index < live.len() => Ok(index),
             found => Err(Refusal {
                 ambiguous: found == Match::Ambiguous,
                 available: live.iter().map(|project| project.name.to_owned()).collect(),
@@ -191,14 +164,6 @@ impl BbTargets {
             Match::One(index) => self.agents.get(index),
             Match::Ambiguous | Match::None => None,
         }
-    }
-
-    #[must_use]
-    pub fn provider_model(&self, provider: &str) -> Option<&str> {
-        self.agents
-            .iter()
-            .filter(|agent| agent.provider == provider)
-            .find_map(|agent| agent.model.as_deref())
     }
 
     #[must_use]
@@ -222,16 +187,16 @@ fn check_aliases<'a>(
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
     for (owner, aliases) in entries {
         if aliases.is_empty() {
-            return Err(format!("bb targets: {owner:?} has no aliases"));
+            return Err(format!("agent names: {owner:?} has no aliases"));
         }
         for alias in aliases {
             let normalized = normalize(alias);
             if normalized.is_empty() {
-                return Err(format!("bb targets: {owner:?} has an empty alias"));
+                return Err(format!("agent names: {owner:?} has an empty alias"));
             }
             if let Some(other) = seen.insert(normalized, owner.clone()) {
                 return Err(format!(
-                    "bb targets: alias {alias:?} is used by {other:?} and {owner:?}"
+                    "agent names: alias {alias:?} is used by {other:?} and {owner:?}"
                 ));
             }
             *alias = alias.trim().to_owned();
@@ -252,11 +217,11 @@ mod tests {
 
     const FILE: &str = r#"
 targets:
-  - project: proj_mono
+  - id: proj_mono
     aliases: ["монорепа", "станция", "station lab"]
-  - project: "*.github.io"
+  - id: site
     aliases: ["сайт", "пейдж"]
-  - project: proj_absent
+  - id: proj_absent
     aliases: ["заметки"]
 agents:
   - {aliases: ["опус", "opus"], provider: claude-code, model: opus-x}
@@ -273,7 +238,7 @@ efforts:
         },
         Project {
             id: "proj_site",
-            name: "someone.github.io",
+            name: "Site",
         },
         Project {
             id: "proj_desk",
@@ -281,12 +246,12 @@ efforts:
         },
     ];
 
-    fn targets() -> BbTargets {
-        BbTargets::parse(FILE.as_bytes()).expect("targets")
+    fn targets() -> AgentNames {
+        AgentNames::parse(FILE.as_bytes()).expect("targets")
     }
 
     #[test]
-    fn ids_names_aliases_and_suffixes_resolve() {
+    fn ids_names_and_aliases_resolve() {
         let targets = targets();
         for (spoken, index) in [
             ("proj_desk", 2),
@@ -294,29 +259,10 @@ efforts:
             ("в станции", 0),
             ("манарепе", 0),
             ("на сайте", 1),
-            ("someone.github.io", 1),
+            ("site", 1),
         ] {
-            let found = targets.project(&LIVE, spoken).map(|(index, _)| index);
-            assert_eq!(found, Ok(index), "{spoken}");
+            assert_eq!(targets.project(&LIVE, spoken), Ok(index), "{spoken}");
         }
-    }
-
-    #[test]
-    fn a_target_of_the_hub_answers_to_the_spoken_names_of_its_project() {
-        let file = FILE.replace(
-            "project: proj_mono",
-            "project: proj_mono\n    hub_target: monorepo",
-        );
-        let targets = BbTargets::parse(file.as_bytes()).expect("targets");
-        let live = ["monorepo", "notes"].map(|alias| Project {
-            id: alias,
-            name: alias,
-        });
-        for spoken in ["в станции", "монорепа", "monorepo"] {
-            let found = targets.project(&live, spoken).map(|(index, _)| index);
-            assert_eq!(found, Ok(0), "{spoken}");
-        }
-        assert!(targets.project(&live, "сайт").is_err());
     }
 
     #[test]
@@ -324,17 +270,17 @@ efforts:
         for spoken in ["заметки", "погода"] {
             let refusal = targets().project(&LIVE, spoken).expect_err("refused");
             assert!(!refusal.ambiguous);
-            assert_eq!(refusal.available, ["Mono", "someone.github.io", "Desktop"]);
+            assert_eq!(refusal.available, ["Mono", "Site", "Desktop"]);
         }
     }
 
     #[test]
-    fn two_sites_make_the_alias_ambiguous() {
+    fn two_projects_with_one_name_make_the_alias_ambiguous() {
         let live = [
             LIVE[1],
             Project {
                 id: "proj_other",
-                name: "other.github.io",
+                name: "site",
             },
         ];
         let refusal = targets().project(&live, "сайт").expect_err("refused");
@@ -348,8 +294,6 @@ efforts:
         assert_eq!(opus.model.as_deref(), Some("opus-x"));
         assert_eq!(targets.agent("кодексом").expect("agent").provider, "codex");
         assert_eq!(targets.agent("чайник"), None);
-        assert_eq!(targets.provider_model("claude-code"), Some("opus-x"));
-        assert_eq!(targets.provider_model("codex"), None);
         assert_eq!(targets.effort("на низком"), Some("low"));
         assert_eq!(targets.effort("серьёзно"), Some("high"));
         assert_eq!(targets.effort("как-нибудь"), None);
@@ -358,7 +302,7 @@ efforts:
     #[test]
     fn a_worker_prompt_carries_the_rules_once() {
         let file = format!("{FILE}prompt_rules: |\n  Rules:\n  no deploys\n");
-        let targets = BbTargets::parse(file.as_bytes()).expect("targets");
+        let targets = AgentNames::parse(file.as_bytes()).expect("targets");
         let prompt = targets.worker_prompt("fix it").expect("prompt");
         assert_eq!(prompt, "fix it\n\nRules:\nno deploys");
         assert_eq!(targets.worker_prompt(&prompt), Ok(prompt.clone()));
@@ -381,12 +325,12 @@ efforts:
     fn invalid_files_are_rejected() {
         for broken in [
             "targets: []",
-            "targets: [{project: '*', aliases: [a]}]",
-            "targets: [{project: one, aliases: []}]",
-            "targets: [{project: one, aliases: ['дом']}, {project: two, aliases: ['Дом']}]",
-            "{targets: [{project: one, aliases: [a]}], agents: [{aliases: [b]}]}",
+            "targets: [{id: ' ', aliases: [a]}]",
+            "targets: [{id: one, aliases: []}]",
+            "targets: [{id: one, aliases: ['дом']}, {id: two, aliases: ['Дом']}]",
+            "{targets: [{id: one, aliases: [a]}], agents: [{aliases: [b]}]}",
         ] {
-            assert!(BbTargets::parse(broken.as_bytes()).is_err(), "{broken}");
+            assert!(AgentNames::parse(broken.as_bytes()).is_err(), "{broken}");
         }
     }
 }
