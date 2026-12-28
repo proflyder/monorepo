@@ -8,18 +8,13 @@ workspace:
   branch_env: AGENT_HOST_WORKSPACE_BRANCH
   refresh_interval_s: 600
   max_age_s: 900
-bb:
-  listen: 127.0.0.1:8650
-  address_env: BB_SSH_ADDR
-  key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
-  known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
-  locked: true
 agents:
-  backend: hub
+  listen: 127.0.0.1:8650
   hub_state_dir: /data/hub
   relay: hub-relay.agent-hub.svc.cluster.local:7444
+  locked: true
 toolsets:
-  bb-threads: ["mcp__agents__*", "mcp__bb__*"]
+  agent-threads: ["mcp__agents__*"]
 channels:
   telegram:
     process: warm

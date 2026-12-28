@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use mcp_gateway::bb::{
-    BbResolver, Model, PROFILE_PERSONAL, Provider, ResolveError, Target, Targets,
-};
+use agent_work::{AgentChoice, Target};
 use mcp_gateway::domain::catalog::Catalog;
+use mcp_gateway::spawn::{ResolveError, Resolver};
 
 fn repo_path(relative: &str) -> PathBuf {
     let candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -26,73 +25,48 @@ fn tracked_catalog_loads_with_the_real_validator() {
         .unwrap_or_else(|error| panic!("tracked catalog {} is invalid: {error}", path.display()));
 }
 
-#[test]
-fn tracked_bb_targets_load_with_the_real_validator() {
-    let path = repo_path(&format!("{DEPLOY_DIR}/bb-targets.yaml"));
-    let data = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    BbResolver::parse(data.as_bytes()).unwrap_or_else(|error| {
-        panic!("tracked bb targets {} are invalid: {error}", path.display())
-    });
-}
-
-fn live_project(id: &str, name: &str) -> Target {
-    Target {
-        project_id: id.to_owned(),
-        name: name.to_owned(),
-        profile: PROFILE_PERSONAL.to_owned(),
-        providers: vec![Provider {
-            provider_id: "claude-code".to_owned(),
-            models: vec![Model {
-                model: "claude-opus-5-6".to_owned(),
-                reasoning_levels: vec!["low".to_owned()],
-                ..Model::default()
-            }],
-            ..Provider::default()
-        }],
-        ..Target::default()
-    }
+fn tracked_names() -> Resolver {
+    let path = repo_path(&format!("{DEPLOY_DIR}/agent-names.yaml"));
+    Resolver::load(&path.to_string_lossy()).expect("agent names")
 }
 
 #[test]
 fn owner_words_reach_the_tracked_projects() {
-    let path = repo_path(&format!("{DEPLOY_DIR}/bb-targets.yaml"));
-    let resolver = BbResolver::load(&path.to_string_lossy()).expect("targets");
-    let live = Targets {
-        projects: vec![
-            live_project("${BB_PROJECT_STATION_LAB}", "Monorepo"),
-            live_project("${BB_PROJECT_ENGLISH_NOTES}", "english-learning-notes"),
-            live_project("proj_desktop", "Desktop"),
-            live_project("proj_site", "someone.github.io"),
-        ],
-    };
+    let resolver = tracked_names();
+    let live: Vec<Target> = ["monorepo", "english-notes", "site", "desktop"]
+        .into_iter()
+        .map(|id| Target {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            agents: Vec::new(),
+        })
+        .collect();
     for (spoken, name) in [
-        ("монорепа", "Monorepo"),
-        ("монорепе", "Monorepo"),
-        ("монорепу", "Monorepo"),
-        ("манарепа", "Monorepo"),
-        ("станции", "Monorepo"),
-        ("yandex station lab", "Monorepo"),
-        ("блямба", "Monorepo"),
-        ("блямбу", "Monorepo"),
-        ("bulb", "Monorepo"),
-        ("сайт", "someone.github.io"),
-        ("сайте", "someone.github.io"),
-        ("рабочем столе", "Desktop"),
-        ("десктопе", "Desktop"),
-        ("компе", "Desktop"),
-        ("компьютере", "Desktop"),
-        ("английских заметках", "english-learning-notes"),
+        ("монорепа", "monorepo"),
+        ("монорепе", "monorepo"),
+        ("монорепу", "monorepo"),
+        ("манарепа", "monorepo"),
+        ("станции", "monorepo"),
+        ("yandex station lab", "monorepo"),
+        ("блямба", "monorepo"),
+        ("блямбу", "monorepo"),
+        ("bulb", "monorepo"),
+        ("сайт", "site"),
+        ("сайте", "site"),
+        ("рабочем столе", "desktop"),
+        ("десктопе", "desktop"),
+        ("компе", "desktop"),
+        ("компьютере", "desktop"),
+        ("английских заметках", "english-notes"),
     ] {
-        let resolved = resolver.resolve(&live, spoken, "", "").expect(spoken);
-        assert_eq!(resolved.project, name, "{spoken}");
-        assert_eq!(resolved.model, "claude-opus-5-6");
-        assert_eq!(resolved.effort, "low");
+        let target = resolver.target(&live, spoken).expect(spoken);
+        assert_eq!(target.id, name, "{spoken}");
+        assert_eq!(resolver.agent(target, "", ""), Ok(AgentChoice::default()));
     }
     for spoken in ["работа", "погода", "станок", "монолит", "кухня"] {
         assert_eq!(
-            resolver.resolve(&live, spoken, "", ""),
-            Err(ResolveError::TargetNotFound),
+            resolver.target(&live, spoken).err(),
+            Some(ResolveError::TargetNotFound),
             "{spoken}"
         );
     }
@@ -125,10 +99,10 @@ services:
 fn a_target_without_aliases_is_rejected() {
     let broken = r#"
 targets:
-  - project: proj_example
+  - id: example
     aliases: []
 "#;
-    let error = BbResolver::parse(broken.as_bytes()).expect_err("aliases are required");
+    let error = Resolver::parse(broken.as_bytes()).expect_err("aliases are required");
     assert!(
         error.contains("no aliases"),
         "expected an alias error, got {error}"

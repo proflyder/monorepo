@@ -5,13 +5,11 @@ use std::sync::{Arc, Mutex};
 use agent_host::InstanceConfig;
 use agent_host::agents::Agents;
 use agent_host::base::{Base, BuiltinTokens};
-use agent_host::bb_tools::{BbTools, Bridge};
-use agent_host::config::{Backend, BbDefaults, McpServer, WorkspaceConfig};
+use agent_host::config::{AgentsConfig, McpServer, WorkspaceConfig};
 use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
 use agent_host::overlay::{self, OverlayState};
 use agent_host::reload::{ConfigReload, Decision};
-use agent_host::runner::BoxFuture;
 use agent_host::runtime::{self, Runtime};
 use agent_host::store::Store;
 use agent_host::workspace::Workspace;
@@ -106,13 +104,9 @@ workspace:
   url_env: WS_URL
   token_env: WS_TOKEN
   branch: main
-bb:
+agents:
   listen: 127.0.0.1:0
-  address_env: BB_ADDR
-  key_file: /run/secrets/bb/id_ed25519
-  known_hosts_file: /run/secrets/bb/known_hosts
-  defaults:
-    provider: provider-a
+  hub_state_dir: hub
 runner:
   kind: cli-stream
   args:
@@ -155,7 +149,7 @@ fn prepared_base(state: &Path, secrets: &[(&str, &str)]) -> InstanceConfig {
     let files = runtime::read_secret_dir(&dir).unwrap();
     let skipped = runtime::add_secret_env(&mut config, files);
     assert!(skipped.is_empty(), "{skipped:?}");
-    agent_host::agents::register(&mut config, "bb-test-token");
+    agent_host::agents::register(&mut config, "agents-test-token");
     config.validate().unwrap();
     config
 }
@@ -186,8 +180,8 @@ skills:
   dir: skills
   enabled: [summary]
 egress_hosts: [mcp.example.com]
-bb:
-  project: ws-project
+agents:
+  target: ws-project
 ";
 
 fn valid_workspace_files() -> Vec<(&'static str, &'static str)> {
@@ -327,14 +321,8 @@ async fn valid_overlay_extends_the_instance() {
             .allow_hosts
             .contains(&"mcp.example.com".to_owned())
     );
-    assert_eq!(
-        config.bb.as_ref().unwrap().defaults.project.as_deref(),
-        Some("ws-project")
-    );
-    assert_eq!(
-        config.bb.as_ref().unwrap().defaults.provider.as_deref(),
-        Some("provider-a")
-    );
+    let agents = config.agents.as_ref().unwrap();
+    assert_eq!(agents.target.as_deref(), Some("ws-project"));
 
     let debug = format!("{config:?}");
     assert!(!debug.contains(MCP_SECRET));
@@ -493,20 +481,10 @@ fn unknown_top_level_overlay_fields_still_fail() {
     );
 }
 
-#[test]
-fn overlay_bb_machine_lands_in_the_defaults() {
-    let outcome = apply_overlay(&format!("{VALID_OVERLAY}  machine: work-mac\n"));
-    assert_eq!(outcome.state, OverlayState::Applied);
-    let defaults = &outcome.config.bb.as_ref().unwrap().defaults;
-    assert_eq!(defaults.machine.as_deref(), Some("work-mac"));
-    assert_eq!(defaults.project.as_deref(), Some("ws-project"));
-    assert_eq!(defaults.provider.as_deref(), Some("provider-a"));
-}
-
 fn apply_locked_overlay(text: &str) -> (InstanceConfig, overlay::Outcome) {
     let state = tempfile::tempdir().unwrap();
     let mut base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
-    base.bb.as_mut().unwrap().locked = true;
+    base.agents.as_mut().unwrap().locked = true;
     let root = state.path().join("workspace");
     for (path, content) in valid_workspace_files() {
         let file = root.join(path);
@@ -519,15 +497,14 @@ fn apply_locked_overlay(text: &str) -> (InstanceConfig, overlay::Outcome) {
 }
 
 #[test]
-fn the_backend_is_one_line_and_a_locked_instance_needs_its_target() {
+fn the_agents_block_is_checked() {
     let state = tempfile::tempdir().unwrap();
-    let mut config = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
-    assert_eq!(config.agents.backend, Backend::Bb);
-    config.agents.backend = Backend::Hub;
-    let error = config.validate().unwrap_err().to_string();
-    assert!(error.contains("agents.hub_state_dir"), "{error}");
-    config.agents.hub_state_dir = Some(state.path().join("hub"));
-    config.validate().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let problem = |change: &dyn Fn(&mut AgentsConfig)| {
+        let mut config = base.clone();
+        change(config.agents.as_mut().unwrap());
+        config.validate().err().map(|error| error.to_string())
+    };
     for relay in [
         "",
         "relay",
@@ -537,30 +514,29 @@ fn the_backend_is_one_line_and_a_locked_instance_needs_its_target() {
         "http://relay:7444",
         "a b:1",
     ] {
-        config.agents.relay = Some(relay.into());
-        let error = config.validate().unwrap_err().to_string();
+        let error = problem(&|agents| agents.relay = Some(relay.into())).unwrap();
         assert!(error.contains("agents.relay"), "{relay}: {error}");
     }
-    config.agents.relay = Some("hub-relay.agent-hub.svc.cluster.local:7444".into());
-    config.validate().unwrap();
-    let bb = config.bb.as_mut().unwrap();
-    bb.locked = true;
-    bb.defaults.project = Some("ws-project".into());
-    let problem = config.lock_problem().unwrap();
-    assert!(problem.contains("agents.target"), "{problem}");
-    config.agents.target = Some("lab".into());
-    assert_eq!(config.lock_problem(), None);
+    let relay = "hub-relay.agent-hub.svc.cluster.local:7444";
+    assert_eq!(problem(&|agents| agents.relay = Some(relay.into())), None);
+    let error = problem(&|agents| agents.listen = "0.0.0.0:1".into()).unwrap();
+    assert!(error.contains("agents.listen"), "{error}");
+    let error = problem(&|agents| agents.target = Some(" ".into())).unwrap();
+    assert!(error.contains("agents.target"), "{error}");
+    let error = problem(&|agents| agents.monitor_interval_s = 0).unwrap();
+    assert!(error.contains("agents.monitor_interval_s"), "{error}");
 }
 
 #[test]
-fn the_overlay_names_the_target_and_cannot_choose_the_backend_or_the_relay() {
-    let overlay = format!("{VALID_OVERLAY}\nagents:\n  target: lab\n");
-    let (_, outcome) = apply_locked_overlay(&overlay);
+fn the_overlay_names_the_target_and_nothing_else_of_the_agents() {
+    let (base, outcome) = apply_locked_overlay(VALID_OVERLAY);
+    base.validate().unwrap();
     assert_eq!(outcome.state, OverlayState::Applied);
-    assert_eq!(outcome.config.agents.target.as_deref(), Some("lab"));
-    assert_eq!(outcome.config.agents.backend, Backend::Bb);
-    for (field, value) in [("backend", "hub"), ("relay", "relay.example:7444")] {
-        let (_, outcome) = apply_locked_overlay(&format!("{overlay}  {field}: {value}\n"));
+    let agents = outcome.config.agents.as_ref().unwrap();
+    assert!(agents.locked);
+    assert_eq!(agents.target.as_deref(), Some("ws-project"));
+    for (field, value) in [("locked", "false"), ("relay", "relay.example:7444")] {
+        let (_, outcome) = apply_locked_overlay(&format!("{VALID_OVERLAY}  {field}: {value}\n"));
         let refused = format!("agents.{field}");
         assert!(
             matches!(&outcome.state, OverlayState::Invalid(error) if error.contains(&refused)),
@@ -571,22 +547,14 @@ fn the_overlay_names_the_target_and_cannot_choose_the_backend_or_the_relay() {
 }
 
 #[test]
-fn locked_bb_is_validated_after_the_overlay_merge() {
-    let (base, outcome) = apply_locked_overlay(VALID_OVERLAY);
-    base.validate().unwrap();
-    assert_eq!(outcome.state, OverlayState::Applied);
-    let bb = outcome.config.bb.as_ref().unwrap();
-    assert!(bb.locked);
-    assert_eq!(bb.defaults.project.as_deref(), Some("ws-project"));
-
-    let without_project = VALID_OVERLAY.replace("bb:\n  project: ws-project\n", "");
-    let (_, outcome) = apply_locked_overlay(&without_project);
+fn a_locked_instance_needs_its_target_after_the_overlay_merge() {
+    let without_target = VALID_OVERLAY.replace("agents:\n  target: ws-project\n", "");
+    let (base, outcome) = apply_locked_overlay(&without_target);
     assert!(
-        matches!(&outcome.state, OverlayState::Invalid(error) if error.contains("bb.locked needs bb.defaults.project")),
+        matches!(&outcome.state, OverlayState::Invalid(error) if error.contains("agents.locked needs agents.target")),
         "{:?}",
         outcome.state
     );
-
     let mut standalone = base;
     standalone.workspace = None;
     assert!(standalone.validate().is_err());
@@ -702,250 +670,13 @@ async fn unreachable_workspace_runs_on_the_base_and_reports_it() {
     assert!(runtime.status()["workspace"]["error"].is_string());
 }
 
-#[derive(Default)]
-struct FakeBridge {
-    requests: Mutex<Vec<Value>>,
-}
-
-impl Bridge for FakeBridge {
-    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
-        self.requests.lock().unwrap().push(request.clone());
-        Box::pin(async move {
-            let result = match request["method"].as_str().unwrap() {
-                "targets" => json!({ "projects": [{
-                    "projectId": "proj_1",
-                    "name": "ws-project",
-                    "profile": "work",
-                    "providers": [
-                        { "providerId": "provider-a", "models": [
-                            { "model": "model-x", "defaultReasoningLevel": "medium", "reasoningLevels": ["low", "medium"] }
-                        ]},
-                        { "providerId": "provider-b", "models": [
-                            { "model": "model-y", "defaultReasoningLevel": "high", "reasoningLevels": ["high"] }
-                        ]}
-                    ]
-                }]}),
-                "status" => json!({ "threads": [{ "threadId": "thr_1", "status": "idle" }] }),
-                "stop" => {
-                    return Ok(
-                        json!({ "ok": false, "code": "thread_not_allowed", "speech": "no" }),
-                    );
-                }
-                _ => json!({ "threadId": "thr_1", "afterSeq": 7 }),
-            };
-            Ok(json!({ "ok": true, "result": result, "speech": "ok" }))
-        })
-    }
-}
-
-fn tools(bridge: Arc<FakeBridge>) -> Agents {
-    let threads = BbTools::new(
-        bridge,
-        BbDefaults {
-            project: Some("ws-project".into()),
-            provider: Some("provider-a".into()),
-            model: None,
-            reasoning_level: Some("low".into()),
-            machine: None,
-        },
-    );
-    Agents::new(threads, "bb-test-token".into())
-}
-
-fn locked_tools(bridge: Arc<FakeBridge>) -> Agents {
-    let threads = BbTools::with_lock(
-        bridge,
-        BbDefaults {
-            project: Some("ws-project".into()),
-            provider: Some("provider-b".into()),
-            model: Some("model-y".into()),
-            reasoning_level: None,
-            machine: Some("work-mac".into()),
-        },
-        true,
-    );
-    Agents::new(threads, "bb-test-token".into())
-}
-
-fn spawns(bridge: &FakeBridge) -> Vec<Value> {
-    bridge
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|row| row["method"] == "spawn")
-        .cloned()
-        .collect()
-}
-
-#[tokio::test]
-async fn locked_thread_start_rejects_other_targets_and_pins_the_machine() {
-    let bridge = Arc::new(FakeBridge::default());
-    let tools = locked_tools(Arc::clone(&bridge));
-    for (key, value) in [
-        ("project", "other"),
-        ("provider", "provider-a"),
-        ("model", "model-x"),
-        ("reasoning_level", "low"),
-        ("machine", "server"),
-    ] {
-        let error = tools
-            .call_tool("agent_thread_start", &json!({ "prompt": "x", key: value }))
-            .await
-            .unwrap_err();
-        assert!(error.contains(&format!("{key} is locked")), "{error}");
-    }
-    assert!(spawns(&bridge).is_empty());
-    tools
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "prompt": "x", "provider": "provider-b", "machine": "WORK-MAC" }),
-        )
-        .await
-        .unwrap();
-    let spawn = &spawns(&bridge)[0]["params"];
-    assert_eq!(spawn["providerId"], "provider-b");
-    assert_eq!(spawn["model"], "model-y");
-    assert_eq!(spawn["reasoningLevel"], "high");
-    assert_eq!(spawn["machine"], "work-mac");
-    let listed = agent_host::agents::tool_list(Backend::Bb, true);
-    let start = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["name"] == "agent_thread_start")
-        .unwrap();
-    assert!(start["description"].as_str().unwrap().contains("locked"));
-    assert!(start["inputSchema"]["properties"].get("model").is_none());
-}
-
-#[tokio::test]
-async fn unlocked_thread_start_keeps_overrides() {
-    let bridge = Arc::new(FakeBridge::default());
-    let tools = tools(Arc::clone(&bridge));
-    tools
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "prompt": "x", "provider": "provider-b", "machine": "laptop" }),
-        )
-        .await
-        .unwrap();
-    let spawn = &spawns(&bridge)[0]["params"];
-    assert_eq!(spawn["providerId"], "provider-b");
-    assert_eq!(spawn["machine"], "laptop");
-}
-
-#[test]
-fn thread_start_description_requires_a_prior_confirmation() {
-    for locked in [true, false] {
-        let listed = agent_host::agents::tool_list(Backend::Bb, locked);
-        let start = listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|tool| tool["name"] == "agent_thread_start")
-            .unwrap();
-        assert!(
-            start["description"]
-                .as_str()
-                .unwrap()
-                .contains("only after the owner explicitly confirmed")
-        );
-    }
-}
-
-#[derive(Default)]
-struct OfflineBridge;
-
-impl Bridge for OfflineBridge {
-    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            Ok(if request["method"] == "spawn" {
-                json!({ "ok": false, "code": "machine_offline", "speech": "offline" })
-            } else {
-                json!({ "ok": true, "result": { "projects": [{
-                    "projectId": "proj_1", "name": "ws-project", "profile": "work",
-                    "providers": [{ "providerId": "provider-b", "models": [
-                        { "model": "model-y", "defaultReasoningLevel": "high", "reasoningLevels": ["high"] }
-                    ]}]
-                }]}})
-            })
-        })
-    }
-}
-
-#[tokio::test]
-async fn an_offline_machine_fails_without_fallback() {
-    let tools = BbTools::with_lock(
-        Arc::new(OfflineBridge),
-        BbDefaults {
-            project: Some("ws-project".into()),
-            machine: Some("work-mac".into()),
-            ..BbDefaults::default()
-        },
-        true,
-    );
-    let target = tools.pinned_target().await.unwrap();
-    let error = tools
-        .spawn_target(&target, "T", "p", "k")
-        .await
-        .unwrap_err();
-    assert!(
-        error.starts_with(agent_host::bb_tools::MACHINE_UNAVAILABLE),
-        "{error}"
-    );
-}
-
-#[tokio::test]
-async fn thread_tools_resolve_defaults_and_forward_to_the_plugin() {
-    let bridge = Arc::new(FakeBridge::default());
-    let tools = tools(Arc::clone(&bridge));
-    let started = tools
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "prompt": "Summarize the open work" }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(started["threadId"], "thr_1");
-    let requests = bridge.requests.lock().unwrap().clone();
-    let spawn = requests
-        .iter()
-        .find(|row| row["method"] == "spawn")
-        .unwrap();
-    assert_eq!(spawn["params"]["projectId"], "proj_1");
-    assert_eq!(spawn["params"]["profile"], "work");
-    assert_eq!(spawn["params"]["providerId"], "provider-a");
-    assert_eq!(spawn["params"]["model"], "model-x");
-    assert_eq!(spawn["params"]["reasoningLevel"], "low");
-    assert_eq!(spawn["params"]["title"], "Summarize the open work");
-    assert!(spawn["params"]["idempotencyKey"].is_string());
-
-    let missing = tools
-        .call_tool(
-            "agent_thread_start",
-            &json!({ "prompt": "x", "project": "other" }),
-        )
-        .await
-        .unwrap_err();
-    assert!(missing.contains("not available"));
-    let stop = tools
-        .call_tool("agent_thread_stop", &json!({ "thread_id": "thr_1" }))
-        .await
-        .unwrap_err();
-    assert!(stop.contains("thread_not_allowed"));
-    let status = tools
-        .call_tool("agent_thread_status", &json!({ "thread_id": "thr_1" }))
-        .await
-        .unwrap();
-    assert_eq!(status["status"], "idle");
-}
-
 #[tokio::test]
 async fn thread_tools_require_the_instance_token() {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-    let router = Arc::new(tools(Arc::new(FakeBridge::default()))).router();
+    let state = tempfile::tempdir().unwrap();
+    let settings = base_config(state.path()).agents.unwrap();
+    let router = Arc::new(Agents::new(None, &settings, "agents-test-token".into())).router();
     let request = |token: &str| {
         axum::http::Request::post("/mcp")
             .header("authorization", format!("Bearer {token}"))
@@ -957,7 +688,7 @@ async fn thread_tools_require_the_instance_token() {
     };
     let denied = router.clone().oneshot(request("wrong")).await.unwrap();
     assert_eq!(denied.status(), 401);
-    let allowed = router.oneshot(request("bb-test-token")).await.unwrap();
+    let allowed = router.oneshot(request("agents-test-token")).await.unwrap();
     assert_eq!(allowed.status(), 200);
     let body: Value =
         serde_json::from_slice(&allowed.into_body().collect().await.unwrap().to_bytes()).unwrap();
@@ -1073,26 +804,6 @@ async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
 }
 
 #[tokio::test]
-async fn locked_thread_start_without_a_project_is_refused() {
-    let bridge = Arc::new(FakeBridge::default());
-    let threads = BbTools::with_lock(
-        Arc::clone(&bridge) as Arc<dyn Bridge>,
-        BbDefaults::default(),
-        true,
-    );
-    let tools = Agents::new(threads, "bb-test-token".into());
-    let error = tools
-        .call_tool("agent_thread_start", &json!({ "prompt": "x" }))
-        .await
-        .unwrap_err();
-    assert!(
-        error.contains("locked without a configured project"),
-        "{error}"
-    );
-    assert!(spawns(&bridge).is_empty());
-}
-
-#[tokio::test]
 async fn reload_accepts_an_overlay_that_uses_an_instance_secret() {
     let remote = Remote::new();
     remote.commit(&valid_workspace_files(), "workspace");
@@ -1121,7 +832,7 @@ async fn reload_accepts_an_overlay_that_uses_an_instance_secret() {
         CancellationToken::new(),
     );
     assert!(matches!(reload.check(), Decision::Unchanged));
-    let changed = base_text(state.path()).replace("provider-a", "provider-b");
+    let changed = base_text(state.path()).replace("hub_state_dir: hub", "hub_state_dir: hub-b");
     std::fs::write(&path, changed).unwrap();
     let decision = reload.check();
     assert!(matches!(decision, Decision::Restart(_)), "{decision:?}");

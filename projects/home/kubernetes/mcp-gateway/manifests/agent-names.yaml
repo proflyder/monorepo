@@ -1,6 +1,5 @@
 targets:
-  - project: "${BB_PROJECT_STATION_LAB}"
-    hub_target: monorepo
+  - id: monorepo
     aliases:
       - "стан лэб"
       - "станция лаб"
@@ -15,46 +14,27 @@ targets:
       - "блямба"
       - "bulb"
       - "балб"
-    provider: claude-code
-    model: claude-opus-5-6
-    effort: low
-    title_prefix: "Голос"
 
-  - project: "${BB_PROJECT_ENGLISH_NOTES}"
-    hub_target: english-notes
+  - id: english-notes
     aliases:
       - "инглиш нотс"
       - "английские заметки"
       - "english notes"
       - "инглиш"
-    provider: claude-code
-    model: claude-opus-5-6
-    effort: low
-    title_prefix: "Инглиш"
 
-  - project: "*.github.io"
-    hub_target: site
+  - id: site
     aliases:
       - "сайт"
       - "пейдж"
       - "пейджес"
       - "site"
-    provider: claude-code
-    model: claude-opus-5-6
-    effort: low
-    title_prefix: "Сайт"
 
-  - project: "Desktop"
-    hub_target: desktop
+  - id: desktop
     aliases:
       - "рабочий стол"
       - "десктоп"
       - "комп"
       - "компьютер"
-    provider: claude-code
-    model: claude-opus-5-6
-    effort: low
-    title_prefix: "Компьютер"
 
 agents:
   - aliases: ["опус", "opus"]

@@ -1,5 +1,5 @@
+pub mod agents;
 pub mod backends;
-pub mod bb;
 pub mod currency;
 pub mod infra_fix;
 pub mod infra_read;
@@ -310,11 +310,10 @@ pub struct Deps {
     pub report_timeout: Duration,
     pub log_byte_cap: Arc<AtomicUsize>,
 
-    pub bb: Option<Arc<dyn crate::bb::BbApi>>,
-    pub bb_targets: Option<Arc<crate::bb::BbResolver>>,
-    pub bb_pending: Arc<KeyedStore<crate::bb::SpawnAction>>,
-    pub bb_mode: Arc<AgentMode>,
-    pub assistant_work: Option<Arc<dyn WorkList>>,
+    pub agent_work: Option<Arc<dyn WorkList>>,
+    pub agent_names: Option<Arc<crate::spawn::Resolver>>,
+    pub pending_spawn: Arc<KeyedStore<crate::spawn::SpawnAction>>,
+    pub agent_mode: Arc<AgentMode>,
     pub currency: Option<Arc<dyn crate::currency::CurrencyApi>>,
 }
 
@@ -358,20 +357,6 @@ impl Deps {
         self.report
             .as_deref()
             .filter(|backend| backend.configured())
-    }
-
-    #[must_use]
-    pub fn bb(&self) -> Option<&dyn crate::bb::BbApi> {
-        self.bb.as_deref().filter(|backend| backend.configured())
-    }
-
-    #[must_use]
-    pub fn agent_work(&self) -> Option<Arc<dyn WorkList>> {
-        if let Some(work) = &self.assistant_work {
-            return Some(Arc::clone(work));
-        }
-        let api = self.bb.clone().filter(|backend| backend.configured())?;
-        Some(Arc::new(crate::bb_work::BbWork::new(api)))
     }
 
     #[must_use]

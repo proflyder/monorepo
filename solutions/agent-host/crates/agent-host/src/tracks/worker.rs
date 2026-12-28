@@ -2,16 +2,14 @@ use std::sync::Arc;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use agent_work::{AgentWork, SendWork, StartWork, WorkError, WorkResult, WorkState};
-use bb_targets::MAX_PROMPT_BYTES;
+use agent_names::MAX_PROMPT_BYTES;
+use agent_work::{SendWork, StartWork, WorkError, WorkList, WorkResult, WorkState};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::store::{Track, TrackStatus, Upsert, Worker, WorkerState};
 use super::{Tracks, shown_title, text};
 use crate::agents::Agents;
-use crate::bb_tools::Target;
-use crate::config::Backend;
 use crate::telegram::fill;
 use crate::watch::Pressed;
 
@@ -32,7 +30,6 @@ pub const ACTIONS: [&str; 6] = [
 pub const TEXT_ACTIONS: [&str; 2] = [WORKER_COMMENT_ACTION, WORKER_ANSWER_ACTION];
 const NOTES_SHOWN: usize = 10;
 const NOTE_CHARS: usize = 300;
-const PROMPT_CHARS: usize = 7000;
 const SETTLE_TRIES: u32 = 30;
 const LINE_CHARS: usize = 300;
 const MARKER_PREFIX: &str = "TRACK-";
@@ -102,13 +99,6 @@ pub fn parse_report(answer: &str) -> Option<Report> {
     marked.or_else(|| lines.last().map(|line| Report::Ask(one_line(line))))
 }
 
-const fn place(backend: Backend) -> &'static str {
-    match backend {
-        Backend::Bb => text::BB_PLACE,
-        Backend::Hub => text::HUB_PLACE,
-    }
-}
-
 fn is_marked(answer: &str) -> bool {
     answer.contains(MARKER_PREFIX)
 }
@@ -142,54 +132,15 @@ pub fn running_buttons(state: WorkerState) -> Vec<(String, String)> {
 }
 
 #[must_use]
-pub fn child_command(target: &Target, child_reasoning: &str) -> Option<String> {
-    if target.project_id.is_empty()
-        || target.choice.provider.is_empty()
-        || target.choice.model.is_empty()
-    {
-        return None;
-    }
-    let mut parts = vec![
-        "bb thread spawn --parent-self --lifecycle-owner-thread \"$BB_THREAD_ID\"".to_owned(),
-        format!("--project {}", target.project_id),
-    ];
-    if let Some(machine) = &target.machine {
-        parts.push(format!("--machine {machine}"));
-    }
-    parts.push(format!("--provider {}", target.choice.provider));
-    parts.push(format!("--model {}", target.choice.model));
-    parts.push(format!("--reasoning-level {child_reasoning}"));
-    parts.push("--title \"<parent ref> · <subtask in a few words>\" --prompt-file -".to_owned());
-    Some(parts.join(" "))
-}
-
-#[must_use]
-pub fn worker_prompt(
-    track: &Track,
-    comment: Option<&str>,
-    backend: Backend,
-    children: Option<&str>,
-    extra: Option<&str>,
-) -> String {
+pub fn worker_prompt(track: &Track, comment: Option<&str>, extra: Option<&str>) -> String {
     let line = |template: &str, value: &str| fill(template, &[("value", value)]);
-    let report = |edge: &str| fill(text::WORKER_REPORT_RULES, &[("edge", edge)]);
-    let (report, helpers) = match (backend, children) {
-        (Backend::Hub, _) => (
-            format!("{}\n{}", report("start"), text::WORKER_SHORT_REPORT_RULES),
-            text::WORKER_ALONE_RULES.to_owned(),
-        ),
-        (Backend::Bb, Some(command)) => (
-            report("end"),
-            fill(text::WORKER_CHILD_RULES, &[("command", command)]),
-        ),
-        (Backend::Bb, None) => (report("end"), text::WORKER_NO_CHILD_RULES.to_owned()),
-    };
     let mut lines = vec![
         text::WORKER_PROMPT.to_owned(),
         String::new(),
-        report,
+        text::WORKER_REPORT_RULES.to_owned(),
+        text::WORKER_SHORT_REPORT_RULES.to_owned(),
         String::new(),
-        helpers,
+        text::WORKER_ALONE_RULES.to_owned(),
         String::new(),
         text::WORKER_TRACK_HEADER.to_owned(),
         line(text::WORKER_TITLE_LINE, shown_title(track)),
@@ -247,6 +198,10 @@ fn result_text(result: &WorkResult) -> &str {
     result.detail["tail"].as_str().unwrap_or(&result.text)
 }
 
+fn thread_name(thread: &str) -> String {
+    fill(text::WORKER_THREAD, &[("id", thread)])
+}
+
 fn worker_key(press: &str) -> String {
     format!("track-worker-{press}")
 }
@@ -282,25 +237,9 @@ impl Tracks {
         self.host.agents.get()
     }
 
-    fn thread_link(&self, thread: &str, backend: Backend) -> String {
-        let template = self
-            .host
-            .config
-            .bb
-            .as_ref()
-            .and_then(|bb| bb.thread_url.as_deref());
-        match (backend, template) {
-            (Backend::Hub, _) => fill(text::HUB_THREAD, &[("id", thread)]),
-            (Backend::Bb, None) => thread.to_owned(),
-            (Backend::Bb, Some(template)) => {
-                crate::markup::link(thread, &template.replace("{id}", thread))
-            }
-        }
-    }
-
     #[must_use]
     pub fn worker_actions(&self, track: &Track) -> Vec<(String, String)> {
-        if self.host.config.bb.is_none() {
+        if self.host.config.agents.is_none() {
             return Vec::new();
         }
         let closed = track.status == TrackStatus::Done;
@@ -324,13 +263,7 @@ impl Tracks {
             WorkerState::Running => text::WORKER_RUNNING_LINE,
             _ => return None,
         };
-        Some(fill(
-            template,
-            &[
-                ("thread", &self.thread_link(&worker.thread, worker.backend)),
-                ("place", place(worker.backend)),
-            ],
-        ))
+        Some(fill(template, &[("thread", &thread_name(&worker.thread))]))
     }
 
     fn swap(&self, track: &Track, note: Option<String>) -> Pressed {
@@ -343,7 +276,7 @@ impl Tracks {
     pub(crate) fn press_worker(&self, track: &Track, action: &str) -> Pressed {
         match action {
             WORKER_ACTION => match self.store.offer_worker(&track.id) {
-                _ if self.host.config.bb.is_none() => {
+                _ if self.host.config.agents.is_none() => {
                     Pressed::Notice(text::WORKER_UNAVAILABLE_TEXT.to_owned())
                 }
                 Ok(Some(_)) => Pressed::Swap {
@@ -454,7 +387,6 @@ impl Tracks {
                 json!({ "event": "track_worker_not_recorded", "track": track.id, "error": error.to_string() })
             );
         }
-        let backend = self.agents().map_or(Backend::Bb, |agents| agents.backend());
         let note = match launch {
             Launch::Started(thread) => {
                 self.note_track(
@@ -463,7 +395,7 @@ impl Tracks {
                 );
                 fill(
                     text::WORKER_STARTED_TEXT,
-                    &[("thread", &self.thread_link(&thread, backend))],
+                    &[("thread", &thread_name(&thread))],
                 )
             }
             Launch::Refused(reason) => fill(text::WORKER_FAILED_TEXT, &[("reason", &reason)]),
@@ -484,71 +416,11 @@ impl Tracks {
         let Some(agents) = self.agents() else {
             return Launch::Refused(text::WORKER_UNAVAILABLE_TEXT.to_owned());
         };
-        if let Err(error) = self.store.note_launch(press, agents.backend(), None) {
-            return Launch::Refused(error.to_string());
-        }
-        match agents.backend() {
-            Backend::Bb => self
-                .spawn_on_bb(agents, track, comment, press)
-                .await
-                .map_or_else(Launch::Refused, Launch::Started),
-            Backend::Hub => self.spawn_on_hub(agents, track, comment, press).await,
-        }
-    }
-
-    async fn spawn_on_bb(
-        &self,
-        agents: &Agents,
-        track: &Track,
-        comment: Option<&str>,
-        press: &str,
-    ) -> Result<String, String> {
-        let bb = agents.bb();
-        let target = bb.pinned_target().await?;
-        let child_reasoning = self
-            .host
-            .config
-            .bb
-            .as_ref()
-            .map_or("low", |bb| bb.child_reasoning_level.as_str());
-        let command = child_command(&target, child_reasoning);
-        let prompt = worker_prompt(
-            track,
-            comment,
-            Backend::Bb,
-            command.as_deref(),
-            self.extra_prompt(),
-        );
-        if prompt.chars().count() > PROMPT_CHARS {
-            return Err("prompt is too long".to_owned());
-        }
-        let started = bb
-            .spawn_target(
-                &target,
-                &super::title::worker_title(track, comment),
-                &prompt,
-                &worker_key(press),
-            )
-            .await?;
-        started["threadId"]
-            .as_str()
-            .map(str::to_owned)
-            .filter(|thread| !thread.is_empty())
-            .ok_or_else(|| "bb returned no thread id".to_owned())
-    }
-
-    async fn spawn_on_hub(
-        &self,
-        agents: &Agents,
-        track: &Track,
-        comment: Option<&str>,
-        press: &str,
-    ) -> Launch {
         let target = match agents.pinned_target() {
             Ok(target) => target.to_owned(),
             Err(error) => return Launch::Refused(error.message),
         };
-        let prompt = worker_prompt(track, comment, Backend::Hub, None, self.extra_prompt());
+        let prompt = worker_prompt(track, comment, self.extra_prompt());
         if prompt.len() > MAX_PROMPT_BYTES {
             return Launch::Refused("prompt is too long".to_owned());
         }
@@ -559,7 +431,7 @@ impl Tracks {
             idempotency_key: worker_key(press),
             ..StartWork::default()
         };
-        if let Err(error) = self.store.note_launch(press, Backend::Hub, Some(&request)) {
+        if let Err(error) = self.store.note_launch(press, &request) {
             return Launch::Refused(error.to_string());
         }
         match agents.launch(request).await {
@@ -577,7 +449,7 @@ impl Tracks {
         else {
             return self.swap(track, Some(text::WORKER_NOT_ASKING_TEXT.to_owned()));
         };
-        let work = match self.work_of(&worker) {
+        let work = match self.work() {
             Ok(work) => work,
             Err(error) => return Pressed::Notice(error.message),
         };
@@ -615,13 +487,12 @@ impl Tracks {
         let Some(mut worker) = self.store.active_worker(&track.id) else {
             return self.swap(track, None);
         };
-        let stopped = match self.work_of(&worker) {
-            Ok(work) if worker.backend == Backend::Hub => work.stop(&worker.thread).await.map(drop),
-            Ok(_) => self.stop_tree(&worker.thread).await,
+        let stopped = match self.work() {
+            Ok(work) => work.stop(&worker.thread).await,
             Err(error) => Err(error),
         };
         match stopped {
-            Ok(()) => {
+            Ok(_) => {
                 worker.state = WorkerState::Stopped;
                 let _saved = self.store.update_worker(&worker);
                 self.note_track(&track.id, text::WORKER_STOPPED_TEXT.to_owned());
@@ -637,24 +508,10 @@ impl Tracks {
         }
     }
 
-    fn work_of(&self, worker: &Worker) -> Result<&dyn AgentWork, WorkError> {
-        let agents = self
-            .agents()
-            .ok_or_else(|| WorkError::new("unset", text::WORKER_UNAVAILABLE_TEXT))?;
-        match worker.backend {
-            Backend::Bb => Ok(agents.bb()),
-            Backend::Hub => agents.hub().map(|work| work as &dyn AgentWork),
-        }
-    }
-
-    async fn stop_tree(&self, thread: &str) -> Result<(), WorkError> {
-        let Some(agents) = self.agents() else {
-            return Err(WorkError::new("unset", text::WORKER_UNAVAILABLE_TEXT));
-        };
-        let stopped = agents.bb().stop_tree(thread).await;
-        stopped
-            .map(drop)
-            .map_err(|message| WorkError::new("refused", message))
+    fn work(&self) -> Result<&dyn WorkList, WorkError> {
+        self.agents()
+            .ok_or_else(|| WorkError::new("unset", text::WORKER_UNAVAILABLE_TEXT))?
+            .hub()
     }
 
     pub async fn watch_workers(&self) -> usize {
@@ -671,24 +528,17 @@ impl Tracks {
     }
 
     async fn settle(&self, agents: &Agents, worker: &Worker, last: bool) -> Settled {
-        let interrupted = fill(
-            text::WORKER_INTERRUPTED_TEXT,
-            &[("place", place(worker.backend))],
-        );
-        if worker.backend == Backend::Bb {
-            return match agents.bb().spawned_thread(&worker_key(&worker.press)).await {
-                Ok(Some(thread)) => Settled::Started(thread),
-                Ok(None) => Settled::Not(interrupted),
-                Err(_) => Settled::Later,
-            };
-        }
         let Some(launch) = worker.launch.clone() else {
             return Settled::Not(text::WORKER_NOT_SENT_TEXT.to_owned());
         };
         match agents.launch(launch).await {
             Ok(started) => Settled::Started(started.id),
             Err(error) if may_pass(&error) && !last => Settled::Later,
-            Err(error) => Settled::Not(format!("{interrupted} {}", error.message)),
+            Err(error) => Settled::Not(format!(
+                "{} {}",
+                text::WORKER_INTERRUPTED_TEXT,
+                error.message
+            )),
         }
     }
 
@@ -733,36 +583,21 @@ impl Tracks {
         settled
     }
 
-    async fn lose_worker(&self, mut worker: Worker, reason: &str) -> bool {
-        worker.state = WorkerState::Gone;
-        let _saved = self.store.update_worker(&worker);
-        let next = fill(text::WORKER_LOST_NEXT, &[("reason", reason)]);
-        self.change_track(
-            &worker.track,
-            TrackChange {
-                status: TrackStatus::WaitingMe,
-                next_step: next.clone(),
-                note: next,
-            },
-        );
-        self.reshow(&worker.track).await
-    }
-
-    async fn compact_idle(&self, worker: &Worker) {
-        let Some(bb) = &self.host.config.bb else {
-            return;
-        };
-        let wanted = bb.worker_compaction.enabled
-            && worker.backend == Backend::Bb
-            && worker.state != WorkerState::Blocked;
-        if let Some(agents) = self.agents().filter(|_| wanted) {
-            let percent = bb.worker_compaction.context_percent;
-            let _compacted = agents.bb().compact(&worker.thread, percent).await;
+    pub(super) fn lose_foreign(&self, tracks: &[String]) {
+        for track in tracks {
+            self.change_track(track, lost_change(text::WORKER_FOREIGN_REASON));
         }
     }
 
+    async fn lose_worker(&self, mut worker: Worker, reason: &str) -> bool {
+        worker.state = WorkerState::Gone;
+        let _saved = self.store.update_worker(&worker);
+        self.change_track(&worker.track, lost_change(reason));
+        self.reshow(&worker.track).await
+    }
+
     async fn watch_worker(&self, mut worker: Worker) -> bool {
-        let result = match self.work_of(&worker) {
+        let result = match self.work() {
             Ok(work) => work.result(&worker.thread, worker.cursor).await,
             Err(error) => Err(error),
         };
@@ -788,9 +623,6 @@ impl Tracks {
             return false;
         }
         let Some(change) = turn_change(&mut worker, &result) else {
-            if result.state == WorkState::Finished {
-                self.compact_idle(&worker).await;
-            }
             return false;
         };
         let _saved = self.store.update_worker(&worker);
@@ -826,11 +658,7 @@ fn turn_change(worker: &mut Worker, result: &WorkResult) -> Option<TrackChange> 
     match &result.state {
         WorkState::WaitsForOwner if worker.state != WorkerState::Blocked => {
             worker.state = WorkerState::Blocked;
-            let next = fill(
-                text::WORKER_BLOCKED_NEXT,
-                &[("place", place(worker.backend))],
-            );
-            Some(owner_change(&next))
+            Some(owner_change(text::WORKER_BLOCKED_NEXT))
         }
         WorkState::Failed => {
             worker.state = WorkerState::Failed;
@@ -838,7 +666,7 @@ fn turn_change(worker: &mut Worker, result: &WorkResult) -> Option<TrackChange> 
             let reason = result.detail["speech"].as_str().or(text).unwrap_or("error");
             Some(failed_change(&one_line(reason)))
         }
-        WorkState::Other(state) if state == "stopped" && worker.backend == Backend::Hub => {
+        WorkState::Other(state) if state == "stopped" => {
             worker.state = WorkerState::Stopped;
             Some(owner_change(text::WORKER_ENDED_NEXT))
         }
@@ -869,6 +697,10 @@ fn owner_change(next: &str) -> TrackChange {
         next_step: next.to_owned(),
         note: next.to_owned(),
     }
+}
+
+fn lost_change(reason: &str) -> TrackChange {
+    owner_change(&fill(text::WORKER_LOST_NEXT, &[("reason", reason)]))
 }
 
 fn silent_change() -> TrackChange {

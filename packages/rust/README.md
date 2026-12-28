@@ -12,7 +12,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | Crate | Purpose |
 |---|---|
 | `android-attestation` | Android key attestation chain against the pinned Google roots, with a choice of required user authentication; application identity and the revocation list of Google, which the caller fetches |
-| `bb-targets` | spoken bb project, agent and effort names resolved against the alias file; worker rules added to a prompt |
+| `agent-names` | spoken project, agent and effort names resolved against the alias file; worker rules added to a prompt |
 | `home-telemetry` | `tracing` bootstrap: level, stderr/file, text or JSON, custom `Layer`s |
 | `home-runtime` | `shutdown_signal()` and `Supervisor` (`spawn` for `Send`, `spawn_local` for `!Send`; `shutdown(timeout)` returns the tasks that did not finish) |
 | `home-actor` | `Handle<C>` and `channel()`, an actor command channel |
@@ -38,7 +38,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 
 ## Code notes
 
-- `bb-targets`: three passes, exact, same sound, close; the first pass with a
+- `agent-names`: three passes, exact, same sound, close; the first pass with a
   hit decides, and two different targets in it are ambiguous. "Same sound"
   strips Russian case endings and folds both alphabets to one key. "Close"
   allows one error from 5 letters of the key and two from 10, so short words

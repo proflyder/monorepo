@@ -44,7 +44,7 @@
       "kind": "ct",
       "memTotalBytes": 2000000000.0,
       "memUsedBytes": 600000000.0,
-      "name": "bb",
+      "name": "agents",
       "onboot": true,
       "running": true,
       "status": "ok",

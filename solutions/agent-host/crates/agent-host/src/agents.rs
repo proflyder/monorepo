@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use agent_names::{AgentNames, Offer, Project, Refusal, Wish};
 use agent_work::{
     AgentChoice, AgentWork, ListWork, SendWork, Sent, StartWork, Started, Target, WorkError,
     WorkFuture, WorkList, WorkResult, WorkStatus,
@@ -11,24 +13,23 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use bb_targets::{Offer, Project, Wish};
 use home_secret::Token;
 use serde_json::{Value, json};
 
-use crate::bb_tools::{BbTools, MAX_TITLE_CHARS, unavailable};
-use crate::config::{AGENTS_SERVER, AGENTS_TOKEN_ENV, Backend, InstanceConfig, McpServer};
+use crate::config::{AGENTS_SERVER, AGENTS_TOKEN_ENV, AgentsConfig, InstanceConfig, McpServer};
 use crate::store::Store;
 use crate::work_tools;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 pub const HUB_NOT_READY: &str = "Помощник не зарегистрирован на узле или его ключ не читается.";
+pub const MAX_TITLE_CHARS: usize = 80;
 const LIST_LIMIT: u32 = 100;
 
 pub struct Agents {
-    bb: Arc<BbTools>,
     hub: Option<Arc<dyn WorkList>>,
-    backend: Backend,
+    names: AgentNames,
     target: Option<String>,
+    locked: bool,
     titles: Option<Arc<Store>>,
     token: Token,
 }
@@ -43,10 +44,10 @@ pub fn new_token() -> String {
 }
 
 pub fn register(config: &mut InstanceConfig, token: &str) {
-    let Some(bb) = &config.bb else {
+    let Some(agents) = &config.agents else {
         return;
     };
-    let url = format!("http://{}/mcp", bb.listen);
+    let url = format!("http://{}/mcp", agents.listen);
     let mut headers = BTreeMap::new();
     headers.insert(
         "Authorization".to_owned(),
@@ -71,30 +72,51 @@ pub fn register(config: &mut InstanceConfig, token: &str) {
     }
 }
 
+fn load_names(settings: &AgentsConfig) -> AgentNames {
+    let read = |path: &PathBuf| {
+        std::fs::read(path)
+            .map_err(|error| format!("{}: {error}", path.display()))
+            .and_then(|data| AgentNames::parse(&data))
+    };
+    let mut names = settings
+        .names_file
+        .as_ref()
+        .map_or_else(|| Ok(AgentNames::default()), read)
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "agent-host: warning: spoken agent names and shared worker rules are unavailable: {error}"
+            );
+            AgentNames::default()
+        });
+    if let Some(rules) = &settings.prompt_rules {
+        rules.trim().clone_into(&mut names.prompt_rules);
+    }
+    names
+}
+
+fn unavailable(spoken: &str, refusal: &Refusal) -> String {
+    let reason = if refusal.ambiguous {
+        "matches several projects"
+    } else {
+        "is not available to this instance"
+    };
+    format!(
+        "project {spoken} {reason}; available projects: {}",
+        refusal.available.join(", ")
+    )
+}
+
 impl Agents {
     #[must_use]
-    pub fn new(bb: Arc<BbTools>, token: String) -> Self {
+    pub fn new(hub: Option<Arc<dyn WorkList>>, settings: &AgentsConfig, token: String) -> Self {
         Self {
-            bb,
-            hub: None,
-            backend: Backend::Bb,
-            target: None,
+            hub,
+            names: load_names(settings),
+            target: settings.target.clone(),
+            locked: settings.locked,
             titles: None,
             token: Token::new(token),
         }
-    }
-
-    #[must_use]
-    pub fn with_hub(mut self, work: Option<Arc<dyn WorkList>>, target: Option<String>) -> Self {
-        self.hub = work;
-        self.target = target;
-        self
-    }
-
-    #[must_use]
-    pub fn starting_in(mut self, backend: Backend) -> Self {
-        self.backend = backend;
-        self
     }
 
     #[must_use]
@@ -104,31 +126,14 @@ impl Agents {
     }
 
     #[must_use]
-    pub const fn backend(&self) -> Backend {
-        self.backend
-    }
-
-    #[must_use]
-    pub fn locked(&self) -> bool {
-        self.bb.locked()
-    }
-
-    #[must_use]
-    pub fn bb(&self) -> &BbTools {
-        &self.bb
+    pub const fn locked(&self) -> bool {
+        self.locked
     }
 
     pub fn hub(&self) -> Result<&dyn WorkList, WorkError> {
         self.hub
             .as_deref()
             .ok_or_else(|| WorkError::new("not_enrolled", HUB_NOT_READY))
-    }
-
-    fn current(&self) -> Result<&dyn WorkList, WorkError> {
-        match self.backend {
-            Backend::Bb => Ok(self.bb.as_ref()),
-            Backend::Hub => self.hub(),
-        }
     }
 
     pub fn router(self: Arc<Self>) -> Router {
@@ -184,10 +189,10 @@ impl Agents {
                 name: &target.name,
             })
             .collect();
-        let (index, _) =
-            self.bb.names().project(&live, spoken).map_err(|refusal| {
-                WorkError::new("target_unknown", unavailable(spoken, &refusal))
-            })?;
+        let index = self
+            .names
+            .project(&live, spoken)
+            .map_err(|refusal| WorkError::new("target_unknown", unavailable(spoken, &refusal)))?;
         Ok(targets.swap_remove(index))
     }
 
@@ -206,7 +211,7 @@ impl Agents {
                 efforts: &agent.efforts,
             })
             .collect();
-        match self.bb.names().choice(&offers, wish) {
+        match self.names.choice(&offers, wish) {
             Ok(None) => Ok(agent),
             Ok(Some(chosen)) => Ok(AgentChoice {
                 provider: Some(chosen.provider),
@@ -218,7 +223,7 @@ impl Agents {
         }
     }
 
-    async fn start_on_hub(&self, mut request: StartWork) -> Result<Started, WorkError> {
+    async fn start_named(&self, mut request: StartWork) -> Result<Started, WorkError> {
         let hub = self.hub()?;
         if request.text.trim().is_empty() {
             return Err(WorkError::new("refused", "prompt is required"));
@@ -241,8 +246,7 @@ impl Agents {
             .title
             .or_else(|| task.trim().lines().next().map(str::to_owned));
         request.text = self
-            .bb
-            .names()
+            .names
             .worker_prompt(&task)
             .map_err(|_| WorkError::new("text_size", "prompt is too long"))?;
         self.launch(request).await
@@ -297,8 +301,8 @@ fn not_offered(offers: &[Offer<'_>]) -> WorkError {
 impl AgentWork for Agents {
     fn targets(&self) -> WorkFuture<'_, Vec<Target>> {
         Box::pin(async move {
-            let mut targets = self.current()?.targets().await?;
-            if self.backend == Backend::Hub && self.locked() {
+            let mut targets = self.hub()?.targets().await?;
+            if self.locked {
                 let pinned = self.pinned_target()?;
                 targets.retain(|target| target.id.eq_ignore_ascii_case(pinned));
             }
@@ -307,37 +311,34 @@ impl AgentWork for Agents {
     }
 
     fn start(&self, request: StartWork) -> WorkFuture<'_, Started> {
-        match self.backend {
-            Backend::Bb => self.bb.start(request),
-            Backend::Hub => Box::pin(self.start_on_hub(request)),
-        }
+        Box::pin(self.start_named(request))
     }
 
     fn status<'a>(&'a self, id: &'a str) -> WorkFuture<'a, WorkStatus> {
         Box::pin(async move {
-            let mut status = self.current()?.status(id).await?;
+            let mut status = self.hub()?.status(id).await?;
             self.name_task(&mut status.detail);
             Ok(status)
         })
     }
 
     fn result<'a>(&'a self, id: &'a str, after: i64) -> WorkFuture<'a, WorkResult> {
-        Box::pin(async move { self.current()?.result(id, after).await })
+        Box::pin(async move { self.hub()?.result(id, after).await })
     }
 
     fn send(&self, request: SendWork) -> WorkFuture<'_, Sent> {
-        Box::pin(async move { self.current()?.send(request).await })
+        Box::pin(async move { self.hub()?.send(request).await })
     }
 
     fn stop<'a>(&'a self, id: &'a str) -> WorkFuture<'a, Value> {
-        Box::pin(async move { self.current()?.stop(id).await })
+        Box::pin(async move { self.hub()?.stop(id).await })
     }
 }
 
 impl WorkList for Agents {
     fn list(&self, query: ListWork) -> WorkFuture<'_, Value> {
         Box::pin(async move {
-            let mut listed = self.current()?.list(query).await?;
+            let mut listed = self.hub()?.list(query).await?;
             let rows = listed.get_mut("threads").and_then(Value::as_array_mut);
             if let Some(rows) = rows {
                 rows.iter_mut().for_each(|row| self.name_task(row));
@@ -348,7 +349,7 @@ impl WorkList for Agents {
 }
 
 #[must_use]
-pub fn tool_list(backend: Backend, locked: bool) -> Value {
+pub fn tool_list(locked: bool) -> Value {
     let thread = json!({ "type": "string", "description": "threadId of an agent thread" });
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({
@@ -367,7 +368,7 @@ pub fn tool_list(backend: Backend, locked: bool) -> Value {
             }),
             &[]
         ),
-        start_tool(backend, locked),
+        start_tool(locked),
         tool(
             "agent_thread_status",
             "Status of one agent thread.",
@@ -401,7 +402,7 @@ pub fn tool_list(backend: Backend, locked: bool) -> Value {
     ])
 }
 
-fn start_tool(backend: Backend, locked: bool) -> Value {
+fn start_tool(locked: bool) -> Value {
     let mut properties = json!({
         "prompt": { "type": "string" },
         "title": { "type": "string" },
@@ -425,14 +426,8 @@ fn start_tool(backend: Backend, locked: bool) -> Value {
         ] {
             properties[key] = json!({ "type": "string", "description": description });
         }
-        if backend == Backend::Hub {
-            required.push("project");
-            "The machine of the owner offers a list of agents per project and takes the first one by default; a refusal names what it offers."
-        } else {
-            properties["machine"] =
-                json!({ "type": "string", "description": "machine id or name" });
-            "The default project comes from the workspace."
-        }
+        required.push("project");
+        "The machine of the owner offers a list of agents per project and takes the first one by default; a refusal names what it offers."
     };
     json!({
         "name": "agent_thread_start",
@@ -471,7 +466,7 @@ async fn handle(
             "serverInfo": { "name": "agent-host-agents", "version": env!("CARGO_PKG_VERSION") },
         }),
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tool_list(tools.backend, tools.locked()) }),
+        "tools/list" => json!({ "tools": tool_list(tools.locked()) }),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or_default();
             let args = &request["params"]["arguments"];

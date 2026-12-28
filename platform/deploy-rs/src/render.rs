@@ -46,14 +46,7 @@ const INGRESS_PLACEHOLDERS: &[&str] = &[
     "INTERCOM_HOST",
 ];
 
-const MCP_GATEWAY_EXTRA: &[&str] = &[
-    "MCP_GATEWAY_IMAGE",
-    "HAOS_IP",
-    "STATION_IP",
-    "BB_CT_IP",
-    "BB_PROJECT_STATION_LAB",
-    "BB_PROJECT_ENGLISH_NOTES",
-];
+const MCP_GATEWAY_EXTRA: &[&str] = &["MCP_GATEWAY_IMAGE", "HAOS_IP", "STATION_IP"];
 
 const WAKEGRANT_EXTRA: &[&str] = &["WAKE_GRANT_IMAGE", "WAKE_GRANT_NODE_PORT"];
 

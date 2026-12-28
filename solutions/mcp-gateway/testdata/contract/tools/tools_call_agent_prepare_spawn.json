@@ -112,7 +112,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"provider\": \"claude-code\",\n    \"model\": \"sonnet\",\n    \"effort\": \"medium\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Запустить агента в Station Lab: почини тесты. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"project\": \"Station Lab\",\n    \"task\": \"почини тесты\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -155,7 +155,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Не нашёл такой личный проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Не нашёл такой проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"target not found\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -198,7 +198,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Не нашёл такой личный проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Не нашёл такой проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"target not found\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -242,7 +242,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Эта модель недоступна.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: model not found\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Эта модель недоступна.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"model not found\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -286,7 +286,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Этот уровень усилия недоступен.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: reasoning level not supported\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Этот уровень усилия недоступен.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"reasoning level not supported\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -372,50 +372,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Лимит тредов.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"thread_limit\"\n  }\n}",
-                "type": "text"
-              }
-            ]
-          }
-        }
-      }
-    },
-    {
-      "request": {
-        "method": "POST",
-        "path": "/mcp",
-        "headers": {
-          "Accept": "application/json, text/event-stream",
-          "Authorization": "Bearer mcp-contract-token",
-          "Content-Type": "application/json",
-          "Mcp-Session-Id": "{{session}}"
-        },
-        "body": {
-          "id": 10,
-          "jsonrpc": "2.0",
-          "method": "tools/call",
-          "params": {
-            "arguments": {
-              "project": "стан лэб",
-              "task": "почини тесты"
-            },
-            "name": "agent_prepare_spawn"
-          }
-        }
-      },
-      "response": {
-        "status": 200,
-        "format": "sse",
-        "headers": {
-          "Content-Type": "text/event-stream"
-        },
-        "body": {
-          "id": 10,
-          "jsonrpc": "2.0",
-          "result": {
-            "content": [
-              {
-                "text": "{\n  \"speech\": \"Сервер агентов не настроен.\"\n}",
+                "text": "{\n  \"speech\": \"Сервер агентов недоступен.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"assistant_unavailable\"\n  }\n}",
                 "type": "text"
               }
             ]

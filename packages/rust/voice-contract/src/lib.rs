@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Assistant,
-    Bb,
+    Agent,
     Local,
     Unknown(String),
 }
@@ -15,7 +15,7 @@ impl Route {
     pub fn parse(raw: &str) -> Self {
         match raw {
             "assistant" => Self::Assistant,
-            "bb" => Self::Bb,
+            "agent" => Self::Agent,
             "local" => Self::Local,
             other => Self::Unknown(other.to_owned()),
         }
@@ -25,7 +25,7 @@ impl Route {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Assistant => "assistant",
-            Self::Bb => "bb",
+            Self::Agent => "agent",
             Self::Local => "local",
             Self::Unknown(name) => name,
         }
@@ -92,7 +92,7 @@ impl UtteranceResponse {
     }
 
     #[must_use]
-    pub fn bb(
+    pub fn agent(
         thread_id: impl Into<String>,
         after_seq: i64,
         ok: bool,
@@ -103,7 +103,7 @@ impl UtteranceResponse {
             thread_id: Some(thread_id.into()),
             after_seq: Some(after_seq),
             speech: Some(speech.into()),
-            ..Self::route(Route::Bb)
+            ..Self::route(Route::Agent)
         }
     }
 
@@ -193,16 +193,16 @@ mod tests {
     }
 
     #[test]
-    fn bb_route_round_trips_with_the_go_speech() {
+    fn agent_route_round_trips_with_the_go_speech() {
         let wire = json!({
-            "route": "bb",
+            "route": "agent",
             "ok": true,
             "threadId": "thr_work",
             "afterSeq": 42,
             "speech": "Передал в рабочий тред."
         });
         let response: UtteranceResponse = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(response.route, Route::Bb);
+        assert_eq!(response.route, Route::Agent);
         assert_eq!(response.ok, Some(true));
         assert_eq!(response.thread_id.as_deref(), Some("thr_work"));
         assert_eq!(response.after_seq, Some(42));
@@ -210,9 +210,9 @@ mod tests {
     }
 
     #[test]
-    fn failed_bb_route_keeps_ok_false() {
+    fn failed_agent_route_keeps_ok_false() {
         let wire = json!({
-            "route": "bb",
+            "route": "agent",
             "ok": false,
             "threadId": "thr_work",
             "speech": "Сервер агентов недоступен."
@@ -297,10 +297,10 @@ mod tests {
     #[test]
     fn builders_match_the_wire_shape() {
         assert_eq!(
-            serde_json::to_value(UtteranceResponse::bb("thr_work", 42, true, "Передал."))
+            serde_json::to_value(UtteranceResponse::agent("thr_work", 42, true, "Передал."))
                 .expect("serialize"),
             json!({
-                "route": "bb",
+                "route": "agent",
                 "ok": true,
                 "threadId": "thr_work",
                 "afterSeq": 42,

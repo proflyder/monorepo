@@ -408,12 +408,13 @@ impl Tracks {
             home_chat::model::SessionKind::Watch,
         )
         .map_err(|key| anyhow::anyhow!("tracks: {}", key.as_str()))?;
+        let foreign = store.end_foreign_workers()?;
         let interrupted = store
             .starting_workers()?
             .into_iter()
             .map(Unsettled::new)
             .collect();
-        Ok(Arc::new(Self {
+        let tracks = Self {
             store,
             host,
             chat,
@@ -424,7 +425,9 @@ impl Tracks {
             interrupted: Mutex::new(interrupted),
             resolving: tokio::sync::Mutex::new(()),
             github_run: Mutex::new(None),
-        }))
+        };
+        tracks.lose_foreign(&foreign);
+        Ok(Arc::new(tracks))
     }
 
     pub fn set_delivery(&self, delivery: Arc<dyn Delivery>) {

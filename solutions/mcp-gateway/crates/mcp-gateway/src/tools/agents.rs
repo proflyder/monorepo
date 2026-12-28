@@ -5,39 +5,39 @@ use rand::Rng as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use agent_work::{ListWork, WorkList};
+use agent_work::{ListWork, StartWork, WorkList};
 
 use crate::agents;
-use crate::bb::{self, BbApi, BbResolver, ResolveError, SpawnAction, speech_for_error};
+use crate::spawn::{ResolveError, Resolver, SpawnAction};
 
 use super::{
     Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure, respond,
 };
 
-pub const BB_PENDING_KEY: &str = "agents.spawn";
+pub const PENDING_KEY: &str = "agents.spawn";
 
-pub const MAX_BB_TASK_RUNES: usize = 2000;
+pub const MAX_TASK_RUNES: usize = 2000;
 
-pub struct BbReadGroup {
+pub struct AgentReadGroup {
     deps: Arc<Deps>,
 }
 
-impl BbReadGroup {
+impl AgentReadGroup {
     #[must_use]
     pub fn new(deps: Arc<Deps>) -> Self {
         Self { deps }
     }
 }
 
-impl ToolGroup for BbReadGroup {
+impl ToolGroup for AgentReadGroup {
     fn name(&self) -> &'static str {
-        "bb.read"
+        "agents.read"
     }
 
     fn tools(&self) -> Vec<ToolSpec> {
         vec![ToolSpec {
             name: "agent_status",
-            description: "Short summary of running agent threads in the personal profile. Work-profile threads and projects are never listed. Returns a short Russian speech line plus structured thread details.",
+            description: "Short summary of the running agent threads that the assistant started. Returns a short Russian speech line plus structured thread details.",
             input_schema: empty_schema(),
             annotations: Annotations::read_only(),
         }]
@@ -57,34 +57,34 @@ impl ToolGroup for BbReadGroup {
     }
 }
 
-pub struct BbActGroup {
+pub struct AgentActGroup {
     deps: Arc<Deps>,
 }
 
-impl BbActGroup {
+impl AgentActGroup {
     #[must_use]
     pub fn new(deps: Arc<Deps>) -> Self {
         Self { deps }
     }
 }
 
-impl ToolGroup for BbActGroup {
+impl ToolGroup for AgentActGroup {
     fn name(&self) -> &'static str {
-        "bb.act"
+        "agents.act"
     }
 
     fn tools(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
                 name: "agent_prepare_spawn",
-                description: "Validate that an agent may be started in one personal project and store exactly one pending spawn for 90 seconds. Project is resolved only among personal targets, by spoken name or alias; provider, model and reasoning level must be allowed by the dispatcher. Nothing is started yet: returns a short Russian confirmation question.",
+                description: "Validate that an agent may be started in one project and store exactly one pending spawn for 90 seconds. Project is resolved by spoken name or alias among the projects open to the assistant; model and reasoning level must be offered by the project. Nothing is started yet: returns a short Russian confirmation question.",
                 input_schema: json!({
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "project": {"type": "string", "description": "spoken project name or alias from the personal allowlist"},
-                        "model": {"type": "string", "description": "optional model id allowed by the dispatcher"},
-                        "effort": {"type": "string", "description": "optional reasoning level allowed by the dispatcher"},
+                        "project": {"type": "string", "description": "spoken project name or alias"},
+                        "model": {"type": "string", "description": "optional agent or model as the owner said it"},
+                        "effort": {"type": "string", "description": "optional reasoning level as the owner said it"},
                         "task": {"type": "string", "description": "task text for the agent"},
                     },
                     "required": ["project", "task"],
@@ -124,7 +124,7 @@ impl ToolGroup for BbActGroup {
 
 #[derive(Debug, Serialize)]
 struct StatusDetail {
-    threads: Vec<bb::Thread>,
+    threads: Vec<agents::Thread>,
     total: usize,
 }
 
@@ -134,33 +134,28 @@ struct ErrorDetail {
 }
 
 async fn agent_status(deps: &Deps) -> ToolOutcome {
-    let Some(work) = deps.agent_work() else {
-        return failure(bb::SPEECH_NOT_READY, None::<Value>);
+    let Some(work) = &deps.agent_work else {
+        return failure(agents::SPEECH_NOT_READY, None::<Value>);
     };
     let query = ListWork {
         limit: 20,
         recent_hours: None,
     };
-    let mut personal = match agents::threads(work.as_ref(), query).await {
+    let mut threads = match agents::threads(work.as_ref(), query).await {
         Ok(threads) => threads,
         Err(error) => {
             return failure(error.message, Some(ErrorDetail { code: error.code }));
         }
     };
-    if deps.assistant_work.is_some() {
-        personal.retain(agents::is_active);
-    }
-    let total = personal.len();
+    threads.retain(agents::is_active);
+    let total = threads.len();
     respond(
-        status_speech(&personal),
-        Some(StatusDetail {
-            threads: personal,
-            total,
-        }),
+        status_speech(&threads),
+        Some(StatusDetail { threads, total }),
     )
 }
 
-fn status_speech(threads: &[bb::Thread]) -> String {
+fn status_speech(threads: &[agents::Thread]) -> String {
     if threads.is_empty() {
         return "Работающих тредов нет.".to_owned();
     }
@@ -223,73 +218,38 @@ fn refused(speech: impl Into<String>, reason: impl Into<String>) -> ToolOutcome 
     failure(speech, Some(PrepareDetail::refused(reason)))
 }
 
-async fn plan_by_assistant(
+async fn plan(
     work: &dyn WorkList,
-    resolver: &BbResolver,
+    resolver: &Resolver,
     order: Order<'_>,
 ) -> Result<SpawnAction, ToolOutcome> {
     let targets = work
         .targets()
         .await
         .map_err(|error| refused(error.message, error.code))?;
-    let target = resolver
-        .task_target(&targets, order.spoken)
-        .map_err(|error| {
-            let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
-            refused(resolve_speech(error, &names), error.to_string())
-        })?;
+    let target = resolver.target(&targets, order.spoken).map_err(|error| {
+        let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+        refused(resolve_speech(error, &names), error.to_string())
+    })?;
     let agent = resolver
-        .task_agent(target, order.model, order.effort)
+        .agent(target, order.model, order.effort)
         .map_err(|error| refused(resolve_speech(error, &[]), error.to_string()))?;
     Ok(SpawnAction {
         project: target.name.clone(),
-        project_id: target.id.clone(),
-        provider_id: agent.provider.unwrap_or_default(),
-        model: agent.model.unwrap_or_default(),
-        reasoning_level: agent.effort.unwrap_or_default(),
-        title: title("", order.task),
-        prompt: order.prompt,
-        idempotency_key: new_idempotency_key(),
+        work: StartWork {
+            target: Some(target.id.clone()),
+            agent,
+            title: Some(shorten(order.task, 60)),
+            text: order.prompt,
+            idempotency_key: new_idempotency_key(),
+        },
     })
-}
-
-async fn plan_on_bb(
-    api: &dyn BbApi,
-    resolver: &BbResolver,
-    order: Order<'_>,
-) -> Result<SpawnAction, ToolOutcome> {
-    let targets = api
-        .targets()
-        .await
-        .map_err(|error| refused(speech_for_error(&error), error.code.clone()))?;
-    let resolved = resolver
-        .resolve(&targets, order.spoken, order.model, order.effort)
-        .map_err(|error| {
-            let names: Vec<&str> = bb::personal_projects(&targets)
-                .map(|target| target.name.as_str())
-                .collect();
-            refused(resolve_speech(error, &names), error.to_string())
-        })?;
-    let action = SpawnAction {
-        title: title(&resolved.title_prefix, order.task),
-        project: resolved.project,
-        project_id: resolved.project_id,
-        provider_id: resolved.provider_id,
-        model: resolved.model,
-        reasoning_level: resolved.effort,
-        prompt: order.prompt,
-        idempotency_key: new_idempotency_key(),
-    };
-    api.validate_spawn(action.request())
-        .await
-        .map_err(|error| refused(speech_for_error(&error), error.code.clone()))?;
-    Ok(action)
 }
 
 async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
     let input: SpawnInput = serde_json::from_value(arguments).unwrap_or_default();
-    let Some(resolver) = deps.bb_targets.as_deref() else {
-        return failure(bb::SPEECH_NOT_READY, None::<Value>);
+    let (Some(resolver), Some(work)) = (&deps.agent_names, &deps.agent_work) else {
+        return failure(agents::SPEECH_NOT_READY, None::<Value>);
     };
 
     let task = input.task.trim().to_owned();
@@ -299,9 +259,9 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
             Some(PrepareDetail::refused("empty task")),
         );
     }
-    if task.chars().count() > MAX_BB_TASK_RUNES {
+    if task.chars().count() > MAX_TASK_RUNES {
         return failure(
-            format!("Задача длиннее {MAX_BB_TASK_RUNES} символов."),
+            format!("Задача длиннее {MAX_TASK_RUNES} символов."),
             Some(PrepareDetail::refused("task too long")),
         );
     }
@@ -326,27 +286,22 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         task: &task,
         prompt,
     };
-    let planned = match (&deps.assistant_work, deps.bb()) {
-        (Some(work), _) => plan_by_assistant(work.as_ref(), resolver, order).await,
-        (None, Some(api)) => plan_on_bb(api, resolver, order).await,
-        (None, None) => return failure(bb::SPEECH_NOT_READY, None::<Value>),
-    };
-    let action = match planned {
+    let action = match plan(work.as_ref(), resolver, order).await {
         Ok(action) => action,
         Err(outcome) => return outcome,
     };
-    let created_at = deps.bb_pending.put(BB_PENDING_KEY, action.clone());
-    let ttl = i128::try_from(deps.bb_pending.ttl().as_nanos()).unwrap_or(i128::MAX);
+    let created_at = deps.pending_spawn.put(PENDING_KEY, action.clone());
+    let ttl = i128::try_from(deps.pending_spawn.ttl().as_nanos()).unwrap_or(i128::MAX);
     let expires_at =
         jiff::Timestamp::from_nanosecond(created_at.as_nanosecond().saturating_add(ttl))
             .unwrap_or(jiff::Timestamp::MAX);
     tracing::info!(
         event = "action_prepared",
         action = "agent_spawn",
-        target = %action.project_id,
-        provider = %action.provider_id,
-        model = %action.model,
-        "bb spawn prepared"
+        target = target_id(&action),
+        provider = action.work.agent.provider.as_deref().unwrap_or_default(),
+        model = action.work.agent.model.as_deref().unwrap_or_default(),
+        "agent spawn prepared"
     );
     let speech = format!(
         "Запустить агента в {}: {}. Подтверждаете?",
@@ -358,9 +313,9 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         Some(PrepareDetail {
             allowed: true,
             project: action.project,
-            provider: action.provider_id,
-            model: action.model,
-            effort: action.reasoning_level,
+            provider: action.work.agent.provider.unwrap_or_default(),
+            model: action.work.agent.model.unwrap_or_default(),
+            effort: action.work.agent.effort.unwrap_or_default(),
             task,
             expires_at: expires_at.to_string(),
             ..PrepareDetail::default()
@@ -382,9 +337,8 @@ struct SpawnInput {
 
 fn resolve_speech(error: ResolveError, names: &[&str]) -> String {
     let speech = match error {
-        ResolveError::TargetNotFound => "Не нашёл такой личный проект.",
+        ResolveError::TargetNotFound => "Не нашёл такой проект.",
         ResolveError::TargetAmbiguous => "Подходит несколько проектов.",
-        ResolveError::ProviderUnavailable => "Провайдер для этого проекта недоступен.",
         ResolveError::ModelNotFound => "Эта модель недоступна.",
         ResolveError::EffortNotSupported => "Этот уровень усилия недоступен.",
     };
@@ -399,13 +353,8 @@ fn resolve_speech(error: ResolveError, names: &[&str]) -> String {
     }
 }
 
-fn title(prefix: &str, task: &str) -> String {
-    let summary = shorten(task, 60);
-    if prefix.is_empty() {
-        summary
-    } else {
-        format!("{prefix}: {summary}")
-    }
+fn target_id(action: &SpawnAction) -> &str {
+    action.work.target.as_deref().unwrap_or_default()
 }
 
 fn shorten(text: &str, limit: usize) -> String {
@@ -446,10 +395,10 @@ struct ConfirmDetail {
 }
 
 async fn confirm(deps: &Deps) -> ToolOutcome {
-    let Some(work) = deps.agent_work() else {
-        return failure(bb::SPEECH_NOT_READY, None::<Value>);
+    let Some(work) = &deps.agent_work else {
+        return failure(agents::SPEECH_NOT_READY, None::<Value>);
     };
-    let action: Option<SpawnAction> = deps.bb_pending.take(BB_PENDING_KEY);
+    let action: Option<SpawnAction> = deps.pending_spawn.take(PENDING_KEY);
     let Some(action) = action else {
         return respond(
             "Нет отложенного запуска.",
@@ -459,13 +408,13 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
             }),
         );
     };
-    let result = match work.start(action.start()).await {
+    let result = match work.start(action.work.clone()).await {
         Ok(result) => result,
         Err(error) => {
             let code = error.code.clone();
             deps.audit(
                 "agent_spawn",
-                &action.project_id,
+                target_id(&action),
                 &format!("failure:{code}"),
             );
             return failure(
@@ -479,9 +428,9 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
         }
     };
     if result.id.is_empty() {
-        deps.audit("agent_spawn", &action.project_id, "failure:empty thread id");
+        deps.audit("agent_spawn", target_id(&action), "failure:empty thread id");
         return failure(
-            bb::SPEECH_UNAVAILABLE,
+            agents::SPEECH_UNAVAILABLE,
             Some(ConfirmDetail {
                 project: action.project,
                 error: "empty thread id".to_owned(),
@@ -489,8 +438,8 @@ async fn confirm(deps: &Deps) -> ToolOutcome {
             }),
         );
     }
-    deps.bb_mode.enter(&result.id);
-    deps.audit("agent_spawn", &action.project_id, "success");
+    deps.agent_mode.enter(&result.id);
+    deps.audit("agent_spawn", target_id(&action), "success");
     respond(
         "Запустил агента. Теперь это режим агента.",
         Some(ConfirmDetail {
@@ -511,11 +460,11 @@ struct CancelDetail {
 }
 
 fn cancel(deps: &Deps) -> ToolOutcome {
-    let action: Option<SpawnAction> = deps.bb_pending.peek(BB_PENDING_KEY);
-    deps.bb_pending.clear(BB_PENDING_KEY);
+    let action: Option<SpawnAction> = deps.pending_spawn.peek(PENDING_KEY);
+    deps.pending_spawn.clear(PENDING_KEY);
     match action {
         Some(action) => {
-            deps.audit("agent_spawn", &action.project_id, "cancelled");
+            deps.audit("agent_spawn", target_id(&action), "cancelled");
             respond(
                 "Отменил запуск агента.",
                 Some(CancelDetail {
@@ -542,44 +491,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::bb::{
-        BbFuture, Error, SendRequest, SendResult, SpawnRequest, SpawnResult, StatusQuery,
-        StatusResult, Targets, TurnResultRequest, TurnResultResult,
-    };
-
-    struct NoBb;
-
-    fn unused<T: Send + 'static>() -> BbFuture<'static, Result<T, Error>> {
-        Box::pin(async { panic!("bb is not asked while the assistant is chosen") })
-    }
-
-    impl BbApi for NoBb {
-        fn targets(&self) -> BbFuture<'_, Result<Targets, Error>> {
-            unused()
-        }
-        fn status(&self, _: StatusQuery) -> BbFuture<'_, Result<StatusResult, Error>> {
-            unused()
-        }
-        fn validate_spawn(&self, _: SpawnRequest) -> BbFuture<'_, Result<(), Error>> {
-            unused()
-        }
-        fn spawn(&self, _: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, Error>> {
-            unused()
-        }
-        fn send(&self, _: SendRequest) -> BbFuture<'_, Result<SendResult, Error>> {
-            unused()
-        }
-        fn turn_result(
-            &self,
-            _: TurnResultRequest,
-        ) -> BbFuture<'_, Result<TurnResultResult, Error>> {
-            unused()
-        }
-        fn stop<'a>(&'a self, _: &'a str) -> BbFuture<'a, Result<Value, Error>> {
-            unused()
-        }
-    }
-
     #[derive(Default)]
     struct FakeHub(Mutex<Vec<StartWork>>);
 
@@ -642,15 +553,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chosen_assistant_plans_starts_and_lists_without_bb() {
+    async fn an_unconfigured_gateway_says_so() {
+        let deps = crate::system::tests::empty_deps();
+        let task = json!({"project": "lab", "task": "fix"});
+        for outcome in [agent_status(&deps).await, prepare_spawn(&deps, task).await] {
+            assert_eq!(outcome.speech, agents::SPEECH_NOT_READY);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_assistant_plans_starts_and_lists() {
         let hub = Arc::new(FakeHub::default());
-        let names = "targets: [{project: lab, aliases: [station lab]}]\nprompt_rules: no deploys";
+        let names = "targets: [{id: lab, aliases: [station lab]}]\nprompt_rules: no deploys";
         let deps = Deps {
-            bb: Some(Arc::new(NoBb)),
-            bb_targets: Some(Arc::new(
-                BbResolver::parse(names.as_bytes()).expect("names"),
-            )),
-            assistant_work: Some(hub.clone()),
+            agent_names: Some(Arc::new(Resolver::parse(names.as_bytes()).expect("names"))),
+            agent_work: Some(hub.clone()),
             ..crate::system::tests::empty_deps()
         };
         for wrong in [
@@ -667,7 +584,7 @@ mod tests {
         let status = agent_status(&deps).await;
         assert_eq!(status.speech, "Работают 2 тредов: Fix, lab.");
         assert_eq!(field(status, "total"), 2);
-        assert_eq!(deps.bb_mode.active().as_deref(), Some("task-1"));
+        assert_eq!(deps.agent_mode.active().as_deref(), Some("task-1"));
         let starts = hub.0.lock().expect("starts").clone();
         assert_eq!(starts.len(), 1);
         assert_eq!(starts[0].target.as_deref(), Some("lab"));

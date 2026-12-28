@@ -42,8 +42,6 @@ pub struct InstanceConfig {
     #[serde(default)]
     pub mcp_env_dir: Option<PathBuf>,
     #[serde(default)]
-    pub bb: Option<BbConfig>,
-    #[serde(default)]
     pub chat: ChatConfig,
     #[serde(default)]
     pub cli: Option<InteractiveConfig>,
@@ -62,9 +60,7 @@ pub struct InstanceConfig {
     #[serde(default)]
     pub commands: Vec<crate::local_commands::LocalCommand>,
     #[serde(default)]
-    pub bb_spawn: BbSpawnConfig,
-    #[serde(default)]
-    pub agents: AgentsConfig,
+    pub agents: Option<AgentsConfig>,
     #[serde(default)]
     pub tool_hints: Option<crate::tool_hints::ToolHintsConfig>,
     #[serde(skip)]
@@ -163,114 +159,49 @@ pub struct WorkspaceConfig {
     pub git_timeout_s: u64,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct BbDefaults {
-    #[serde(default)]
-    pub project: Option<String>,
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub reasoning_level: Option<String>,
-    #[serde(default)]
-    pub machine: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Backend {
-    #[default]
-    Bb,
-    Hub,
-}
-
-impl Backend {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bb => "bb",
-            Self::Hub => "hub",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentsConfig {
-    #[serde(default)]
-    pub backend: Backend,
-    #[serde(default)]
-    pub hub_state_dir: Option<PathBuf>,
+    pub listen: String,
+    pub hub_state_dir: PathBuf,
     #[serde(default)]
     pub relay: Option<String>,
     #[serde(default)]
     pub target: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BbSpawnConfig {
-    #[serde(default)]
-    pub targets_file: Option<PathBuf>,
-    #[serde(default)]
-    pub prompt_rules: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BbConfig {
-    pub listen: String,
-    pub address_env: String,
-    #[serde(default = "default_bb_user")]
-    pub user: String,
-    pub key_file: PathBuf,
-    pub known_hosts_file: PathBuf,
-    #[serde(default = "default_bb_timeout")]
-    pub timeout_s: u64,
-    #[serde(default)]
-    pub defaults: BbDefaults,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
-    pub thread_url: Option<String>,
-    #[serde(default = "default_child_reasoning")]
-    pub child_reasoning_level: String,
+    pub names_file: Option<PathBuf>,
+    #[serde(default)]
+    pub prompt_rules: Option<String>,
     #[serde(default = "default_monitor_interval")]
     pub monitor_interval_s: u64,
-    #[serde(default)]
-    pub worker_compaction: WorkerCompaction,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct WorkerCompaction {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default = "default_worker_context_percent")]
-    pub context_percent: u8,
-}
-
-impl Default for WorkerCompaction {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            context_percent: default_worker_context_percent(),
+impl AgentsConfig {
+    fn check(&self) -> Result<(), &'static str> {
+        if !is_loopback(&self.listen) {
+            return Err("agents.listen must be a loopback address");
         }
+        if self
+            .relay
+            .as_deref()
+            .is_some_and(|relay| !is_host_and_port(relay))
+        {
+            return Err("agents.relay must be host:port");
+        }
+        if self
+            .target
+            .as_deref()
+            .is_some_and(|target| target.trim().is_empty())
+        {
+            return Err("agents.target must not be empty");
+        }
+        if self.monitor_interval_s == 0 {
+            return Err("agents.monitor_interval_s must be positive");
+        }
+        Ok(())
     }
-}
-
-const fn default_true() -> bool {
-    true
-}
-
-const fn default_worker_context_percent() -> u8 {
-    70
-}
-
-fn default_child_reasoning() -> String {
-    "low".to_owned()
 }
 
 const fn default_monitor_interval() -> u64 {
@@ -318,14 +249,6 @@ fn default_git_username() -> String {
 
 const fn default_git_timeout() -> u64 {
     120
-}
-
-fn default_bb_user() -> String {
-    "bb".to_owned()
-}
-
-const fn default_bb_timeout() -> u64 {
-    20
 }
 
 #[derive(Clone, Default)]
@@ -732,11 +655,9 @@ impl InstanceConfig {
         if let Some(dir) = &mut self.skills.dir {
             join(dir);
         }
-        if let Some(dir) = &mut self.agents.hub_state_dir {
-            join(dir);
-        }
-        if let Some(file) = &mut self.bb_spawn.targets_file {
-            join(file);
+        if let Some(agents) = &mut self.agents {
+            join(&mut agents.hub_state_dir);
+            agents.names_file.iter_mut().for_each(join);
         }
         for channel in self.channels.values_mut() {
             if let Some(prompt) = &mut channel.prompt_file {
@@ -770,14 +691,10 @@ impl InstanceConfig {
 
     #[must_use]
     pub fn lock_problem(&self) -> Option<String> {
-        let locked = self.bb.as_ref().filter(|bb| bb.locked)?;
-        let (project, field) = match self.agents.backend {
-            Backend::Bb => (&locked.defaults.project, "bb.defaults.project"),
-            Backend::Hub => (&self.agents.target, "agents.target"),
-        };
-        project
-            .is_none()
-            .then(|| format!("bb.locked needs {field}"))
+        self.agents
+            .as_ref()
+            .filter(|agents| agents.locked && agents.target.is_none())
+            .map(|_| "agents.locked needs agents.target".to_owned())
     }
 
     pub fn validate(&self) -> Result<(), RunnerError> {
@@ -888,51 +805,14 @@ impl InstanceConfig {
         if let Some(workspace) = &self.workspace {
             workspace.check().map_err(RunnerError::Config)?;
         }
-        if self.agents.backend == Backend::Hub
-            && (self.agents.hub_state_dir.is_none() || self.bb.is_none())
-        {
-            return invalid("agents.backend hub needs agents.hub_state_dir and a bb block".into());
-        }
-        if self
-            .agents
-            .relay
-            .as_deref()
-            .is_some_and(|relay| !is_host_and_port(relay))
-        {
-            return invalid("agents.relay must be host:port".into());
-        }
-        if self
-            .agents
-            .target
-            .as_deref()
-            .is_some_and(|target| target.trim().is_empty())
-        {
-            return invalid("agents.target must not be empty".into());
-        }
-        if let Some(bb) = &self.bb {
-            if !is_loopback(&bb.listen) {
-                return invalid("bb.listen must be a loopback address".into());
-            }
-            if bb.address_env.is_empty() {
-                return invalid("bb.address_env must name the SSH address variable".into());
-            }
-            if bb.monitor_interval_s == 0 {
-                return invalid("bb.monitor_interval_s must be positive".into());
-            }
-            if !(1..=100).contains(&bb.worker_compaction.context_percent) {
-                return invalid("bb.worker_compaction.context_percent must be 1-100".into());
-            }
+        if let Some(agents) = &self.agents {
+            agents
+                .check()
+                .map_err(|problem| RunnerError::Config(problem.to_owned()))?;
             if self.workspace.is_none()
                 && let Some(problem) = self.lock_problem()
             {
                 return invalid(problem);
-            }
-            if bb
-                .thread_url
-                .as_deref()
-                .is_some_and(|url| !url.contains("{id}") || !crate::markup::is_link_url(url))
-            {
-                return invalid("bb.thread_url must be an http(s) URL with {id}".into());
             }
             if self
                 .mcp_servers

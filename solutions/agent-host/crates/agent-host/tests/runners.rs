@@ -643,7 +643,7 @@ fn example_configs_are_valid() {
         let mut config = InstanceConfig::load(Path::new(&path)).expect("example config");
         assert_eq!(config.instance, instance);
         assert!(config.channels.contains_key(channel), "{name}");
-        if config.bb.is_some() {
+        if config.agents.is_some() {
             agent_host::agents::register(&mut config, "token");
             config
                 .validate()

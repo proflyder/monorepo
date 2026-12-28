@@ -11,8 +11,7 @@ DEPS = [
     "@crates//:anyhow",
     "@crates//:axum",
     "@crates//:clap",
-    "//packages/rust/bb-targets:bb_targets",
-    "//packages/rust/forced-ssh:forced_ssh",
+    "//packages/rust/agent-names:agent_names",
     "//packages/rust/home-chat:home_chat",
     "//packages/rust/home-secret:home_secret",
     "//packages/rust/home-tls:home_tls",
@@ -398,7 +397,7 @@ rust_test(
     ],
     edition = "2024",
     env = {
-        "BB_TARGETS_FILE": "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
+        "AGENT_NAMES_FILE": "projects/home/kubernetes/mcp-gateway/manifests/agent-names.yaml",
         "PERSONAL_INSTANCE_CONFIG": "projects/home/kubernetes/agent-host/personal/instance/agent.yaml",
     },
     lint_config = ":workspace_lints",

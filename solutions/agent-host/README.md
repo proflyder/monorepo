@@ -91,7 +91,7 @@ The instance config arrives from `develop` before the image. An unknown field
 does not crash the process: it is dropped, `config_field_ignored` goes to
 stderr and `/health` lists it in `config.ignored_fields`. The exception is
 sections that control permissions and isolation (`runner`, `channels`,
-`mcp_servers`, `toolsets`, `egress`, `bb`): an unknown field there is still an
+`mcp_servers`, `toolsets`, `egress`, `agents`): an unknown field there is still an
 error, so a new security setting never silently disappears on an old image.
 
 The workspace overlay is strict, except `watches[]` entries (including
@@ -140,7 +140,7 @@ matching `thread_params`, channel policy for `builtin_tools`.
 The trade-off: the CLI gets shell, files and web, so the security boundary is
 the pod, not the CLI: egress allowlist and NetworkPolicy, separate namespace
 and PVC per instance, no service account token or RBAC, Telegram for the owner
-only. Anything mounted in the pod (MCP secrets, CLI account, bb key) can be
+only. Anything mounted in the pod (MCP secrets, CLI account, the hub key) can be
 read by the model and sent to allowed egress hosts.
 
 ### CLI helper binaries
@@ -553,18 +553,14 @@ toolsets:
 channels:
   telegram:
     prompt_file: assistant/prompts/telegram.md
-    toolsets: [tracker-read, bb-threads]
+    toolsets: [tracker-read, agent-threads]
     deny_tools: ["mcp__tracker__get_secret*"]
 skills:
   dir: assistant/skills
   enabled: [summary]
 egress_hosts: [mcp.example.com]
-bb:
-  project: ws-project
-  provider: provider-a
-  model: model-x
-  reasoning_level: medium
-  machine: work-mac
+agents:
+  target: ws-project
 ```
 
 | Key | Merge |
@@ -574,7 +570,6 @@ bb:
 | `channels.<name>` | existing channels only; `prompt_file` is appended, lists are extended |
 | `skills` | `dir` only if the base has none; `enabled` extended |
 | `egress_hosts` | extend `egress.allow_hosts` (needs a base `egress`) |
-| `bb` | replaces the given `bb.defaults` fields |
 | `agents` | only `target`, the project on the hub |
 | `tracks` | `tools`/`connectors` extended; `worker_prompt`, `refresh_watch`, `github` replaced (needs a base `tracks`) |
 
@@ -688,78 +683,48 @@ skills again.
 
 ## Coding agents
 
-Block `bb` enables the built-in MCP server `agents` on loopback:
+Block `agents` enables the built-in MCP server `agents` on loopback. Agents run
+in T3 Code on a node of the agent hub:
 
 ```yaml
-bb:
+agents:
   listen: 127.0.0.1:8650
-  address_env: BB_SSH_ADDR
-  key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
-  known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
-  defaults: {project: ws-project}
+  hub_state_dir: /data/hub
+  relay: relay.example:7444
+  target: null
   locked: false
-  thread_url: null
+  names_file: agent-names.yaml
+  prompt_rules: null
+  monitor_interval_s: 60
 ```
-
-- `locked: true` needs `defaults.project` after the overlay merge.
-  `agent_thread_start` then refuses project, provider, model, reasoning and
-  machine from arguments: a value equal to config (case-insensitive) passes,
-  anything else fails with `<key> is locked by the instance config`. These
-  fields are removed from the tool schema.
-- `defaults.machine` is sent to the plugin's `spawn` as `machine`. The plugin
-  does not choose the machine (spawn uses the project source's machine); it
-  checks it and returns `machine_mismatch` or `machine_offline`, and no thread
-  is created on another host.
-- `child_reasoning_level` (`low`), `monitor_interval_s` (60) and
-  `worker_compaction {enabled: true, context_percent: 70}` are for track
-  workers.
-- `thread_url` is a link template with `{id}`; without it cards show the bare
-  id.
 
 The server is registered as `http://<listen>/mcp` with
 `Authorization: Bearer ${AGENT_HOST_AGENTS_MCP_TOKEN}` (random per start, known
 only to the CLI). Tools: `agent_threads`, `agent_thread_start`,
 `agent_thread_status`, `agent_thread_send`, `agent_thread_result`,
-`agent_thread_stop`, for channels whose policy allows `mcp__agents__*`. Names,
-descriptions and prompts do not say which backend runs the agent, so a switch
-changes no prompt.
+`agent_thread_stop`, for channels whose policy allows `mcp__agents__*`.
 
-### Backends
-
-```yaml
-agents:
-  backend: bb
-  hub_state_dir: /data/hub
-  relay: relay.example:7444
-  target: null
-```
-
-`backend` decides where new agents start: `bb` (default) through the
-`bb-dispatch` SSH bridge and the `home-dispatcher` plugin, `hub` in T3 Code on a
-node of the agent hub. Both implement `AgentWork` and `WorkList`
-(`crates/agent-work`): targets, start, status, result, send, stop and list. The
-traits have no call that approves something or answers a question of an agent,
-so no backend can offer one. `Agents` (`src/agents.rs`) sits in front of both
-and serves the MCP tools, `POST /api/agents/call` and track workers.
+The hub client implements `AgentWork` and `WorkList` (`crates/agent-work`):
+targets, start, status, result, send, stop and list. The traits have no call that
+approves something or answers a question of an agent, so the assistant cannot do
+it. `Agents` (`src/agents.rs`) serves the MCP tools, `POST /api/agents/call` and
+track workers over them.
 
 - `hub_state_dir` holds the channel key (mode 0600) and the address of the node.
-  Without an enrolled node the process still starts and logs
-  `agent_hub_not_ready`. With `backend: hub` every call is then refused; nothing
-  falls back to bb.
+  Without an enrolled node the process still starts, logs `agent_hub_not_ready`
+  and refuses every agent call.
 - `relay` (`host:port`, a DNS name is fine) is where the instance reaches the relay.
   It wins over the address in the invite and the enrolled one, in `hub-enrol` and
   at work, so a new address needs a restart and no new enrolment. The keys pinned
   at enrolment do not depend on it. An unreachable relay fails a call with
   `relay_away` after at most 10 seconds.
-- `target` is the project used when none is named. `locked` covers both
-  backends: on the hub a locked instance needs `target` and refuses any other
-  project, agent, model or effort. The workspace overlay may set `target` but
-  not `backend` or `relay`.
-- The `bb` block stays required, because workers started in bb are followed
-  there after the switch.
+- `target` is the project used when none is named. The workspace overlay may set
+  it and nothing else of the block.
+- `locked: true` needs `target` after the overlay merge. `agent_thread_start` then
+  refuses any other project, agent, model or effort, and these fields are removed
+  from the tool schema.
 - The list, titles and results cover only the tasks of this client. `after_seq`
-  counts turns on the hub and events in bb; pass back the value an earlier
-  answer gave.
+  counts turns; pass back the value an earlier answer gave.
 - A task title goes to the node, and agent-host keeps a copy in `agent_tasks`
   because the answers of the node carry none.
 - The node offers a list of agents, models and efforts per project and takes the
@@ -768,6 +733,7 @@ and serves the MCP tools, `POST /api/agents/call` and track workers.
   list gets no choice, because it would ignore one silently.
 - `no_grant` (access closed or revoked) and `not_enrolled` are shown to the owner
   and not retried. The text for `no_grant` names the Machines screen of Home.
+- `monitor_interval_s` is how often track workers are followed.
 
 `POST /api/agents/call` (API key of the instance) takes one `WorkCall` and
 returns one `WorkAnswer`. mcp-gateway uses it, so only the assistant holds a
@@ -782,7 +748,7 @@ toolset): with both sets visible the model called the prepare tool right away
 and skipped the spoken question. App and Telegram keep the card tools.
 `example_configs_are_valid` checks this split.
 
-### Switch to the hub and back
+### Connect an instance to the hub
 
 Do this per instance. `<i>` is `personal` or `work`.
 
@@ -800,7 +766,7 @@ Do this per instance. `<i>` is `personal` or `work`.
    `the relay at … cannot be reached` means that the invite is still unused.
 
 4. Give this client its own targets with `hub assistant target add --client <i>`. Put the default agent first in
-   each one and name the personal targets like `hub_target` in `bb-targets.yaml`.
+   each one and name the personal targets like `id` in `agent-names.yaml`.
    Never give a work project to `personal`.
 5. Open tasks for this client in Home, Machines. The access lasts until it is
    revoked there.
@@ -808,50 +774,27 @@ Do this per instance. `<i>` is `personal` or `work`.
    or others can read, so a start without `agent_hub_not_ready` proves that the
    key kept mode 0600 on the volume.
 7. For `work`, set `agents: {target: <alias>}` in the workspace overlay.
-8. Set `agents.backend: hub` in the instance `agent.yaml` and merge.
-9. Check: ask for the agents, start a small task in a test project, find its
+8. Check: ask for the agents, start a small task in a test project, find its
    thread in T3 Code, ask for the result, stop it.
-10. For the gateway, set `MCP_AGENT_WORK` to `assistant` after `personal` works.
-
-Roll back by setting `backend: bb` (and `MCP_AGENT_WORK: bb`). Do this before
-any return to an image from before this option: that gateway rejects `assistant`. Track workers
-started on the hub are still followed there. Other hub threads stay in T3 Code
-and are no longer visible to the assistant. Leave the key and the grant in place
-to switch again, or revoke the access in Home.
 
 `project`, `provider`, `model` and `reasoning_level` accept what the owner
-said. Names are matched in code (`packages/rust/bb-targets`), not by the model:
+said. Names are matched in code (`packages/rust/agent-names`), not by the model:
 
 - Exact ids and names win, then aliases, Russian case endings and close
   misspellings. An ambiguous or weak match is refused, and the refusal lists the
-  available projects. A project from `bb.defaults` is matched exactly only.
-- In bb, with no agent named, `bb.defaults` decides. A named provider without a model
-  gets that provider's own model from the alias file, or its first one, never
-  the default model of another provider.
-- An effort the model does not support is refused when the owner named it. A
-  default one falls back to the model's own.
+  available projects. The project from
+  `agents.target` is matched exactly only.
+- A named provider without a model gets that provider's own model from the alias
+  file, or its first one.
+- An effort the model does not support is refused.
 
-```yaml
-bb_spawn:
-  targets_file: bb-targets.yaml
-```
-
-`targets_file` is the gateway's alias file; agent-host uses its project aliases,
-`agents`, `efforts` and `prompt_rules`, and ignores the per-project provider,
-model and effort. `hub_target` of a project is its alias on the node, so the same
-spoken names work with both backends. If the file cannot be read, agent-host logs a warning, only exact
-names work and workers start without the shared rules.
-`prompt_rules` is appended to the prompt of `agent_thread_start`, so the model
-passes only the task. Track workers have their own prompt and do not get it.
-An instance can set `bb_spawn.prompt_rules` to replace the shared text; an empty
-string turns the rules off. `bb_spawn` sits outside `bb` because an older image
-rejects unknown fields there.
-
-In bb the limits are enforced by bb, not agent-host: the instance key on the CT is
-bound to `bb-dispatch --client agent-host-<instance>`, the plugin checks the
-client's signature, sees and spawns only its profiles, and checks the
-project's profile and thread metadata; the profile policy picks the machine.
-Contract: [bb-home-dispatcher](../bb-home-dispatcher/README.md).
+`names_file` is the gateway's alias file: project aliases, `agents`, `efforts` and
+`prompt_rules`. The `id` of a target is its alias on the node. If the file cannot
+be read, agent-host logs a warning, only exact names work and workers start
+without the shared rules. `prompt_rules` of the file is appended to the prompt of
+`agent_thread_start`, so the model passes only the task. Track workers have their
+own prompt and do not get it. `agents.prompt_rules` of an instance replaces the
+shared text; an empty string turns the rules off.
 
 ## Tracks
 
@@ -922,63 +865,46 @@ tracks:
 
 ### Track workers
 
-With a `bb` block a track card has a worker button and the track becomes the
+With an `agents` block a track card has a worker button and the track becomes the
 worker's console (`src/tracks/worker.rs`).
 
 - Pressing it starts nothing: it is replaced by start, start with comment and
-  cancel. Then agent-host, without a model turn, spawns a root thread with the
-  target from `bb.defaults` (`BbTools::pinned_target`, as under `locked`).
+  cancel. Then agent-host, without a model turn, starts a task under
+  `agents.target` with the first agent of the node.
   Title (`tracks::title::worker_title`): `<ref> · <topic>[ · <comment gist>]`,
   at most 60 chars cut at a word. The prompt holds the track, the owner's
   comment, AGENTS.md rules, a ban on posting to Slack/Jira/PR without
-  approval, report markers, child thread rules and `tracks.worker_prompt`.
+  approval or starting other threads, report markers and `tracks.worker_prompt`.
 - One root worker per track: each press creates a `track_workers` row
   (`offered`); start claims it atomically (`starting`) and refuses while the
-  track has an active worker. The plugin idempotency key is
-  `track-worker-<press>`, so a double press spawns one thread. A launch cut by
-  a restart is settled on the next monitor tick: `status` of the plugin is
-  searched for that key; without a match the launch is marked failed and the
-  track asks the owner to check bb for a stray thread.
-- While active, the button becomes stop (`stop` with `children: true`).
-- Children: the prompt lets the root spawn children for very large tasks with
-  a command built from config
-  (`bb thread spawn --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" ...
-  --reasoning-level <bb.child_reasoning_level>`). Children spawn nothing; the
-  root deletes each after collecting it and checks none are left before
-  reporting done. Without provider/model in the target the prompt says not to
-  start other threads.
+  track has an active worker. The idempotency key is
+  `track-worker-<press>`, so a double press starts one task. The exact launch is
+  stored before it is sent. A launch without an answer is repeated with the same
+  key on each tick, at most 30 times, and the node returns the first task instead
+  of a second one. A refusal ends it.
+- While active, the button becomes stop.
 - Feedback: agent-host polls the thread itself every
-  `bb.monitor_interval_s` with `turn_result` from the worker's cursor instead
+  `agents.monitor_interval_s` with `result` from the worker's cursor instead
   of waiting for the worker to write. This survives restarts on both sides and
-  does not depend on the agent remembering to report. Each answer ends with a
-  marker (the last one in the tail; a 🔊 line is skipped): `TRACK-ASK:`,
+  does not depend on the agent remembering to report. Each answer starts with a
+  marker (a 🔊 line is skipped), because a result is cut to its first 2000
+  characters: `TRACK-ASK:`,
   `TRACK-REVIEW:`, `TRACK-DONE:`, `TRACK-FAILED:`. No marker means a question
   (the last line). Each finished turn is handled once
-  (`handled` = `completedSeq`).
+  (`handled` is the turn cursor).
 - A question makes the track `waiting_me` with the question as `next_step`
   and an answer button; the answer goes to the thread with `send` and the
-  track is `in_progress` again. `waiting_input` (the worker waits for a bb
-  confirmation) asks the owner to confirm in bb.
+  track is `in_progress` again. `waiting_input` (the worker waits for an
+  approval or an answer) sends the owner to T3 Code.
 - Done, review, failed or a deleted thread add a note, set `waiting_me` and
   stop tracking; the worker button returns. An empty answer counts as finished
   without a report.
 - Closing a track does not stop its worker: the card keeps only the stop
   button. Later reports add notes and never change the status of a closed
   track.
-- With `agents.backend: hub` a worker starts in T3 Code under `agents.target` with
-  the first agent of the node. The row keeps its backend, so a worker started in
-  bb is followed, answered and stopped in bb after the switch, and the reverse.
-  The exact launch is stored before it is sent. A launch without an answer is
-  repeated with the same key on each tick, at most 30 times, and the node returns
-  the first task instead of a second one. A refusal ends it.
-- The result of a hub task is cut to its first 2000 characters, so there the
-  prompt asks for the marker on the first line. It has no child threads and no
-  compaction: T3 Code compacts its own threads. A task that waits for an approval
-  or a question shows as waiting in T3 Code.
-- On each poll of an idle root tracked in bb agent-host calls the plugin's
-  `compact` with `bb.worker_compaction.context_percent`; the plugin checks
-  idleness, pending interactions and the context measurement. Only roots
-  spawned for tracks are touched.
+- Rows of `track_workers` whose `backend` is not `hub` belong to a server that no
+  longer exists. At start they become `gone`, the track gets a note and waits for
+  the owner, and its worker button returns.
 
 ## Image and smoke
 

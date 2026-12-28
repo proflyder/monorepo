@@ -202,7 +202,7 @@ mod tests {
             .expect("lock")
             .push(("/v1/voice/utterance".to_owned(), auth, body));
         Json(
-            json!({"route": "bb", "ok": true, "threadId": "thr_1", "afterSeq": 7, "speech": "Передал."}),
+            json!({"route": "agent", "ok": true, "threadId": "thr_1", "afterSeq": 7, "speech": "Передал."}),
         )
     }
 
@@ -220,7 +220,7 @@ mod tests {
             .utterance("проверь", Profile::Work)
             .await
             .expect("utterance");
-        assert_eq!(response.route, Route::Bb);
+        assert_eq!(response.route, Route::Agent);
         assert_eq!(response.thread_id.as_deref(), Some("thr_1"));
         let calls = calls.lock().expect("lock");
         assert_eq!(calls[0].1, "Bearer gateway-token");

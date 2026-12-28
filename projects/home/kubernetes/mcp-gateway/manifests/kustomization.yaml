@@ -11,7 +11,7 @@ configMapGenerator:
     namespace: home-assistant
     files:
       - catalog.yaml
-      - bb-targets.yaml
+      - agent-names.yaml
       - assistants.yaml
 patches:
   - target:

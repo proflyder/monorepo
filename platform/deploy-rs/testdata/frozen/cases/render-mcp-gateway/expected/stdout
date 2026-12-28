@@ -1,6 +1,6 @@
-rollout id: 764bf6a21df0
+rollout id: dd096c3037da
 rendered input/deployment.yaml -> out/deployment.yaml
 rendered input/network-policies.yaml -> out/network-policies.yaml
 rendered input/servicemonitor.yaml -> out/servicemonitor.yaml
 rendered input/catalog.yaml -> out/catalog.yaml
-rendered input/bb-targets.yaml -> out/bb-targets.yaml
+rendered input/agent-names.yaml -> out/agent-names.yaml

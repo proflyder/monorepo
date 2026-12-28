@@ -50,7 +50,7 @@
      "metric": {
       "__name__": "pve_guest_info",
       "id": "lxc/103",
-      "name": "bb",
+      "name": "agents",
       "node": "pve",
       "type": "lxc",
       "template": "0"

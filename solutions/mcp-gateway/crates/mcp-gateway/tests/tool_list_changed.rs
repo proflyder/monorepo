@@ -52,11 +52,10 @@ fn deps() -> Arc<Deps> {
         status_timeout: Duration::from_secs(2),
         report_timeout: Duration::from_secs(2),
         log_byte_cap: Arc::new(AtomicUsize::new(64 << 10)),
-        bb: None,
-        bb_targets: None,
-        bb_pending: Arc::new(KeyedStore::new(Duration::from_secs(90), clock)),
-        bb_mode: Arc::new(AgentMode::new()),
-        assistant_work: None,
+        agent_names: None,
+        pending_spawn: Arc::new(KeyedStore::new(Duration::from_secs(90), clock)),
+        agent_mode: Arc::new(AgentMode::new()),
+        agent_work: None,
         currency: None,
     })
 }

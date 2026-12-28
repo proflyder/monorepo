@@ -1,0 +1,10 @@
+targets:
+  - id: monorepo
+    aliases:
+      - "стан лэб"
+      - "station lab"
+
+  - id: english-notes
+    aliases:
+      - "английские заметки"
+      - "english notes"

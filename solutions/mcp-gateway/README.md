@@ -12,19 +12,15 @@ MCP client (agent-host, IDE, agent)          voice proxy
    mcp-gateway ── infra.read   → Prometheus / Alertmanager / Loki / Kubernetes REST
         │      ── infra.fix    → rollout restart (the only mutation)
         │      ── infra.report → Telegram Bot API (fixed recipient)
-        │      ── bb.read  → agent threads: status (personal profile)
-        │      ── bb.act   → agent threads: prepare/confirm/cancel a start
+        │      ── agents.read → agent threads: status
+        │      ── agents.act  → agent threads: prepare/confirm/cancel a start
         │      ── /v1/voice/*  → speech routing: assistant or agent
         ▼
   /healthz  /readyz  /metrics
-
-  mcp-gateway ── SSH (one session per call, JSON on stdin) ──► forced command
-       on the bb host ──► HTTP loopback ──► bb home-dispatcher plugin
 ```
 
-The gateway never sees the bb plugin token or HMAC secret: the bridge on the
-bb host holds them. The gateway owns only a restricted ed25519 key and a
-pinned `known_hosts`.
+Agent calls go to the assistant instance that holds the channel key of the agent
+hub, see [Voice routing](#voice-routing-v1voice).
 
 ## Transport and auth
 
@@ -107,37 +103,25 @@ scale, exec or apply, and no restart of external services.
 char chunks and redaction. The recipient is fixed by config (the first id if
 the file holds a list); the model cannot choose it.
 
-### `bb.read` and `bb.act` (personal profile only)
+### `agents.read` and `agents.act`
 
 | Tool | What it does |
 |---|---|
-| `agent_status()` | Short summary of running threads, only profile `personal`; work threads never reach `speech` or `details`. |
-| `agent_prepare_spawn(project, model?, effort?, task)` | Resolves the project **only among `personal` targets** in the `bb-targets.yaml` allowlist. Provider defaults to `claude-code`; model and reasoning level come from and are checked against the live plugin answer. Calls `validate_spawn`, stores one pending (90 s, key `agents.spawn`, separate from restart) and ends with the confirmation question so the speaker keeps listening. |
-| `agent_confirm()` | Takes the pending, calls `spawn` with the stored `idempotencyKey`, then turns agent mode on for the new thread. |
+| `agent_status()` | Short summary of the running threads this assistant started. |
+| `agent_prepare_spawn(project, model?, effort?, task)` | Resolves the project among the targets the hub node gives this assistant; the names file only adds spoken aliases. A named model or effort is checked against the list of the target. Stores one pending (90 s, key `agents.spawn`, separate from restart) and ends with the confirmation question so the speaker keeps listening. |
+| `agent_confirm()` | Takes the pending, starts it with the stored idempotency key, then turns agent mode on for the new thread. |
 | `agent_cancel()` | Drops the pending. |
 
-Plugin answers are decoded against
-`../bb-home-dispatcher/contract/answers.json`, which the plugin's own tests
-generate the same way. In a policy `null` means any provider or machine and an
-empty list means none. A failed call logs `bb call failed` at warn with the
-method and `kind`: `ssh` (code `bridge_error`), `timeout`, `decode` (code
-`decode_error`, with the field path) or `refused` (the plugin's or the
-bridge's own code). Answer bodies are never logged.
+A project the node does not give to this assistant looks like a missing one: the
+same "not found" answer, no name. Start is always two-step; free text is never
+taken as a project.
 
-A work project looks exactly like a missing one: the same "not found" answer,
-no `profile_mismatch` code, no project name. Spawn is always two-step; free
-text is never taken as a project.
-
-Allowlist (`MCP_BB_TARGETS_FILE`, deployment data):
+Names (`MCP_AGENT_NAMES_FILE`, deployment data):
 
 ```yaml
 targets:
-  - project: proj_example
+  - id: example
     aliases: ["стан лэб", "station lab"]
-    provider: claude-code
-    model: ""
-    effort: ""
-    title_prefix: "Голос"
 agents:
   - {aliases: ["опус", "opus"], provider: claude-code, model: claude-opus-5-6}
 efforts:
@@ -146,18 +130,14 @@ prompt_rules: |
   Rules every worker gets.
 ```
 
-`project` is a projectId, the exact project name, or `*` plus a name suffix
-(for a name that must not appear in the repository); aliases are spoken names
-(Russian here). Case endings and close misspellings match too; an ambiguous
-name is refused, and the refusal lists the personal projects. `model` and
-`effort` also accept the aliases from `agents` and `efforts`. `hub_target` is the alias
-of the project on a hub node. The matcher is
-`packages/rust/bb-targets`, shared with agent-host, which reads the same file. Empty `model` means the first allowed model, empty `effort` the
-model's default level; explicit values are still checked against the plugin's
-lists before any pending is stored. `title_prefix` ("Voice") prefixes the
-thread title. `prompt_rules` is appended to the task; the
-confirmation question and the thread title show only the task. agent-host
-appends the same text in `agent_thread_start`.
+`id` is the alias of the project on the hub node; `aliases` are spoken names
+(Russian here). Case endings and close misspellings match too; an ambiguous name
+is refused. `model` and `effort` also accept the aliases from `agents` and
+`efforts`; when neither is named, the node takes its first agent. The matcher is
+`packages/rust/agent-names`, shared with agent-host, which reads the same file.
+`prompt_rules` is appended to the task; the confirmation question and the thread
+title show only the task. agent-host appends the same text in
+`agent_thread_start`.
 
 ### `time` (alarms, timers, reminders)
 
@@ -241,15 +221,11 @@ Only for the voice proxy in the same namespace.
 
 The agent tools, voice and the app panel start and follow agents through
 `AgentWork` and `WorkList` (`../agent-host/crates/agent-work`).
-`MCP_AGENT_WORK=bb` (default) uses the SSH bridge, `src/bb_work.rs`.
-`MCP_AGENT_WORK=assistant` sends each call to `POST /api/agents/call` of the
-assistant marked `agents: true`, with the API key the gateway already holds
-(`src/agents.rs`). That assistant decides whether bb or the agent hub runs the
-agent. The gateway therefore needs no enrolment, no channel key and no route to
-the relay, and the owner grants access to one client. If the assistant is down,
-agent calls fail; nothing falls back to bb. A model or effort is checked against
-the list of the target before the pending start is stored. Steps for the switch:
-[agent-host README](../agent-host/README.md#switch-to-the-hub-and-back).
+Each call goes to `POST /api/agents/call` of the assistant marked `agents: true`,
+with the API key the gateway already holds (`src/agents.rs`). The gateway
+therefore needs no enrolment, no channel key and no route to the relay, and the
+owner grants access to one client. If the assistant is down, agent calls fail.
+Enrolment: [agent-host README](../agent-host/README.md#connect-an-instance-to-the-hub).
 
 Utterance routes, in order:
 
@@ -258,9 +234,9 @@ Utterance routes, in order:
    `route:"local"` with a spoken confirmation; the proxy does not forward it.
    It works in any profile.
 2. A profile routed `assistant_agent_mode` with agent mode on: `send` to the
-   active thread, `{route:"bb", threadId, afterSeq, speech}`. The proxy
-   collects the late answer through `/v1/voice/result`. A bb error stays on
-   `route:"bb"` with `ok:false` and a short phrase.
+   active thread, `{route:"agent", threadId, afterSeq, speech}`. The proxy
+   collects the late answer through `/v1/voice/result`. An agent error stays on
+   `route:"agent"` with `ok:false` and a short phrase.
 3. Otherwise `{route:"assistant"}`; the proxy calls the profile's instance.
 
 `MCP_VOICE_PROFILE_ROUTES` maps profiles to `assistant` or
@@ -402,7 +378,7 @@ source error gives `available=false`, never `5xx`.
 
 | Route | Source |
 |---|---|
-| `GET /v1/assistant/agents` | agent threads of the last 24 hours, at most 60, from the chosen backend |
+| `GET /v1/assistant/agents` | agent threads of the last 24 hours, at most 60 |
 | `GET /v1/assistant/reports` | instance sessions (`source=telegram`, `api_server`) whose turn called `infra_report` or used the `report` skill |
 | `GET /v1/assistant/voice` | instance `/v1/health` and voice sessions (`api-…`) |
 | `GET /v1/assistant/toolsets` | instance `/v1/toolsets` |
@@ -413,10 +389,8 @@ Not there, and why:
 - **Toggling memory, toolsets or skills.** The instance API is read only; the
   config is the instance overlay in Git, and a switch in the app would drift
   from GitOps.
-- **Stopping an agent.** The plugin has `stop`
-  ([bb-home-dispatcher](../bb-home-dispatcher/README.md)); the gateway needs a
-  confirmed, audited tool first.
-- **A bb agent's report.** `turn_result` needs the turn's `afterSeq`, which
+- **Stopping an agent.** `AgentWork` has `stop`; the gateway needs a confirmed, audited tool first.
+- **An agent's report.** `result` needs the turn's cursor, which
   `status` does not return. Needs a "last finished turn" method.
 - **Voice failures before the assistant.** voice-proxy refusals are not
   stored; only turns that reached the instance are visible.
@@ -424,7 +398,7 @@ Not there, and why:
 ### Instances (`/v1/instances`)
 
 `MCP_ASSISTANTS_FILE` lists `default` and `instances.<id>` with `title`,
-required `url` + `token_file`, and `agents` (show agent threads in the panel, and serve them when `MCP_AGENT_WORK=assistant`).
+required `url` + `token_file`, and `agents` (show agent threads in the panel, and run them through this instance; the agent groups and voice need one, the first is used).
 An instance with an unreadable key is skipped with a warning.
 `GET /v1/instances` returns only the instances the token may use.
 `/v1/chat/*` and `/v1/assistant/*` pick the instance by
@@ -436,9 +410,8 @@ An instance with an unreadable key is skipped with a warning.
 
 Required: `MCP_AUTH_TOKEN_FILE`. Each group needs its backend:
 `MCP_INFRA_CATALOG_FILE` (infra), `TELEGRAM_*_FILE` (report),
-`MCP_BB_SSH_ADDR`, `MCP_BB_SSH_KEY_FILE` and `MCP_BB_KNOWN_HOSTS_FILE` (bb and
-voice),
-`MCP_BB_TARGETS_FILE` (`bb.act`), `MCP_SCHEDULER_URL` +
+`MCP_ASSISTANTS_FILE` (agents and voice), `MCP_AGENT_NAMES_FILE` (`agents.act`),
+`MCP_SCHEDULER_URL` +
 `MCP_SCHEDULER_SERVICE_TOKEN_FILE` (time and app APIs), `MCP_PUSH_URL` +
 `MCP_PUSH_SERVICE_TOKEN_FILE` (phone), `MCP_CURRENCY_URL` +
 `MCP_CURRENCY_TOKEN_FILE` (currency). The full list with defaults is in
@@ -447,7 +420,6 @@ voice),
 `MCP_TIMEZONE` is the home IANA zone for the scheduler `Time-Zone` header and
 human-readable times; it is validated at load and tzdata is built into the
 binary for distroless. `MCP_HUD_PROBES` accepts only `vpn` and `motion`.
-`MCP_BB_TIMEOUT` is 1 to 60 s.
 
 ## Service catalog
 
@@ -481,9 +453,8 @@ obvious from it:
 - Read only plus one mutation: the rollout restart annotation patch. Targets
   come only from the catalog, never from free text. Restart is always two-step
   with the confirmation held on the server (TTL 90 s, one at a time).
-- bb: SSH by key to a forced command only, one JSON on stdin, no shell, no
-  arbitrary methods. Only `personal` projects from `bb-targets.yaml`.
-- Voice: its own token, only `/v1/voice/*`; bb errors for `work` never fall
+- Agents: only the targets the hub node gives to the connected assistant.
+- Voice: its own token, only `/v1/voice/*`; agent errors never fall
   back to the personal instance; speech text is never logged.
 - Logs and reports go through redaction (bearer/Authorization, `token=`,
   `password=`, JWT, long hex/base64). Mutations are audited as JSON logs
@@ -504,8 +475,7 @@ bazel build //solutions/mcp-gateway:mcp-gateway_image
 
 The image is a static `x86_64-unknown-linux-musl` binary on digest-pinned
 distroless static; `rust_service_image` applies the musl transition itself.
-Tests are hermetic: fake HTTP backends, a built-in fake SSH server for bb, a
-fake dispatcher for voice, frozen MCP fixtures in
+Tests are hermetic: fake HTTP backends, a fake agent server, frozen MCP fixtures in
 [`testdata/contract`](testdata/contract/README.md).
-`tests/deploy_contract.rs` checks the tracked catalog and bb allowlist with
+`tests/deploy_contract.rs` checks the tracked catalog and agent names with
 the real validators.

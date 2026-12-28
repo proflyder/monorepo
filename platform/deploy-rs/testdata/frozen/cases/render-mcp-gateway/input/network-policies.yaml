@@ -116,14 +116,6 @@ spec:
       ports:
         - protocol: TCP
           port: 443
-    # bb host: the forced-command bridge listens on SSH. The address is a
-    # private deploy value; only port 22 is reachable.
-    - to:
-        - ipBlock:
-            cidr: ${BB_CT_IP}/32
-      ports:
-        - protocol: TCP
-          port: 22
     # DNS: CoreDNS in kube-system, plus any resolver reachable on port 53.
     - to:
         - namespaceSelector:
