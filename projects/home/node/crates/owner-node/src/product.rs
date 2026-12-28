@@ -5,7 +5,7 @@ use crate::layout::{INCOMING, VERSIONS};
 
 pub const MAC: Product = Product {
     name: "mac-node-bundle",
-    programs: &["mac-node", "hub-guard", "t3-adapter"],
+    programs: &["mac-node", "hub-guard", "t3-adapter", "node-launcher"],
     server: "t3/t3",
     versions: VERSIONS,
     incoming: INCOMING,

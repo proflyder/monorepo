@@ -4,16 +4,34 @@ use std::time::Duration;
 
 use anyhow::Context;
 use node_release::root::Root;
+use rustix::process::{Pid, getppid};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
+use super::autostart::is_on;
 use super::environment::marker;
 use super::process::{Family, find, heirs, table};
+use crate::config::NodeConfig;
 use crate::launch::{Part, open_log, own_program};
 use crate::process::{Process, clean, own_account};
 use crate::record::Record;
 
 const ID: &str = "/usr/bin/id";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+
+const LAUNCHER_MARK: &str = "AGENT_HUB_LAUNCHER";
+
+#[must_use]
+pub fn launched() -> bool {
+    std::env::var_os(LAUNCHER_MARK).is_some()
+}
+
+pub fn still_wanted(root: &Root, config: &NodeConfig) -> anyhow::Result<bool> {
+    is_on(root, &config.owner.home)
+}
+
+fn launcher_is_gone() -> bool {
+    launched() && getppid().is_none_or(Pid::is_init)
+}
 
 pub struct Group(Family);
 
@@ -112,6 +130,10 @@ impl Host {
     }
 
     pub async fn asked_to_stop(&mut self) {
+        if launcher_is_gone() {
+            println!("the launcher is gone");
+            return;
+        }
         tokio::select! {
             _ = self.terminated.recv() => {}
             _ = self.interrupted.recv() => {}

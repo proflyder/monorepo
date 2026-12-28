@@ -21,6 +21,11 @@ DEPS = [
     "//conditions:default": ["@crates//:rustix"],
 })
 
+LAUNCHER = select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["//projects/home/node/crates/node-launcher"],
+})
+
 rust_library(
     name = "owner_node_lib",
     srcs = glob(
@@ -52,7 +57,12 @@ rust_test(
         "//projects/home/node:windows-node.example.json",
     ],
     crate = ":owner_node_lib",
+    data = LAUNCHER,
     edition = "2024",
+    env = select({
+        "@platforms//os:windows": {},
+        "//conditions:default": {"NODE_LAUNCHER_BIN": "$(rootpath //projects/home/node/crates/node-launcher)"},
+    }),
     lint_config = ":workspace_lints",
     deps = DEPS + [
         "//projects/home/node/crates/node-testing:node_testing",

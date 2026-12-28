@@ -9,6 +9,12 @@ use crate::launch::text;
 use crate::layout::{COMMAND, MACHINE, T3_POLICY};
 use crate::system::files::{FOLDER_LABEL, label};
 
+const UNLESS: &str = if cfg!(unix) {
+    ", unless you use `hub autostart on` later"
+} else {
+    ""
+};
+
 pub fn describe(root: &Root, config: &NodeConfig, t3_policy: bool) -> anyhow::Result<String> {
     let mut lines = vec![
         format!("Node      {}", config.node),
@@ -53,7 +59,7 @@ pub fn describe(root: &Root, config: &NodeConfig, t3_policy: bool) -> anyhow::Re
             .to_owned(),
     );
     lines.push(format!(
-        "Never started by itself, also not after a restart of the {MACHINE}"
+        "Not started by itself after a restart of the {MACHINE}{UNLESS}"
     ));
     lines.push(format!("To start  {} start", text(root, COMMAND)));
     lines.push(format!("To remove {} remove", text(root, COMMAND)));

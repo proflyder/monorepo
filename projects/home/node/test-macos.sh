@@ -14,9 +14,9 @@ cp "$DIST/mac-node-bundle.tar.gz" "$bundle"
 cp "$DIST/mac-node" "$work/mac-node"
 tar -xzf "$bundle" -C "$work"
 cmp "$work/mac-node" "$work/bin/mac-node"
+chmod 0755 "$work"/bin/*
+codesign --verify --strict --verbose "$work"/bin/*
 for program in mac-node hub-guard t3-adapter; do
-  chmod 0755 "$work/bin/$program"
-  codesign --verify --strict --verbose "$work/bin/$program"
   "$work/bin/$program" --version
 done
 "$work/bin/mac-node" plan --config mac-node.example.json >/dev/null
@@ -24,5 +24,6 @@ done
 mkdir "$work/checks"
 tar -xzf "$DIST/checks.tar.gz" -C "$work/checks"
 FAKE_T3_BIN="$work/checks/fake-t3" HUB_RELAY_BIN="$work/checks/hub-relay" OWNER_NODE_BIN="$work/bin/mac-node" \
-  HUB_GUARD_BIN="$work/bin/hub-guard" T3_ADAPTER_BIN="$work/bin/t3-adapter" "$work/checks/owner_node_tests"
+  HUB_GUARD_BIN="$work/bin/hub-guard" T3_ADAPTER_BIN="$work/bin/t3-adapter" \
+  NODE_LAUNCHER_BIN="$work/bin/node-launcher" "$work/checks/owner_node_tests"
 python3 -m unittest discover -s . -p 'test_mac_*.py' -v
