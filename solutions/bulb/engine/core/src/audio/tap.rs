@@ -14,6 +14,8 @@ pub const HINT_AFTER: Duration = Duration::from_secs(10);
 pub const SLEEP_GAP: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(10);
 const POLL: Duration = Duration::from_secs(1);
+const PLAYING_POLL: Duration = Duration::from_millis(250);
+const IDLE_AFTER: Duration = Duration::from_secs(5);
 const STALLED_AFTER: Duration = Duration::from_secs(5);
 const ZEROS_AFTER: Duration = Duration::from_secs(30);
 const QUIET_RESTART_MAX: Duration = Duration::from_secs(120);
@@ -241,6 +243,7 @@ pub enum Restart {
     RouteChanged,
     FormatChanged,
     Quiet,
+    Idle,
 }
 
 impl Restart {
@@ -251,7 +254,12 @@ impl Restart {
             Self::RouteChanged => "the default output or its sample rate changed",
             Self::FormatChanged => "the tap changed its format or went away",
             Self::Quiet => "no sound arrives while something plays",
+            Self::Idle => "nothing plays",
         }
+    }
+
+    const fn is_routine(self) -> bool {
+        matches!(self, Self::Quiet | Self::Idle)
     }
 }
 
@@ -267,6 +275,7 @@ pub struct Watch {
     rate: u32,
     last: Moment,
     quiet_since: Option<Duration>,
+    idle_since: Option<Duration>,
     zeros: bool,
     quiet_restarts: u32,
     hinted: bool,
@@ -278,6 +287,7 @@ impl Watch {
         self.rate = rate;
         self.last = now;
         self.quiet_since = None;
+        self.idle_since = None;
         self.zeros = false;
     }
 
@@ -324,7 +334,12 @@ impl Watch {
             self.quiet_restarts += 1;
             return Some(Restart::Quiet);
         }
-        None
+        if v.sound || v.others_playing {
+            self.idle_since = None;
+            return None;
+        }
+        let since = *self.idle_since.get_or_insert(v.now.awake);
+        (v.now.awake.saturating_sub(since) >= IDLE_AFTER).then_some(Restart::Idle)
     }
 
     fn quiet_for(&self, now: Moment) -> Duration {
@@ -387,7 +402,7 @@ impl<H: Hal> Worker<H> {
                 Ok(restart) => {
                     failures = 0;
                     logged.clear();
-                    if let Some(why) = restart.filter(|&r| r != Restart::Quiet) {
+                    if let Some(why) = restart.filter(|r| !r.is_routine()) {
                         crate::logfile::info(&format!(
                             "system audio: capture is rebuilt, {}",
                             why.describe()
@@ -408,7 +423,21 @@ impl<H: Hal> Worker<H> {
         }
     }
 
+    fn wait_for_playback(&self) {
+        if self.hal.others_playing() {
+            return;
+        }
+        self.status.set("system audio: nothing plays".into());
+        while !self.status.closed() && !self.hal.others_playing() {
+            self.status.nap(PLAYING_POLL);
+        }
+    }
+
     fn session(&mut self) -> Result<Option<Restart>, String> {
+        self.wait_for_playback();
+        if self.status.closed() {
+            return Ok(None);
+        }
         let route = self.hal.route();
         let ring = Arc::new(Ring::new(RING_FRAMES));
         let capture = Capture::open(&self.hal, &ring)?;
@@ -536,6 +565,7 @@ mod tests {
         fails: Option<&'static str>,
         level: f32,
         rate: u32,
+        playing: Arc<AtomicBool>,
     }
 
     impl Fake {
@@ -566,7 +596,7 @@ mod tests {
             Route::default()
         }
         fn others_playing(&self) -> bool {
-            false
+            self.playing.load(Ordering::SeqCst)
         }
         fn create_tap(&self) -> Result<u32, String> {
             self.step("tap")
@@ -758,6 +788,7 @@ mod tests {
         let hal = Fake {
             level: 0.5,
             rate: 48_000,
+            playing: Arc::new(true.into()),
             ..Fake::default()
         };
         let mut source = TapSource::spawn(hal.clone()).unwrap();
@@ -840,17 +871,50 @@ mod tests {
         assert_eq!(notes, [Note::OnlyZeros, Note::OnlyZeros]);
     }
 
-    #[test]
-    fn silence_with_nothing_playing_is_normal() {
-        let mut w = watch();
-        for t in 1..=300 {
-            let v = Vitals {
-                others_playing: false,
-                frames: 0,
-                ..vitals(t)
-            };
-            assert_eq!(step(&mut w, &v), (None, None));
+    fn wait_until(what: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !what() && Instant::now() < deadline {
+            std::thread::sleep(TICK);
         }
+        what()
+    }
+
+    #[test]
+    fn the_tap_exists_only_while_something_plays() {
+        let hal = Fake {
+            rate: 48_000,
+            ..Fake::default()
+        };
+        let source = TapSource::spawn(hal.clone()).unwrap();
+        assert!(wait_until(
+            || source.status() == "system audio: nothing plays"
+        ));
+        assert!(hal.calls().is_empty());
+        hal.playing.store(true, Ordering::SeqCst);
+        assert!(wait_until(|| hal.calls().last() == Some(&"start")));
+        hal.playing.store(false, Ordering::SeqCst);
+        assert!(wait_until(|| hal.calls().last() == Some(&"-tap")));
+        assert!(wait_until(
+            || source.status() == "system audio: nothing plays"
+        ));
+        assert_eq!(hal.calls().len(), 8);
+    }
+
+    #[test]
+    fn the_capture_closes_after_playback_has_been_off_for_a_while() {
+        let mut w = watch();
+        let off = |t| Vitals {
+            others_playing: false,
+            ..vitals(t)
+        };
+        for t in 1..=5 {
+            assert_eq!(step(&mut w, &off(t)), (None, None));
+        }
+        assert_eq!(step(&mut w, &vitals(6)), (None, None));
+        for t in 7..=11 {
+            assert_eq!(step(&mut w, &off(t)), (None, None));
+        }
+        assert_eq!(step(&mut w, &off(12)), (None, Some(Restart::Idle)));
     }
 
     fn quiet_restarts(frames: usize) -> Vec<u64> {
