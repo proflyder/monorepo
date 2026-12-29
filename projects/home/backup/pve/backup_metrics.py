@@ -128,9 +128,29 @@ def existing_guests() -> dict[int, str]:
     return guests
 
 
+def parse_vmids(value: object) -> set[int]:
+    return {int(part) for part in str(value or "").replace(" ", "").split(",") if part.isdigit()}
+
+
+def scheduled_guests(storage: str, present: set[int]) -> set[int]:
+    result = run_command(["pvesh", "get", "/cluster/backup", "--output-format", "json"])
+    if result.returncode != 0:
+        raise RuntimeError("pvesh backup jobs listing failed")
+    scheduled: set[int] = set()
+    for job in parse_pvesm_output(result.stdout):
+        if str(job.get("enabled", 1)) != "1" or job.get("storage", storage) != storage:
+            continue
+        if job.get("vmid"):
+            scheduled |= parse_vmids(job["vmid"])
+        else:
+            scheduled |= present - parse_vmids(job.get("exclude"))
+    return scheduled & present
+
+
 def collect(storage: str) -> list[GuestBackup]:
     node = socket.gethostname().split(".")[0]
     present = existing_guests()
+    scheduled = scheduled_guests(storage, set(present))
     result = run_command([
         "pvesh", "get", f"/nodes/{node}/storage/{storage}/content",
         "--content", "backup", "--output-format", "json",
@@ -138,7 +158,7 @@ def collect(storage: str) -> list[GuestBackup]:
     if result.returncode != 0:
         raise RuntimeError("pvesh storage content listing failed")
     archives = newest_per_guest(parse_pvesm_output(result.stdout))
-    guests = {vmid: item for vmid, item in archives.items() if vmid in present}
+    guests = {vmid: item for vmid, item in archives.items() if vmid in scheduled}
     for item in guests.values():
         item.guest = present[item.vmid] or guest_name(item.vmid, item.volid)
     return [guests[vmid] for vmid in sorted(guests)]
