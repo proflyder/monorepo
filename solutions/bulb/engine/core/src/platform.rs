@@ -67,11 +67,25 @@ pub fn system_audio(_: crate::audio::permission::Ask) -> Result<Box<dyn AudioSou
 
 #[cfg(target_os = "macos")]
 pub fn system_audio(ask: crate::audio::permission::Ask) -> Result<Box<dyn AudioSource>, String> {
-    Ok(crate::audio::sck::system_audio(ask))
+    use crate::audio::tap::{Backend, TapSource, coreaudio};
+    match coreaudio::backend() {
+        Backend::ScreenCapture => Ok(crate::audio::sck::system_audio(ask)),
+        Backend::ProcessTap if ask == crate::audio::permission::Ask::Never => {
+            Err("system audio is captured only by run --wallpaper; using the station".into())
+        }
+        Backend::ProcessTap => Ok(Box::new(TapSource::spawn(coreaudio::CoreAudio)?)),
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub fn request_permissions() -> anyhow::Result<()> {
+    use crate::audio::tap::{Backend, CHECK_SETTING, coreaudio};
+    if coreaudio::backend() == Backend::ProcessTap {
+        crate::logfile::say(&format!(
+            "macOS asks when the wallpaper agent first captures system audio; it cannot be asked again from here. To change the answer, {CHECK_SETTING}"
+        ));
+        return Ok(());
+    }
     if crate::audio::sck::request_access(crate::audio::permission::Ask::Always) {
         crate::logfile::say("Screen & System Audio Recording permission is already granted");
     } else {

@@ -641,7 +641,7 @@ pub mod platform {
             .is_some_and(|t| has_signing_identity(&t, &identity));
         if !available {
             crate::logfile::say(&format!(
-                "{} is ad-hoc signed and the \"{identity}\" certificate is missing; the screen recording grant will not survive a rebuild (see the macOS signing section in the README)",
+                "{} is ad-hoc signed and the \"{identity}\" certificate is missing; the system audio grant will not survive a rebuild (see the macOS signing section in the README)",
                 app.display()
             ));
             return;
