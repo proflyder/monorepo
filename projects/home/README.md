@@ -13,7 +13,7 @@ update independently, and project-specific configuration stays out of
 | [proxmox/](proxmox/README.md) | Proxmox host, VMs and CTs, VPN, bb server, Wi-Fi uplink |
 | [backup/offsite/](backup/offsite/README.md) | offsite backup (restic to Google Drive) |
 | [backup/t3/](backup/t3/README.md) | copies of T3 Code threads from the owner's Mac |
-| `backup/pve/` | vzdump freshness metrics on the Proxmox host (`install.sh` runs from the Mac) |
+| `backup/pve/` | vzdump freshness metrics on the Proxmox host, only for guests in an enabled backup job (`install.sh` runs from the Mac) |
 | [cloudflare/heartbeat/](cloudflare/heartbeat/README.md) | external dead man's switch for Alertmanager |
 | [windows-pc/](windows-pc/README.md) | Windows desktop "komp": WoL, OpenSSH forced command |
 | `e2e/` | local scheduler + ha-bridge E2E |
