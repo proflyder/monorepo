@@ -39,6 +39,13 @@ RESOURCES = json.dumps(
 )
 
 
+JOBS = json.dumps([{"id": "nightly", "enabled": 1, "storage": "backup", "vmid": "100,101,102"}])
+
+
+def is_jobs(command: list[str]) -> bool:
+    return command[:3] == ["pvesh", "get", "/cluster/backup"]
+
+
 def is_resources(command: list[str]) -> bool:
     return command[:3] == ["pvesh", "get", "/cluster/resources"]
 
@@ -95,6 +102,8 @@ class VzdumpMetricsTests(unittest.TestCase):
             def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
                 if is_resources(command):
                     return completed(command, 0, RESOURCES)
+                if is_jobs(command):
+                    return completed(command, 0, JOBS)
                 if command[:2] == ["pvesh", "get"] and command[2].endswith("/storage/backup/content"):
                     return completed(command, 0, SAMPLE)
                 if command[:3] == ["qm", "config", "101"]:
@@ -116,6 +125,8 @@ class VzdumpMetricsTests(unittest.TestCase):
         def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
             if is_resources(command):
                 return completed(command, 0, json.dumps({"data": [{"vmid": 102, "name": "vpn"}]}))
+            if is_jobs(command):
+                return completed(command, 0, JOBS)
             if command[2].endswith("/storage/backup/content"):
                 return completed(command, 0, SAMPLE)
             raise AssertionError(command)
@@ -124,10 +135,48 @@ class VzdumpMetricsTests(unittest.TestCase):
             guests = metrics.collect("backup")
         self.assertEqual([(item.vmid, item.guest) for item in guests], [(102, "vpn")])
 
+    def test_archive_of_a_guest_outside_the_jobs_is_ignored(self) -> None:
+        resources = json.dumps([*json.loads(RESOURCES), {"vmid": 104, "name": "node"}])
+
+        def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+            if is_resources(command):
+                return completed(command, 0, resources)
+            if is_jobs(command):
+                return completed(command, 0, JOBS)
+            if command[2].endswith("/storage/backup/content"):
+                return completed(command, 0, SAMPLE)
+            return completed(command, 1)
+
+        with patch.object(metrics, "run_command", side_effect=runner):
+            guests = metrics.collect("backup")
+        self.assertEqual([item.vmid for item in guests], [100, 101, 102])
+
+    def test_scheduled_guests_follow_the_enabled_jobs_of_the_storage(self) -> None:
+        cases = {
+            '[{"vmid": "100, 104", "enabled": 1}]': {100, 104},
+            '[{"vmid": "100"}, {"vmid": "101"}]': {100, 101},
+            '[{"vmid": "100", "enabled": 0}]': set(),
+            '[{"vmid": "100", "storage": "other"}]': set(),
+            '[{"all": 1, "exclude": "104"}]': {100, 101},
+            "[]": set(),
+        }
+        for jobs, expected in cases.items():
+            with self.subTest(jobs=jobs), patch.object(
+                metrics, "run_command", return_value=completed([], 0, jobs)
+            ):
+                self.assertEqual(metrics.scheduled_guests("backup", {100, 101, 104}), expected)
+
+    def test_scheduled_guests_fail_when_the_jobs_cannot_be_read(self) -> None:
+        with patch.object(metrics, "run_command", return_value=completed([], 1)):
+            with self.assertRaises(RuntimeError):
+                metrics.scheduled_guests("backup", {100})
+
     def test_only_deleted_guests_left_fails(self) -> None:
         def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
             if is_resources(command):
                 return completed(command, 0, "[]")
+            if is_jobs(command):
+                return completed(command, 0, JOBS)
             return completed(command, 0, SAMPLE)
 
         with patch.object(metrics, "run_command", side_effect=runner):
