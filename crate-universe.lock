@@ -1,5 +1,5 @@
 {
-  "checksum": "e8da660f57d2990e593d9a29a402781ff939564b3812883a23be9ec0307afc7a",
+  "checksum": "98e3ec77910a07d2619681ea46a331a1295cdee7fca3592a0e9abf2ed4d9eee7",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -18624,10 +18624,30 @@
     },
     "objc2-core-audio 0.3.2": {
       "common_attrs": {
+        "crate_features": [
+          "AudioHardware",
+          "alloc",
+          "objc2",
+          "objc2-core-audio-types",
+          "objc2-foundation",
+          "std"
+        ],
         "deps": [
+          {
+            "id": "objc2 0.6.5",
+            "target": "objc2"
+          },
+          {
+            "id": "objc2-core-audio-types 0.3.2",
+            "target": "objc2_core_audio_types"
+          },
           {
             "id": "objc2-core-foundation 0.3.2",
             "target": "objc2_core_foundation"
+          },
+          {
+            "id": "objc2-foundation 0.3.2",
+            "target": "objc2_foundation"
           }
         ],
         "edition": "2021"
@@ -18756,9 +18776,11 @@
           "CFLocale",
           "CFMachPort",
           "CFMessagePort",
+          "CFNumber",
           "CFRunLoop",
           "CFSet",
           "CFStream",
+          "CFString",
           "CFURL",
           "alloc",
           "bitflags",
@@ -19156,6 +19178,7 @@
           "NSString",
           "NSThread",
           "NSURL",
+          "NSUUID",
           "NSValue",
           "alloc",
           "bitflags",
@@ -34907,8 +34930,16 @@
                 "target": "objc2"
               },
               {
+                "id": "objc2-core-audio 0.3.2",
+                "target": "objc2_core_audio"
+              },
+              {
                 "id": "objc2-core-audio-types 0.3.2",
                 "target": "objc2_core_audio_types"
+              },
+              {
+                "id": "objc2-core-foundation 0.3.2",
+                "target": "objc2_core_foundation"
               },
               {
                 "id": "objc2-core-media 0.3.2",
@@ -40657,7 +40688,9 @@
     "log 0.4.35",
     "memchr 2.8.3",
     "objc2 0.6.5",
+    "objc2-core-audio 0.3.2",
     "objc2-core-audio-types 0.3.2",
+    "objc2-core-foundation 0.3.2",
     "objc2-core-media 0.3.2",
     "objc2-foundation 0.3.2",
     "objc2-screen-capture-kit 0.3.2",

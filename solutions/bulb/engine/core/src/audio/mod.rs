@@ -5,6 +5,7 @@ pub mod permission;
 pub mod sck;
 pub mod select;
 pub mod station;
+pub mod tap;
 #[cfg(windows)]
 pub mod wasapi;
 
