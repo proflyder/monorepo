@@ -173,6 +173,8 @@ impl Supervisor<'_> {
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut looked = Instant::now();
         let mut asked = None;
+        #[cfg(unix)]
+        let mut space = crate::system::space::Space::default();
         loop {
             tokio::select! {
                 () = self.host.asked_to_stop() => return Ok(()),
@@ -180,6 +182,8 @@ impl Supervisor<'_> {
             }
             if asked.is_none_or(|asked: Instant| asked.elapsed() > SESSION_LOOK) {
                 self.session_ended = session_ended().await.or(self.session_ended);
+                #[cfg(unix)]
+                space.look(self.root.base()).await;
                 asked = Some(Instant::now());
             }
             self.follow_the_switches().await?;
