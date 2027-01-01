@@ -1,4 +1,4 @@
-use crate::lockscreen::{Schedule, atomic_write};
+use crate::lockscreen::atomic_write;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 pub const DIR_NAME: &str = "lockscreen";
 pub const ORIGINALS_FILE: &str = "originals.json";
 pub const KEEP_PER_SCREEN: usize = 2;
-pub const FORCED_GAP_SECS: u64 = 30;
+pub const MIN_GAP_SECS: u64 = 3 * 60 * 60;
+pub const MIN_FREE_BYTES: u64 = 20_000_000_000;
 const PREFIX: &str = "screen-";
 const SUFFIX: &str = ".png";
 
@@ -66,36 +67,23 @@ pub fn prune(
     Ok(removed)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refresh {
-    schedule: Schedule,
-    last: Option<u64>,
+#[must_use]
+pub fn last_written(dir: &Path) -> Option<u64> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| parse_name(entry.ok()?.file_name().to_str()?))
+        .map(|(_, stamp)| stamp)
+        .max()
 }
 
-impl Refresh {
-    #[must_use]
-    pub fn new(minutes: u32) -> Self {
-        Self {
-            schedule: Schedule::new(minutes),
-            last: None,
-        }
-    }
+#[must_use]
+pub fn refresh_due(last: Option<u64>, now: u64) -> bool {
+    last.is_none_or(|last| last > now || now - last >= MIN_GAP_SECS)
+}
 
-    #[must_use]
-    pub fn due(&self, now: u64, forced: bool) -> bool {
-        if self.schedule.due(now) {
-            return true;
-        }
-        forced
-            && self
-                .last
-                .is_none_or(|last| last > now || now - last >= FORCED_GAP_SECS)
-    }
-
-    pub fn done(&mut self, now: u64) {
-        self.schedule.done(now);
-        self.last = Some(now);
-    }
+#[must_use]
+pub fn enough_space(free: Option<u64>) -> bool {
+    free.is_some_and(|free| free >= MIN_FREE_BYTES)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,17 +198,31 @@ mod tests {
     }
 
     #[test]
-    fn refresh_runs_on_grid_and_on_forced_events_with_a_gap() {
-        let mut r = Refresh::new(5);
-        assert!(r.due(1000, false));
-        r.done(1000);
-        assert!(!r.due(1001, false));
-        assert!(!r.due(1010, true));
-        assert!(r.due(1000 + FORCED_GAP_SECS, true));
-        assert!(!r.due(1000 + FORCED_GAP_SECS, false));
-        assert!(r.due(1200, false));
-        r.done(1100);
-        assert!(r.due(1100 - 10, true));
+    fn refresh_keeps_the_gap_and_survives_clock_jumps() {
+        assert!(refresh_due(None, 1000));
+        assert!(!refresh_due(Some(1000), 1000));
+        assert!(!refresh_due(Some(1000), 1000 + MIN_GAP_SECS - 1));
+        assert!(refresh_due(Some(1000), 1000 + MIN_GAP_SECS));
+        assert!(refresh_due(Some(1000), 900));
+    }
+
+    #[test]
+    fn last_written_is_the_newest_picture_of_any_screen() {
+        let dir = scratch("last");
+        assert_eq!(last_written(&dir.join("missing")), None);
+        std::fs::write(dir.join(ORIGINALS_FILE), b"{}").unwrap();
+        assert_eq!(last_written(&dir), None);
+        write_picture(&dir, 1, 300, b"a").unwrap();
+        write_picture(&dir, 2, 200, b"b").unwrap();
+        assert_eq!(last_written(&dir), Some(300));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_full_or_unknown_disk_blocks_the_refresh() {
+        assert!(!enough_space(None));
+        assert!(!enough_space(Some(MIN_FREE_BYTES - 1)));
+        assert!(enough_space(Some(MIN_FREE_BYTES)));
     }
 
     #[test]

@@ -7,4 +7,5 @@ pub mod files;
 pub mod layout;
 pub mod port;
 pub mod process;
+pub mod space;
 pub mod supervision;

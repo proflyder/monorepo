@@ -61,9 +61,11 @@ Without a certificate `Bulb.app` and `Bulb.saver` are ad-hoc signed with designa
 
 ### Lock screen on macOS
 
-On macOS 14+ the lock screen shows the main display's desktop picture. The wallpaper window covers the desktop, so the picture itself is free. With `lockscreen.enabled = true` the wallpaper process renders a frame every `lockscreen.minutes` like `snapshot --no-clock` (weather stays, macOS draws the clock) for each screen at its current pixel mode and sets it with `NSWorkspace setDesktopImageURL:forScreen:options:`. Extra frames before sleep and on lock, at most once per 30 s.
+On macOS 14+ the lock screen shows the main display's desktop picture. The wallpaper window covers the desktop, so the picture itself is free. With `lockscreen.enabled = true` the wallpaper process renders a frame when the session locks or the Mac or its screens go to sleep, like `snapshot --no-clock` (weather stays, macOS draws the clock) for each screen at its current pixel mode and sets it with `NSWorkspace setDesktopImageURL:forScreen:options:`. At most once per 3 hours, counted from the newest saved picture so that restarts do not add frames, and never with less than 20 GB free. `lockscreen.minutes` is used on Windows only.
 
 Files are `~/Library/Application Support/bulb/lockscreen/screen-<display id>-<unix>.png`, a new name every time because macOS caches by URL; two per screen are kept. The original picture of each screen is saved in `originals.json` before the first replacement and restored by `uninstall` on screens that still show ours. A screen whose picture the user changed is left alone. Scaling options of the original are not saved.
+
+Every new picture costs disk space for good. `WallpaperImageExtension` keeps an uncompressed copy of each one (58 MB for 5120x2880, about 105 MB for three monitors) in the container of `com.apple.wallpaper.agent`, which other programs cannot read or clean. Measured on macOS 27.3: writing new content under an already used name adds a copy as well, and macOS does not remove old copies in time. The earlier refresh every 5 minutes wrote about 30 GB a day and filled the disk. This is why the picture changes rarely.
 
 What is known about the lock screen cache (macOS 27.3, read only):
 

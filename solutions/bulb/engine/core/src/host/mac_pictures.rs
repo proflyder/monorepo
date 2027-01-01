@@ -3,7 +3,7 @@ use super::wallpaper::Chore;
 use crate::config::Config;
 use crate::fetch::{Shared, unix_now};
 use crate::hud::text::Fonts;
-use crate::pictures::{self, KEEP_PER_SCREEN, ORIGINALS_FILE, Originals, Refresh};
+use crate::pictures::{self, KEEP_PER_SCREEN, ORIGINALS_FILE, Originals};
 use crate::wallpaper::Registry;
 use crate::{lockscreen, logfile, snapshot};
 use block2::RcBlock;
@@ -147,6 +147,28 @@ fn set_picture(screen: *mut AnyObject, path: &Path) -> anyhow::Result<()> {
     }
 }
 
+fn free_bytes(dir: &Path) -> Option<u64> {
+    let existing = dir.ancestors().find(|p| p.exists())?;
+    let path = NSString::from_str(&existing.to_string_lossy());
+    let key = NSString::from_str("NSFileSystemFreeSize");
+    autoreleasepool(|_| unsafe {
+        let manager: *mut AnyObject = msg_send![class(c"NSFileManager").ok()?, defaultManager];
+        let attributes: *mut AnyObject = msg_send![
+            manager,
+            attributesOfFileSystemForPath: &*path,
+            error: null_mut::<*mut AnyObject>()
+        ];
+        if attributes.is_null() {
+            return None;
+        }
+        let size: *mut AnyObject = msg_send![attributes, objectForKey: &*key];
+        if size.is_null() {
+            return None;
+        }
+        Some(msg_send![size, unsignedLongLongValue])
+    })
+}
+
 #[must_use]
 pub fn picture_dir() -> Option<PathBuf> {
     crate::config::default_path().and_then(|p| p.parent().map(|d| d.join(pictures::DIR_NAME)))
@@ -230,7 +252,6 @@ pub struct DesktopPictures {
     registry: Registry,
     shared: Shared,
     dir: PathBuf,
-    refresh: Refresh,
     forced: Arc<AtomicBool>,
     job: Option<Receiver<Rendered>>,
     _observers: Option<Observers>,
@@ -245,7 +266,6 @@ impl DesktopPictures {
             .inspect_err(|e| logfile::error(&format!("lock screen events: {e:#}")))
             .ok();
         Some(Self {
-            refresh: Refresh::new(config.lockscreen.minutes),
             config,
             registry,
             shared,
@@ -373,11 +393,15 @@ impl Chore for DesktopPictures {
             }
         }
         let now = unix_now() as u64;
-        let forced = self.forced.swap(false, Ordering::Relaxed);
-        if !self.refresh.due(now, forced) {
+        if !self.forced.swap(false, Ordering::Relaxed)
+            || !pictures::refresh_due(pictures::last_written(&self.dir), now)
+        {
             return;
         }
-        self.refresh.done(now);
+        if !pictures::enough_space(free_bytes(&self.dir)) {
+            logfile::info("desktop picture skipped: low disk space");
+            return;
+        }
         if let Err(e) = autoreleasepool(|_| self.start(gpu)) {
             logfile::error(&format!("desktop picture: {e:#}"));
         }

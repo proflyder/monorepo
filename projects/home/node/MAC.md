@@ -254,6 +254,10 @@ until you [answer](#what-macos-asks).
   lose their logins. Once a minute the supervisor asks `/usr/bin/id` for the name of its
   account; a bare number instead of a name means the session is gone. `status` and
   `self-check` show it. Nothing restarts by itself, since that would end running agents.
+- Once a minute the supervisor looks at the free disk space and shows a macOS notification
+  below 20, 10 and 5 GB, once per level; a level can warn again after 5 GB above it were
+  freed. With a full disk the supervisor cannot write its state and ends; launchd starts it
+  again until there is space.
 - `watch` waits on a pipe from the supervisor. When the supervisor is killed the pipe
   closes and `watch` ends the noted processes. If both were killed, the next `start` or
   `stop` does it.
